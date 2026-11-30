@@ -274,6 +274,17 @@ async def wait_for_engine(health=_engine_health, wait_s: float = None, sleep=asy
     yield False
 
 
+def _reply_was_amended(agent_core, session_id: str) -> bool:
+    """Her last message in history carries revise.py's edit note."""
+    try:
+        for m in reversed(agent_core.session_manager.get_history(session_id) or []):
+            if m.get("role") == "assistant":
+                return "*(Edited:" in (m.get("content") or "")
+    except Exception:
+        logger.debug("Second mind: history read failed", exc_info=True)
+    return False
+
+
 def _second_mind_followup(agent_core, question: str, reply: str, known: str, session_id: str,
                           ran_tool: bool, had_source: bool) -> str:
     """Hand a reply to whichever mind isn't generating. Returns its follow-up,
@@ -1467,6 +1478,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                     timeout=_SECOND_MIND_SECONDS)
             except Exception as e:
                 logger.info("Second mind: no follow-up (%s)", type(e).__name__)
+                said = ""
+            if said and _reply_was_amended(args[0], args[4]):
+                # Her own check already corrected the message (samvega_amend):
+                # a follow-up would comment on text no longer there ("District
+                # Mode", 2026-11-30, after the edit had removed it).
+                logger.info("Second mind: reply already amended; follow-up dropped (%s)", said[:80])
                 said = ""
             if said:
                 text = f"*[Second mind]* {said}"
