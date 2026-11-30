@@ -197,7 +197,9 @@ def arch_fact_for(target: str) -> str:
     else:
         parts.append(f"You are running on the {own_tier} tier. Which model that is can't be read just now; "
                      "if asked, say so.\n")
-    parts.append(f"IMPORTANT: 'Core', 'Prime', 'Nano' are routing tier labels. Never introduce yourself as "
+    # Nano was retired: naming it here told her it was still a tier, and asked
+    # "didn't you have three, including nano?" she agreed (2026-11-30).
+    parts.append(f"IMPORTANT: 'Core' and 'Prime' are routing tier labels. Never introduce yourself as "
                  f"'Prime' or 'Core' alone — you are GAIA. ")
     if other.get("name"):
         parts.append(f"GAIA's {other_tier} tier runs {other['name']} in another process. ")
