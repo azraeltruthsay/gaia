@@ -57,9 +57,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--since-hours", type=float, default=24)
     ap.add_argument("--window", type=float, default=180)
+    ap.add_argument("--include-tests", action="store_true",
+                    help="include test sessions (cogtest-*, probe-*); real conversations only by default")
     a = ap.parse_args()
     since = time.time() - a.since_hours * 3600
     shadow = load(SHADOW, since)
+    if not a.include_tests:
+        shadow = [s for s in shadow if not str(s.get("session_id") or "").startswith(("cogtest-", "probe-"))]
     by_session = collections.defaultdict(list)
     for e in load(LEDGER, since):
         by_session[e.get("session_id")].append(e)

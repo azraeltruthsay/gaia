@@ -62,7 +62,7 @@ from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure
 from gaia_common.utils.lookup_memory import provenance_note
 from gaia_common.utils.doc_sections import excerpt_for
 from gaia_common.utils.doc_sections import asked_articles
-from gaia_common.utils.founding_docs import asks_opinion, named_document, refers_back, wants_whole
+from gaia_common.utils.founding_docs import asks_opinion, named_document, names_a_document, refers_back, wants_whole
 from gaia_common.utils.host_facts import asks_about_host, host_facts_text
 from gaia_common.utils.message_shape import asking_text
 from gaia_common.utils.palace_library import asks_about_palace
@@ -8637,6 +8637,13 @@ RESULT: COMPLEX (reason: <brief reason>)
             answer = reply
         elif opinion:  # the words of the document aren't a view of it
             answer = f"I read {title}, but I couldn't put a view of it together that I can stand behind just now."
+        elif not names_a_document(user_input):
+            # A topic matched a document, which doesn't hold the answer: the
+            # ordinary turn answers, rather than the document's raw text
+            # ("how does your self-repair work?" got Your Services, 2026-11-30).
+            self.logger.info("Founding documents: %s doesn't hold the answer; ordinary turn", title)
+            self._docs_read.pop(session_id, None)
+            return None
         elif whole and len(part) <= WHOLE_FALLBACK_CHARS:
             # Asked to review the whole of a short document: all of it, not the
             # paragraph whose words matched "review your blueprints".

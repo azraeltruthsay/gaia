@@ -156,6 +156,20 @@ def _named_in(text: str) -> Optional[Tuple[str, str]]:
     return None
 
 
+# A message that names a document, not only a topic one covers. "One of
+# your services crashes" matched Your Services; when her answer strayed past
+# that short overview (it says nothing of how repair works), the document's
+# raw text went out as her reply (2026-11-30).
+_NAMES_A_DOCUMENT_RE = re.compile(
+    r"\b(?:constitution|declaration|manifest|mindscape|spec|specification|blueprints?|documents?|docs"
+    r"|journals?|notebook|articles?|layered\s+identity|coalition\s+of\s+minds|tiers\s+of)\b",
+    re.IGNORECASE)
+
+
+def names_a_document(text: str) -> bool:
+    return bool(_NAMES_A_DOCUMENT_RE.search(text or ""))
+
+
 def wants_whole(text: str) -> bool:
     """Asked to read it through, with no one part named: "read your constitution
     and tell me what you think". Given one section, she took it for all of it."""
