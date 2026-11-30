@@ -86,6 +86,24 @@ def amendable(session_id: str, message_ref: Dict[str, Any], max_age_s: float = M
     return ""
 
 
+# Asked for her view or advice, the answer is her reasoning, not a fact a page
+# can correct. "My plan is to use the identity tiers... Do you think this will
+# work?" got four concrete recommendations, and they were replaced with a
+# summary of the two pages the turn's search found (2026-11-30).
+_ASKS_VIEW_RE = re.compile(
+    r"\b(?:do|would|will|could)\s+you\s+(?:\w+\s+)?(?:think|reckon|believe|recommend|suggest|advise|say)\b"
+    r"|\bwhat\s+(?:do|would|should)\s+(?:you|we|i)\s+(?:think|suggest|recommend|do|change|add)\b"
+    r"|\byour\s+(?:opinion|view|take|thoughts|advice|recommendation)s?\b"
+    r"|\bshould\s+(?:we|i)\b|\bhow\s+(?:would|should|could)\s+(?:we|i|you)\b"
+    r"|\bis\s+(?:it|this|that)\s+(?:a\s+)?(?:good|bad|smart|wise)\s+(?:idea|plan|approach)\b"
+    r"|\b(?:my|our)\s+plan\b",
+    re.IGNORECASE)
+
+
+def asks_view(question: str) -> bool:
+    return bool(_ASKS_VIEW_RE.search(question or ""))
+
+
 def maybe_amend(finding_path, *, question: str, said: str, evidence: str, grounding_call: str,
                 session_id: str, message_ref: Dict[str, Any], generate: Callable[[list], str],
                 revise: Callable[..., Optional[str]] = None, max_age_s: float = MAX_AGE_S) -> Optional[str]:
@@ -106,6 +124,9 @@ def maybe_amend(finding_path, *, question: str, said: str, evidence: str, ground
     why = amendable(session_id, message_ref, max_age_s)
     if why:
         _skip(why)
+        return None
+    if asks_view(question):
+        _skip("asked for her view; a view isn't corrected from a lookup")
         return None
     if not fg.has_lookup(evidence):
         # The world-state block alone isn't a source: the note would say "I
