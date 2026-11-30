@@ -1934,7 +1934,17 @@ async def process_packet(packet_data: Dict[str, Any]):
                 return (text.count(_TCO) + text.count(_TCLO) + text.count(_MTO)) >= 2
 
             while True:
-                event = await loop.run_in_executor(None, _next_event)
+                # Deep focus thinks ~140 s before its first token; a client
+                # reading the stream gives up after 120 s of silence (gaia-web:
+                # "core unreachable", 2026-11-30). A line every 15 s while
+                # she works keeps it waiting; clients ignore the type.
+                _fut = loop.run_in_executor(None, _next_event)
+                while True:
+                    _done, _ = await asyncio.wait({_fut}, timeout=15.0)
+                    if _done:
+                        break
+                    yield json.dumps({"type": "working"}) + "\n"
+                event = _fut.result()
                 if event is None:
                     break
                 if isinstance(event, dict):

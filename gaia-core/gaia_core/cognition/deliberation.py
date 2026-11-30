@@ -705,6 +705,8 @@ def deliberate(
             _msg = res["choices"][0]["message"]
             raw = (_msg["content"] or "").strip()
             reasoning = _msg.get("reasoning_content")
+            if native_thinking and isinstance(reasoning, str) and reasoning.strip() and not raw:
+                raw = _answer_from_thought(model_pool, model_role, messages, reasoning, temperature)
         except Exception:
             logger.exception("Deliberation: model call failed")
             raw = ""
@@ -815,6 +817,38 @@ def _flag(value) -> bool:
 
 _DIRECTIVE_LINE_RE = re.compile(r"^[ \t*_]*(?:THOUGHT_SEED|GOAL_SHIFT|ACTION:\s*NONE)\b[^\n]*\n?", re.M | re.I)
 _FAKE_RESULT_RE = re.compile(r"<tool_(?:result|response)>.*?(?:</tool_(?:result|response)>|$)", re.I | re.S)
+
+
+# The tail of a thought cut off by max_tokens, handed back for the answer.
+# Prime's window is 8192: a ~4.5k-token prompt + ~1.5k of thought + the answer.
+_THOUGHT_TAIL_CHARS = int(os.environ.get("DELIBERATION_THOUGHT_TAIL_CHARS", "6000"))
+_ANSWER_AFTER_THOUGHT_TOKENS = int(os.environ.get("DELIBERATION_ANSWER_TOKENS", "900"))
+
+
+def _answer_from_thought(model_pool, model_role: str, messages: List[Dict[str, Any]],
+                         thought: str, temperature: float) -> str:
+    """Her thought ran out of tokens before the answer (deep focus, 2026-11-30:
+    3072 of 3072 spent thinking, answer 0 chars, and the turn started over
+    for another 140 s). Answer once more, thinking off, from the end of
+    what she already worked out."""
+    tail = thought.strip()[-_THOUGHT_TAIL_CHARS:]
+    sys0 = messages[0] if messages and messages[0].get("role") == "system" else None
+    notes = ("What you worked out thinking about this message (your own notes, "
+             "unfinished):\n" + tail)
+    if sys0 is not None:
+        msgs = [{**sys0, "content": (sys0.get("content") or "").rstrip() + "\n\n---\n" + notes}] + list(messages[1:])
+    else:
+        msgs = [{"role": "system", "content": notes}] + list(messages)
+    try:
+        res = model_pool.forward_to_model(model_role, messages=msgs,
+                                          max_tokens=_ANSWER_AFTER_THOUGHT_TOKENS,
+                                          temperature=temperature, top_p=0.9)
+        out = (res["choices"][0]["message"]["content"] or "").strip()
+        logger.info("Deliberation: thought cut off at the budget; answered from it (%d chars)", len(out))
+        return out
+    except Exception:
+        logger.warning("Deliberation: answering from a cut-off thought failed", exc_info=True)
+        return ""
 
 
 def _native_thinking_on(cfg: Dict[str, Any], prime: bool, deep_focus: bool = False) -> bool:
