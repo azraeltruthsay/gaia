@@ -141,9 +141,17 @@ strip_think_tags = _strip_think_tags_robust
 # person can ask for that: GAIA's own turns (heartbeat seed actions, doctor
 # probes) talk about "focus" in passing and used to swap the whole GPU
 # (8xr4.23). Whole-word match so "focused"/"refocus" don't fire either.
+# The word alone is not a request: "Focus on the now rather than the end"
+# (Azrael, 2026-11-30) was advice to her, and cost a 140 s deep-focus turn
+# that Discord gave up on. A request asks her ("can you focus", "please
+# focus"), points at the question ("focus on this one:"), or names the mode.
 _FOCUS_REQUEST_RE = re.compile(
-    r"\b(?:focus|focusing|use prime|switch to prime|heavy model|deep thinking"
-    r"|think hard|full power|big brain)\b",
+    r"\b(?:use prime|switch to prime|escalate to prime|heavy model|deep thinking"
+    r"|think hard|full power|big brain|focus(?:ing)? mode)\b"
+    r"|\b(?:can|could|would|will) you\s+(?:please\s+|really\s+|just\s+)*focus\b"
+    r"|\b(?:please|let'?s|time to|i need you to|i want you to)\s+(?:really\s+)?focus\b"
+    r"|\bfocus(?:ing)?\s+(?:on\s+)?(?:this|that|it|these|here|the (?:question|problem|following))\b"
+    r"|(?:^|[.!?\n]\s*)focus(?:\s+up)?\s*(?:[:!,]|$|\band\b)",
     re.IGNORECASE,
 )
 _INTERNAL_TURN_SOURCES = frozenset({"heartbeat", "gaia-doctor", "agent_core", "sleep", "internal"})
