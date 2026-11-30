@@ -66,14 +66,38 @@ def _read_memory(path: str = "/proc/meminfo") -> Optional[dict]:
     return {"total_gb": round(values["MemTotal"], 1), "available_gb": round(values.get("MemAvailable", 0), 1)}
 
 
+# The card, as a container that can see it last read it. gaia-mcp (where
+# introspect runs) has no GPU, and read the machine as CPU-only (2026-11-30).
+GPU_SEEN_PATH = os.environ.get("GAIA_GPU_SEEN_PATH", "/shared/host_facts/gpu.json")
+
+
 def _read_gpu() -> Optional[dict]:
     if not shutil.which("nvidia-smi"):
-        return None
+        return _gpu_seen()
     out = subprocess.run(
         ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
         capture_output=True, text=True, timeout=3, check=True).stdout.strip().splitlines()
     name, total, used = [x.strip() for x in out[0].split(",")]
-    return {"name": name, "total_gb": round(int(total) / 1024, 1), "used_gb": round(int(used) / 1024, 1)}
+    gpu = {"name": name, "total_gb": round(int(total) / 1024, 1), "used_gb": round(int(used) / 1024, 1)}
+    try:
+        os.makedirs(os.path.dirname(GPU_SEEN_PATH), exist_ok=True)
+        tmp = f"{GPU_SEEN_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"name": gpu["name"], "total_gb": gpu["total_gb"], "at": time.time()}, f)
+        os.replace(tmp, GPU_SEEN_PATH)
+    except OSError:
+        pass
+    return gpu
+
+
+def _gpu_seen() -> Optional[dict]:
+    """Name and size only: memory in use is a reading, and this one isn't fresh."""
+    try:
+        with open(GPU_SEEN_PATH, encoding="utf-8") as f:
+            seen = json.load(f)
+        return {"name": seen["name"], "total_gb": seen["total_gb"]}
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def _read_disk(path: str = "/knowledge") -> Optional[dict]:
@@ -145,6 +169,13 @@ def machine_description(facts: Optional[dict] = None) -> str:
     return "; ".join(parts)
 
 
+def machine_line() -> str:
+    """The machine for her world state: hardware only (no engine calls), cached."""
+    body = machine_description({k: _cached(k, r) for k, r in
+                                (("gpu", _read_gpu), ("cpu", _read_cpu), ("memory", _read_memory))})
+    return f"{body} (read from the hardware)" if body else ""
+
+
 def host_facts_text(facts: Optional[dict] = None) -> str:
     """Plain facts, read just now, for her to answer from. "" if nothing."""
     facts = host_facts() if facts is None else facts
@@ -153,7 +184,7 @@ def host_facts_text(facts: Optional[dict] = None) -> str:
     if body:
         lines.append(f"This machine: {body}.")
     live = []
-    if facts.get("gpu"):
+    if (facts.get("gpu") or {}).get("used_gb") is not None:
         live.append(f"{facts['gpu']['used_gb']} GB of GPU memory in use")
     if facts.get("memory"):
         live.append(f"{facts['memory']['available_gb']} GB of RAM available")

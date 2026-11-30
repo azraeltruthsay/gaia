@@ -1145,7 +1145,9 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             "chat", "greeting", "farewell", "gratitude", "smalltalk", "social",
             "chitchat", "acknowledgment", "affirmation",
         }:
-            _keep = ["Clock:", "User's local time", "Context:"]
+            # Machine: a fixed fact about her body, kept so a pushback that reads
+            # as chat ("Wasn't it a 4090?") still has it (2026-11-30).
+            _keep = ["Clock:", "User's local time", "Context:", "Machine:"]
             if os.environ.get("CASUAL_SOMATIC_ENABLED", "1").lower() in ("1", "true", "yes", "on"):
                 _keep.extend(["Body:", "Lifecycle:"])
             _trimmed = [l for l in world_state_block_content.splitlines() if l.strip().startswith(tuple(_keep))]

@@ -23,8 +23,9 @@ def test_reads_the_gpu(monkeypatch):
     assert hf._read_gpu() == {"name": "Test GPU", "total_gb": 16.0, "used_gb": 2.0}
 
 
-def test_no_gpu_tool_means_no_gpu_fact(monkeypatch):
+def test_no_gpu_tool_means_no_gpu_fact(monkeypatch, tmp_path):
     monkeypatch.setattr(hf.shutil, "which", lambda n: None)
+    monkeypatch.setattr(hf, "GPU_SEEN_PATH", str(tmp_path / "none.json"))
     assert hf._read_gpu() is None
 
 
@@ -84,3 +85,42 @@ def test_a_question_after_pasted_material_still_counts():
     msg = ("```\n" + "log line about nothing in particular\n" * 40 + "```\n"
            "What GPU are you running on right now?")
     assert hf.asks_about_host(msg)
+
+
+def test_machine_line_hardware_only(monkeypatch):
+    """2026-11-30: the world state names the machine; no engine calls."""
+    from gaia_common.utils import host_facts as hf
+    monkeypatch.setattr(hf, "_cached", lambda k, r: {
+        "gpu": {"name": "NVIDIA GeForce RTX 5080", "total_gb": 15.9, "used_gb": 3.0},
+        "cpu": {"model": "AMD Ryzen 9 9950X3D", "threads": 32},
+        "memory": {"total_gb": 47.0, "available_gb": 30.0}}[k])
+    monkeypatch.setattr(hf, "_read_engine", lambda e: (_ for _ in ()).throw(AssertionError("engine called")))
+    line = hf.machine_line()
+    assert line.startswith("NVIDIA GeForce RTX 5080 with 15.9 GB")
+    assert "32 threads" in line and "47.0 GB RAM" in line and "used" not in line
+
+
+def test_machine_line_empty_when_unreadable(monkeypatch):
+    from gaia_common.utils import host_facts as hf
+    monkeypatch.setattr(hf, "_cached", lambda k, r: None)
+    assert hf.machine_line() == ""
+
+
+def test_gpu_seen_by_a_container_without_one(monkeypatch, tmp_path):
+    """gaia-mcp has no nvidia-smi: it reads the card gaia-core last saw,
+    name and size only (2026-11-30)."""
+    from gaia_common.utils import host_facts as hf
+    seen = tmp_path / "gpu.json"
+    seen.write_text('{"name": "NVIDIA GeForce RTX 5080", "total_gb": 15.9, "at": 1}')
+    monkeypatch.setattr(hf, "GPU_SEEN_PATH", str(seen))
+    monkeypatch.setattr(hf.shutil, "which", lambda name: None)
+    assert hf._read_gpu() == {"name": "NVIDIA GeForce RTX 5080", "total_gb": 15.9}
+    text = hf.host_facts_text({"gpu": hf._read_gpu()})
+    assert "RTX 5080" in text and "in use" not in text
+
+
+def test_no_gpu_seen(monkeypatch, tmp_path):
+    from gaia_common.utils import host_facts as hf
+    monkeypatch.setattr(hf, "GPU_SEEN_PATH", str(tmp_path / "missing.json"))
+    monkeypatch.setattr(hf.shutil, "which", lambda name: None)
+    assert hf._read_gpu() is None

@@ -113,6 +113,15 @@ def _minds_live() -> str:
         return "unknown (engines not answering)"
 
 
+def _machine() -> str:
+    try:
+        from gaia_common.utils.host_facts import machine_line
+        return machine_line() or "unknown (could not be read)"
+    except Exception:
+        logger.debug("world_state_detail: machine_line failed", exc_info=True)
+        return "unknown (could not be read)"
+
+
 def _model_paths() -> Dict[str, str]:
     """Capture the model paths we surface via environment variables."""
     return {
@@ -164,6 +173,7 @@ def world_state_detail() -> Dict:
         # sets any more, all empty, and she read that as "no models loaded"
         # (Discord, 2026-11-10).
         "minds": _minds_live(),
+        "machine": _machine(),
         "mcp_tools": _mcp_tools_full(),
         "env": {
             "GAIA_BACKEND": os.getenv("GAIA_BACKEND") or "",
@@ -336,6 +346,11 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
             lines.append("Minds: " + minds)
     except Exception:
         logger.debug("Self model unavailable", exc_info=True)
+    # The machine, read from the hardware: asked "Wasn't it a 4090?", she said
+    # the world state lists no GPU model, after naming the RTX 5080 (2026-11-30).
+    machine = _machine()
+    if not machine.startswith("unknown"):
+        lines.append("Machine: " + machine)
 
     tools = snap.get("mcp_tools") or []
     if tools:
