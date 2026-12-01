@@ -3264,8 +3264,7 @@
      "code": [
       "'http://gaia-prime-candidate:7777'",
       "'http://gaia-prime:7777'",
-      "None",
-      "self._PRIME_ENDPOINT"
+      "None"
      ],
      "compose": "http://gaia-prime:7777",
      "where": [
@@ -10054,7 +10053,6 @@
   "auto_as_built_update",
   "blueprint_validation",
   "code_evolution",
-  "code_review",
   "codemind_cycle",
   "conversation_curation",
   "curriculum_training",
@@ -10071,7 +10069,6 @@
   "kv_cache_checkpoint",
   "memory_lifecycle",
   "penpal_review",
-  "promotion_readiness",
   "samvega_introspection",
   "samvega_kv_fold",
   "samvega_review",
