@@ -2395,7 +2395,7 @@ function systemPanel() {
           const orphanCount = data.orphaned_outbound || 0;
           this.registryText = `${data.services_covered} svc · ${data.edges} edges`;
           this.registryClass = orphanCount > 5 ? 'warn' : 'ok';
-          this.registryDetail = orphanCount > 0 ? `${orphanCount} offline` : '';
+          this.registryDetail = orphanCount > 0 ? `${orphanCount} missing routes` : '';
         } else if (data.status === 'error') {
           this.registryText = 'error';
           this.registryClass = 'error';

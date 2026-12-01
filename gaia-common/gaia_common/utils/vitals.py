@@ -370,7 +370,8 @@ class GaiaVitals:
             services = data.get("services", {})
             unhealthy = [
                 name for name, info in services.items()
-                if isinstance(info, dict) and not info.get("healthy", True)
+                # healthy None = a default-stopped tenant, down by policy
+                if isinstance(info, dict) and info.get("healthy") is False
             ]
 
             if len(unhealthy) >= 3:

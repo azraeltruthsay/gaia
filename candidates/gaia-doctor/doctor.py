@@ -314,78 +314,39 @@ log = logging.getLogger("gaia-doctor")
 # Service registry
 # ---------------------------------------------------------------------------
 
-# Hardcoded fallback — used when compiled registry is unavailable
-_HARDCODED_SERVICES = {
-    # name: (health_url, remediation)
-    # remediation: None = observe only, "restart" = docker restart, "ha" = compose HA overlay
-    "gaia-core": ("http://gaia-core:6415/health", "restart"),
-    "gaia-web": ("http://gaia-web:6414/health", "restart"),
-    "gaia-mcp": ("http://gaia-mcp:8765/health", "restart"),
-    "gaia-prime": ("http://gaia-prime:7777/health", None),
-    "gaia-audio": ("http://gaia-audio:8080/health", "restart"),
-    "gaia-study": ("http://gaia-study:8766/health", None),
-    "gaia-orchestrator": ("http://gaia-orchestrator:6410/health", None),
-    "gaia-monkey": ("http://gaia-monkey:6420/health", None),
-    "gaia-wiki": ("http://gaia-wiki:8080", None),
-    "gaia-translate": ("http://gaia-translate:5000/languages", None),
-    "gaia-core-candidate": ("http://gaia-core-candidate:6415/health", "ha"),
-    "gaia-mcp-candidate": ("http://gaia-mcp-candidate:8765/health", "ha"),
-    "gaia-web-candidate": ("http://gaia-web-candidate:6414/health", "ha"),
-    "gaia-study-candidate": ("http://gaia-study-candidate:8766/health", "ha"),
-    "gaia-doctor-candidate": ("http://gaia-doctor-candidate:6419/health", "ha"),
-    # Experimental raw-vLLM stack (bead foh) — code parity exempt, but health
-    # is watched and remediated like the other candidates (r67d decision:
-    # auto-restart all; use maintenance mode to keep one deliberately down).
-    "gaia-prime-candidate": ("http://gaia-prime-candidate:7777/health", "ha"),
-}
+# What the doctor does when a service is unhealthy is policy, kept here:
+# "restart" = docker restart, "ha" = compose HA overlay (candidates),
+# None = observe only. Which services exist, and their health URLs, come
+# from the generated inventory (compose healthchecks), so the list can't
+# drift from what runs (rdq1.1; the old registry was compiled from
+# hand-kept blueprints and still listed gaia-nano).
+_REMEDIATION = {"gaia-core": "restart", "gaia-web": "restart", "gaia-mcp": "restart",
+                "gaia-audio": "restart"}
+_SELF = os.environ.get("DOCTOR_SELF", "gaia-doctor")
 
-# Candidate services watched even when absent from the compiled registry.
-_CANDIDATE_SERVICES = tuple(n for n in _HARDCODED_SERVICES if n.endswith("-candidate"))
-
-REGISTRY_PATH = Path(os.environ.get("SHARED_DIR", "/shared")) / "registry" / "service_registry.json"
+INVENTORY_JSON = Path(os.environ.get("GAIA_PROJECT_ROOT", "/gaia/GAIA_Project")) / \
+    "knowledge" / "blueprints" / "generated" / "inventory.json"
 
 
 def _load_service_registry() -> dict:
-    """
-    Load SERVICES dict from compiled service registry JSON.
-    Falls back to hardcoded dict if registry file is missing or corrupt.
+    """{container: (health_url, remediation)} from the generated inventory.
 
-    Registry is compiled by scripts/compile_registry.py from blueprint YAMLs.
-    """
+    If the inventory can't be read, only the services with a remediation are
+    watched, at their conventional URLs, and the inventory alarm says why."""
     try:
-        if REGISTRY_PATH.exists():
-            with REGISTRY_PATH.open() as f:
-                registry = json.load(f)
-            services = {}
-            for sid, svc in registry.get("services", {}).items():
-                port = svc.get("port")
-                health = svc.get("health_check")
-                # Use hardcoded health URL if available (handles non-standard paths),
-                # otherwise derive from port and hostname convention
-                if sid in _HARDCODED_SERVICES:
-                    health_url = _HARDCODED_SERVICES[sid][0]
-                    remediation = _HARDCODED_SERVICES[sid][1]
-                elif port:
-                    health_url = f"http://{sid}:{port}/health"
-                    remediation = None
-                else:
-                    health_url = health or f"http://{sid}:8080/health"
-                    remediation = None
-                services[sid] = (health_url, remediation)
-
-            # Always include candidate services (not in blueprints but monitored)
-            for cand_id in _CANDIDATE_SERVICES:
-                if cand_id not in services:
-                    services[cand_id] = _HARDCODED_SERVICES.get(cand_id, (f"http://{cand_id}:6415/health", "ha"))
-
-            if services:
-                log.info("Loaded service registry from %s (%d services)", REGISTRY_PATH, len(services))
-                return services
-    except (json.JSONDecodeError, OSError, KeyError) as e:
-        log.warning("Failed to load service registry from %s: %s — falling back to hardcoded", REGISTRY_PATH, e)
-
-    log.info("Using hardcoded service registry (%d services)", len(_HARDCODED_SERVICES))
-    return dict(_HARDCODED_SERVICES)
+        health = json.loads(INVENTORY_JSON.read_text()).get("health") or {}
+        services = {}
+        for name, h in sorted(health.items()):
+            if name == _SELF or not h.get("url"):
+                continue
+            services[name] = (h["url"], "ha" if h.get("candidate") else _REMEDIATION.get(name))
+        if services:
+            log.info("Watching %d services from %s", len(services), INVENTORY_JSON)
+            return services
+    except (OSError, ValueError, AttributeError) as e:
+        log.error("Could not read the inventory %s: %s", INVENTORY_JSON, e)
+    ports = {"gaia-core": 6415, "gaia-web": 6414, "gaia-mcp": 8765, "gaia-audio": 8080}
+    return {n: (f"http://{n}:{ports[n]}/health", r) for n, r in _REMEDIATION.items()}
 
 
 SERVICES = _load_service_registry()
@@ -3509,53 +3470,33 @@ def _reconcile_vram():
 _prime_model_warned = False
 
 def _check_wiring_health():
-    """Periodic wiring validation from compiled service registry.
-
-    Reads the compiled registry JSON (produced by scripts/compile_registry.py)
-    and checks for orphaned outbound calls. Runs every _wiring_check_interval
-    seconds. Results cached in _wiring_last_result for the /registry endpoint.
-    """
+    """Calls from one service to a route another doesn't serve, from the
+    generated inventory (rdq1.1). Cached in _wiring_last_result for /registry."""
     global _wiring_last_check, _wiring_last_result
 
     now = time.monotonic()
     if now - _wiring_last_check < _wiring_check_interval:
         return
-
-    try:
-        with REGISTRY_PATH.open() as f:
-            registry = json.load(f)
-        if not isinstance(registry, dict):
-            raise ValueError(f"Expected dict, got {type(registry).__name__}")
-
-        validation = registry.get("validation", {})
-        orphaned = validation.get("orphaned_outbound", [])
-        _wiring_last_result = {
-            "status": validation.get("status", "unknown"),
-            "services_covered": registry.get("blueprint_count", 0),
-            "edges": registry.get("edge_count", 0),
-            "orphaned_outbound": len(orphaned),
-            "uncalled_inbound": len(validation.get("uncalled_inbound", [])),
-            "compiled_at": registry.get("compiled_at"),
-            "checked_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-        if orphaned:
-            log.info("Wiring check: %d orphaned outbound calls detected", len(orphaned))
-
-    except FileNotFoundError:
-        _wiring_last_result = {
-            "status": "not_compiled",
-            "checked_at": datetime.now(timezone.utc).isoformat(),
-        }
-    except (json.JSONDecodeError, OSError, KeyError, ValueError) as e:
-        _wiring_last_result = {
-            "status": "error",
-            "error": str(e),
-            "checked_at": datetime.now(timezone.utc).isoformat(),
-        }
-        log.warning("Wiring validation failed: %s", e)
-
     _wiring_last_check = now
+    try:
+        inv = json.loads(INVENTORY_JSON.read_text())
+        calls = inv.get("calls") or []
+        missing = [c for c in calls if c.get("exists") is False]
+        _wiring_last_result = {
+            "status": "clean" if not missing else "warnings",
+            "services_covered": len(inv.get("services") or {}),
+            "edges": len(calls),
+            "orphaned_outbound": len(missing),
+            "missing": [f"{c['from']} -> {c['to']} {c['path']}" for c in missing[:20]],
+            "source": str(INVENTORY_JSON),
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if missing:
+            log.warning("Wiring: %d call(s) to routes that don't exist", len(missing))
+    except (OSError, ValueError) as e:
+        _wiring_last_result = {"status": "error", "error": str(e),
+                               "checked_at": datetime.now(timezone.utc).isoformat()}
+        log.warning("Wiring check failed: %s", e)
 
 
 def _check_prime_model_health():

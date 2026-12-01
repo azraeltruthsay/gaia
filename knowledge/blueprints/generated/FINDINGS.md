@@ -8,6 +8,13 @@ None.
 
 ## Env: candidate differs from production
 
+- gaia-core `CORE_ENDPOINT`: prod `None`, candidate `http://gaia-core-candidate:6415`
+- gaia-core `GAIA_BACKEND`: prod `auto`, candidate `gpu_prime`
+- gaia-core `GAIA_FORCE_CPU`: prod `0`, candidate `1`
+- gaia-core `GAIA_IS_CANDIDATE`: prod `None`, candidate `1`
+- gaia-core `GROQ_MODEL`: prod `None`, candidate `llama-3.3-70b-versatile`
+- gaia-core `MCP_LITE_ENDPOINT`: prod `None`, candidate `http://gaia-mcp:8765/jsonrpc`
+- gaia-core `PRIME_MODEL`: prod `/models/prime`, candidate `/models/Qwen3-8B-AWQ`
 - gaia-doctor `DOCTOR_DRY_RUN`: prod `None`, candidate `1`
 - gaia-doctor `FAILURE_THRESHOLD`: prod `4`, candidate `2`
 - gaia-doctor `POLL_INTERVAL`: prod `15`, candidate `30`

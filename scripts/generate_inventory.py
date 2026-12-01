@@ -43,10 +43,12 @@ LIBS = {"/gaia-common": "gaia-common", "gaia_engine": "gaia-engine"}
 
 # ── compose ───────────────────────────────────────────────────────────────
 
-def compose_config(files: list[str]) -> dict:
+def compose_config(files: list[str], profiles: tuple = ()) -> dict:
     cmd = ["docker", "compose", "--project-directory", str(ROOT)]
     for f in files:
         cmd += ["-f", str(ROOT / f)]
+    for pr in profiles:
+        cmd += ["--profile", pr]
     cmd += ["config", "--format", "json"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
@@ -377,12 +379,34 @@ def build(prod: dict, cand: dict | None) -> dict:
             c["exists"] = route_matches(c["path"], rs) if rs else None
     inv["calls"] = sorted(uniq, key=lambda c: (c["from"], c["to"], c["path"]))
 
+    inv["health"] = health_checks(prod, cand)
+
     # mcp tools
     inv["tools"] = domain_tools()
     inv["sleep_tasks"] = sleep_tasks()
     for d in list(inv["services"].values()) + list(inv["libraries"].values()):
         d.pop("_scans", None)
     return inv
+
+
+_HC_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1)(:\d+)?([^\s'\"]*)")
+
+
+def health_checks(prod: dict, cand: dict | None) -> dict:
+    """Each container's health URL as seen from the gaia network, from its
+    compose healthcheck: gaia-doctor watches exactly these (rdq1.1). A
+    service behind a compose profile isn't in the resolved config, so it
+    isn't watched unless started on purpose."""
+    out = {}
+    for conf, is_cand in ((prod, False), (cand, True)):
+        for n, s in sorted(((conf or {}).get("services") or {}).items()):
+            test = " ".join((s.get("healthcheck") or {}).get("test") or [])
+            m = _HC_URL.search(test)
+            if not m:
+                continue
+            host = s.get("container_name") or n
+            out[host] = {"url": f"http://{host}{m.group(1) or ''}{m.group(2)}", "candidate": is_cand}
+    return out
 
 
 def _shown(name: str, value):
@@ -529,7 +553,9 @@ def main() -> int:
     a = ap.parse_args()
     prod = compose_config(["docker-compose.yml"])
     try:
-        cand = compose_config(["docker-compose.candidate.yml", "docker-compose.ha.yml"])
+        # The "ha" profile is how the candidates run (gaia-core and gaia-mcp
+        # candidates exist only under it).
+        cand = compose_config(["docker-compose.candidate.yml", "docker-compose.ha.yml"], ("ha",))
     except SystemExit:
         cand = None
     files = render(build(prod, cand))

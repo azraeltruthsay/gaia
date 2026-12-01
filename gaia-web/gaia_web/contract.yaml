@@ -104,11 +104,6 @@ provides:
     description: "Service registry wiring validation."
     consumers: [dashboard]
 
-  - endpoint: /api/system/registry/paths
-    method: GET
-    description: "Live path interconnectivity validation against running services' OpenAPI."
-    consumers: [dashboard]
-
   # ── Other Route Groups ─────────────────────────────────────────────
   - endpoint: /api/chaos/*
     method: GET/POST

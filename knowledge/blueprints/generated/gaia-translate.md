@@ -18,9 +18,7 @@ None found.
 
 ## Called by
 
-| From | Path | Route exists | Where |
-|---|---|---|---|
-| gaia-doctor | `/languages` | ? | candidates/gaia-doctor/doctor.py |
+No caller found in code (a browser or person may still call it).
 
 ## Environment
 

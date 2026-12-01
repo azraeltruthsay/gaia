@@ -55,7 +55,6 @@ None found.
 | gaia-core | `/hear` | yes | gaia-core/gaia_core/utils/hearing_hud.py |
 | gaia-core | `/transcribe` | yes | gaia-core/gaia_core/main.py |
 | gaia-core | `/transcribe_file` | yes | gaia-core/gaia_core/cognition/penpal_protocol.py |
-| gaia-doctor | `/health` | yes | candidates/gaia-doctor/doctor.py |
 | gaia-doctor | `/status` | yes | candidates/gaia-doctor/doctor.py |
 | gaia-mcp | `/transcribe_file` | yes | gaia-mcp/gaia_mcp/notebooklm_tools.py |
 | gaia-monkey | `/health` | yes | gaia-monkey/gaia_monkey/chaos_engine.py |
