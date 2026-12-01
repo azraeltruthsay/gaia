@@ -370,7 +370,7 @@ RECITABLE_DOCUMENTS: Dict[str, Dict[str, Any]] = {
     },
     "cognition_protocol": {
         "keywords": ["cognition protocol", "cognitive protocol", "gaia cognition"],
-        "path": "knowledge/system_reference/core_documents/gaia_cognitition_protocol.md",
+        "path": "knowledge/system_reference/core_documents/gaia_cognition_protocol.md",
         "title": "The GAIA Cognition Protocol",
     },
     "coalition_of_minds": {

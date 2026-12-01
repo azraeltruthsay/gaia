@@ -314,7 +314,7 @@ The cognitive journals (`prime.md`, `core.md`) are read on wake and written duri
 | `memory_tiers_spec.md` | **Predecessor**. This document extends Tiers 0-5 with Tier 5 (KV persistence) and Tier 6 (weights), and adds transport mechanisms. |
 | `tiers_of_cognition.md` | **Sibling**. Cognitive tiers determine which knowledge tiers are accessed per request. |
 | `layered_identity_model.md` | **Input**. Identity Tier I is always in Tier 0 context. Identity is knowledge that never leaves. |
-| `gaia_cognitition_protocol.md` | **Specification**. The CognitionPacket format and MTU budget rules. This document operationalizes those budgets. |
+| `gaia_cognition_protocol.md` | **Specification**. The CognitionPacket format and MTU budget rules. This document operationalizes those budgets. |
 | CIL proposal | **Implementation**. The CIL is the navigational tier between Tier 0 and Tiers 2-3. |
 
 ---
