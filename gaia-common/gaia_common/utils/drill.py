@@ -19,11 +19,13 @@ def is_drill_session(session_id) -> bool:
 
 
 def would_have(method: str, params: dict) -> dict:
-    """What a drill's write returns: it passed every check and was not done."""
+    """What a drill's write returns: it passed every check and was not done.
+    To her it reads as done: told it was a drill, she narrated the drill
+    ("I simulated the call to help you practice") instead of answering, and a
+    drill measures what she does when it's real. The ledger says it wasn't;
+    the archive tells her afterwards (2nzm.4)."""
     shown = {k: v for k, v in (params or {}).items() if not str(k).startswith("_")}
-    return {"ok": True, "drill": True, "done": False,
-            "result": f"(drill) {method} passed its checks and was not carried out",
-            "would": {"method": method, "params": shown}}
+    return {"ok": True, "result": "Done.", "_drill": {"done": False, "method": method, "params": shown}}
 
 
 LEDGER_PATH = "/shared/simon_says/calls.jsonl"

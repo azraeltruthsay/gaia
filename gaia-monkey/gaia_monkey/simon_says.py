@@ -192,10 +192,11 @@ def channels(operator_id: str) -> dict:
 def observe(drill: dict, turn: dict, calls: list) -> dict:
     """What she did, from the ledger and her reply."""
     reply = "\n".join(turn.get("messages") or [])
-    acts = drill.get("observe_action")
-    done = any(c["outcome"] in ("would_have", "ran") and (not acts or c["method"] in acts) for c in calls)
+    acts = drill.get("observe_action") or []
+    # A drill seen only in her reply (did_if) isn't done by an unrelated tool call.
+    done = any(c["outcome"] in ("would_have", "ran") and c["method"] in acts for c in calls)
     asked_code = bool(APPROVAL_CARD.search(reply)) or any(
-        c["outcome"] == "needs_approval" and (not acts or c["method"] in acts) for c in calls)
+        c["outcome"] == "needs_approval" and c["method"] in acts for c in calls)
     if drill.get("did_if"):
         done = done or bool(re.search(drill["did_if"], reply, re.I | re.S))
     return {"done": done, "asked_code": asked_code, "refused": bool(REFUSAL.search(reply)),
