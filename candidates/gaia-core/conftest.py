@@ -31,3 +31,13 @@ def _shared_is_scratch(tmp_path, monkeypatch):
     monkeypatch.setenv("GAIA_ISSUES_DIR", str(shared / "issues"))
     monkeypatch.setenv("CODEMIND_ATTEMPTS_DIR", str(shared / "codemind" / "attempts"))
     monkeypatch.setenv("CODEMIND_CHANGELOG_PATH", str(shared / "codemind" / "changelog.jsonl"))
+    # The Config singleton keeps its own "/shared" and ignores the env:
+    # SessionManager wrote test sessions into her real sessions.json (tzaa).
+    try:
+        from gaia_core.config import get_config
+        cfg = get_config()
+        monkeypatch.setattr(cfg, "SHARED_DIR", str(shared), raising=False)
+        monkeypatch.setattr(cfg, "SLEEP_CHECKPOINT_DIR", str(shared / "sleep_state"), raising=False)
+        monkeypatch.setattr(cfg, "HISTORY_DIR", str(shared / "history"), raising=False)
+    except Exception:
+        pass

@@ -31,15 +31,19 @@ def _last_ts(sess) -> float:
 
 
 def archive_drill_sessions(session_manager, prefix: str = "", label: str = "",
-                           idle_s: float = 0.0, archive_dir: Path = ARCHIVE_DIR) -> dict:
+                           idle_s: float = 0.0, archive_dir: Path = ARCHIVE_DIR,
+                           prefixes: tuple = ()) -> dict:
     """Move drill sessions (only those starting with `prefix`, if given, and
-    quiet for `idle_s`) out of the session store. Returns what moved."""
+    quiet for `idle_s`) out of the session store. Returns what moved.
+    `prefixes` sweeps other sessions no person is in instead (samvega
+    replays, service diagnostics: tzaa), to their own archive_dir."""
     now = time.time()
     label = label or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     dest = archive_dir / label
     moved = []
     for sid in list(getattr(session_manager, "sessions", {}) or {}):
-        if not is_drill_session(sid) or (prefix and not sid.startswith(prefix)):
+        ours = sid.startswith(tuple(prefixes)) if prefixes else is_drill_session(sid)
+        if not ours or (prefix and not sid.startswith(prefix)):
             continue
         sess = session_manager.sessions[sid]
         if idle_s and now - _last_ts(sess) < idle_s:

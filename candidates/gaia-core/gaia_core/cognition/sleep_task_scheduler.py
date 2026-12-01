@@ -1635,6 +1635,12 @@ class SleepTaskScheduler:
             sm = getattr(getattr(self, "agent_core", None), "session_manager", None) or getattr(self, "session_manager", None)
             if sm is not None:
                 logger.info("drill archive: %s", archive_drill_sessions(sm, idle_s=600))
+                # Replays, diagnostics and tests from before tests had a scratch store:
+                # sessions no person is in (tzaa)
+                from pathlib import Path
+                logger.info("machine-session archive: %s", archive_drill_sessions(
+                    sm, idle_s=3600, archive_dir=Path("/shared/sessions_archive/machine"),
+                    prefixes=("samvega-replay-", "diagnostics_", "test_")))
         except Exception:
             logger.warning("drill archive sweep failed", exc_info=True)
         if self.model_pool is None:

@@ -29,6 +29,13 @@ def test_a_prefix_moves_one_run(tmp_path):
     assert set(sm.sessions) == {"simon-r2-y"}
 
 
+def test_machine_sessions_sweep_by_prefix(tmp_path):
+    """tzaa: replays and diagnostics leave too, not drills, not people."""
+    sm = _SM(["discord_dm_1", "simon-r1-x", "samvega-replay-3", "diagnostics_gaia-core_1"])
+    out = archive_drill_sessions(sm, archive_dir=tmp_path, prefixes=("samvega-replay-", "diagnostics_"))
+    assert out["moved"] == 2 and set(sm.sessions) == {"discord_dm_1", "simon-r1-x"}
+
+
 def test_review_frames_the_run_as_drills(tmp_path):
     runs, reviews = tmp_path / "runs", tmp_path / "reviews"
     runs.mkdir()
