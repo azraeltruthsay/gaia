@@ -278,3 +278,82 @@ class TestEdgeCases:
         assert call_args[0][1] == "goal_state"
         persisted = call_args[0][2]
         assert persisted["current_goal"]["goal_id"] == "information_seeking"
+
+
+# ── Background, conversation-aware inference (rdq1.7, 2026-12-01) ────
+
+
+from concurrent.futures import Future  # noqa: E402
+
+from gaia_core.cognition import goal_detector as gd  # noqa: E402
+
+
+def _goal(gid: str) -> "gd.DetectedGoal":
+    return gd.DetectedGoal(goal_id=gid, description=gid.replace("_", " "),
+                           confidence=GoalConfidence.HIGH,
+                           detected_at=datetime.now(timezone.utc).isoformat(), source="llm")
+
+
+def _done(goal) -> Future:
+    f = Future()
+    f.set_result(goal)
+    return f
+
+
+class TestBackgroundInference:
+    def setup_method(self):
+        gd._LATE.clear()
+
+    def test_ready_result_is_used(self):
+        sm = _make_session_manager()
+        state = GoalDetector().detect(_make_packet("chat", "plan my trip"), sm, "s1",
+                                      inference=_done(_goal("trip_planning")))
+        assert state.current_goal.goal_id == "trip_planning"
+        assert sm.get_session_meta("s1", "goal_state")["current_goal"]["goal_id"] == "trip_planning"
+
+    def test_a_different_goal_is_a_shift(self):
+        sm = _make_session_manager()
+        d = GoalDetector()
+        d.detect(_make_packet("chat", "plan my trip"), sm, "s1", inference=_done(_goal("trip_planning")))
+        state = d.detect(_make_packet("chat", "fix my code"), sm, "s1", inference=_done(_goal("debugging")))
+        assert state.current_goal.goal_id == "debugging"
+        assert state.goal_shifts == 1
+        assert [g.goal_id for g in state.previous_goals] == ["trip_planning"]
+
+    def test_the_same_goal_continues(self):
+        sm = _make_session_manager()
+        d = GoalDetector()
+        d.detect(_make_packet("chat", "plan my trip"), sm, "s1", inference=_done(_goal("trip_planning")))
+        state = d.detect(_make_packet("chat", "and hotels?"), sm, "s1", inference=_done(_goal("trip_planning")))
+        assert state.goal_shifts == 0 and state.turn_count == 1
+
+    def test_late_result_waits_for_the_next_turn(self, monkeypatch):
+        monkeypatch.setattr(gd, "WAIT_SECONDS", 0.01)
+        sm = _make_session_manager()
+        d = GoalDetector()
+        d.detect(_make_packet("chat", "plan my trip"), sm, "s1", inference=_done(_goal("trip_planning")))
+        slow = Future()
+        state = d.detect(_make_packet("chat", "fix my code"), sm, "s1", inference=slow)
+        assert state.current_goal.goal_id == "trip_planning"      # carried this turn
+        slow.set_result(_goal("debugging"))                       # arrives late
+        assert gd._LATE["s1"].goal_id == "debugging"
+        never = Future()
+        state = d.detect(_make_packet("chat", "it throws"), sm, "s1", inference=never)
+        assert state.current_goal.goal_id == "debugging" and state.goal_shifts == 1
+
+    def test_prompt_carries_recent_conversation(self):
+        sm = _make_session_manager()
+        sm.get_history.return_value = [{"role": "user", "content": "I'm going to Lisbon"},
+                                       {"role": "assistant", "content": "Lovely city."}]
+        seen = {}
+
+        class _LLM:
+            def create_chat_completion(self, messages, **kw):
+                seen["prompt"] = messages[0]["content"]
+                return {"choices": [{"message": {"content": "GOAL_ID: trip_planning\nDESCRIPTION: plan\nCONFIDENCE: high"}}]}
+
+        pool = MagicMock()
+        pool.get_model_for_role.return_value = _LLM()
+        fut = GoalDetector().start_inference(_make_packet("chat", "what should I pack?"), sm, "s1", pool, intent="chat")
+        assert fut.result(timeout=5).goal_id == "trip_planning"
+        assert "User: I'm going to Lisbon" in seen["prompt"] and "GAIA: Lovely city." in seen["prompt"]

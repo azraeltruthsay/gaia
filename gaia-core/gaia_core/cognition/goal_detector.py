@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Dict, List, Optional
 
 from gaia_common.protocols.cognition_packet import (
     CognitionPacket,
@@ -36,9 +38,28 @@ FAST_PATH_MAP: dict[str, tuple[str, str]] = {
     "acknowledgement": ("casual_conversation", "Acknowledging or confirming understanding"),
 }
 
-# LLM prompt template — kept lean for ~280 token budget
+# How much of the conversation the goal is inferred from (rdq1.7, 2026-12-01):
+# it used to see only the current message, so "overarching" meant this one.
+HISTORY_MESSAGES = 4
+HISTORY_CHARS = 300
+# How long the goal section waits for the background inference before using
+# the carried goal (the result is then kept for the next turn).
+WAIT_SECONDS = 0.3
+
+# One background worker: the inference starts early in the turn, alongside
+# retrieval and intent detection, instead of on the turn's critical path.
+_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="goal")
+# Results that arrived after their turn used the carried goal, by session;
+# the next turn persists them (only the turn's own thread writes the session).
+_LATE: Dict[str, "DetectedGoal"] = {}
+_LATE_LOCK = threading.Lock()
+
+# LLM prompt template — kept lean
 _GOAL_PROMPT = """\
-Given the user's message and detected intent, classify the user's overarching goal in 1-2 words (snake_case) and a brief description.
+Given the conversation so far, the user's latest message and its detected intent, classify what the user is trying to accomplish overall in 1-2 words (snake_case) and a brief description. If the conversation has moved on to something new, give the new goal.
+
+Recent conversation:
+{history}
 
 Intent: {intent}
 User message: {user_input}
@@ -83,8 +104,16 @@ class GoalDetector:
         session_manager,
         session_id: str,
         model_pool=None,
+        inference: Optional[Future] = None,
     ) -> GoalState:
-        """Run the three-path detection pipeline and return an updated GoalState."""
+        """The turn's goal.
+
+        Fast path for self-evident intents. Otherwise the goal is inferred
+        every turn from the recent conversation (start_inference, begun early
+        in the turn); a goal that differs from the carried one is a shift. If
+        the inference isn't ready within WAIT_SECONDS, the carried goal is
+        used and the result is kept for the next turn. Without an inference
+        handle: carry, else infer now (the old path)."""
         intent_str = packet.intent.user_intent if packet.intent else ""
         user_input = packet.content.original_prompt if packet.content else ""
 
@@ -94,6 +123,26 @@ class GoalDetector:
             state = GoalState(current_goal=fast_goal, turn_count=0)
             self._persist_goal(session_manager, session_id, state)
             logger.info(f"Goal fast-path: {fast_goal.goal_id} ({fast_goal.confidence.value})")
+            return state
+
+        if inference is not None:
+            with _LATE_LOCK:
+                late = _LATE.pop(session_id, None)
+            carried = self._session_carry(session_manager, session_id, persist=False)
+            if late is not None:   # last turn's inference, finished after that turn
+                carried = self._adopt(carried, late)
+            try:
+                goal = inference.result(timeout=WAIT_SECONDS)
+            except Exception:
+                goal = None
+                if not inference.done():
+                    inference.add_done_callback(lambda f, sid=session_id: _keep_late(sid, f))
+                    logger.info("Goal inference not ready; using the carried goal, keeping the result for next turn")
+            state = self._adopt(carried, goal) if goal else (carried or GoalState())
+            if state.current_goal:
+                self._persist_goal(session_manager, session_id, state)
+                logger.info(f"Goal: {state.current_goal.goal_id} ({state.current_goal.source}, "
+                            f"turn {state.turn_count}, shifts {state.goal_shifts})")
             return state
 
         # Path 2: Session carry — reuse active goal from previous turn
@@ -116,6 +165,47 @@ class GoalDetector:
         # No goal detected — return empty state
         return GoalState()
 
+    @staticmethod
+    def _adopt(carried: Optional[GoalState], goal: "DetectedGoal") -> GoalState:
+        """The inferred goal as this turn's: the same goal continues (its turn
+        count goes on), a different one is a shift (the old one is kept)."""
+        if carried and carried.current_goal and carried.current_goal.goal_id == goal.goal_id:
+            return GoalState(current_goal=goal, previous_goals=list(carried.previous_goals or []),
+                             turn_count=carried.turn_count, goal_shifts=carried.goal_shifts)
+        previous = list(carried.previous_goals or []) if carried else []
+        if carried and carried.current_goal:
+            previous = (previous + [carried.current_goal])[-5:]
+        shifts = (carried.goal_shifts + 1) if carried and carried.current_goal else 0
+        return GoalState(current_goal=goal, previous_goals=previous, turn_count=0, goal_shifts=shifts)
+
+    def start_inference(self, packet: CognitionPacket, session_manager, session_id: str,
+                        model_pool, intent: str = "") -> Optional[Future]:
+        """Begin inferring the goal in the background; detect() collects it."""
+        user_input = packet.content.original_prompt if packet.content else ""
+        if model_pool is None or not (user_input or "").strip():
+            return None
+        history = _recent_history(session_manager, session_id)
+        return _EXECUTOR.submit(self._infer, user_input, intent or "unknown", history, model_pool)
+
+    def _infer(self, user_input: str, intent: str, history: str, model_pool) -> Optional["DetectedGoal"]:
+        try:
+            llm = model_pool.get_model_for_role("lite")
+        except Exception:
+            llm = None
+        if llm is None:
+            return None
+        prompt = _GOAL_PROMPT.format(history=history or "(none)", intent=intent,
+                                     user_input=user_input[:500])
+        try:
+            result = llm.create_chat_completion(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2, max_tokens=128)
+            text = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            return self._parse_llm_response(text)
+        except Exception as e:
+            logger.warning(f"Goal inference failed: {e}")
+            return None
+
     # ── Fast-path detection ──────────────────────────────────────────
 
     def _fast_path_detect(self, intent: str, user_input: str) -> Optional[DetectedGoal]:
@@ -134,7 +224,7 @@ class GoalDetector:
 
     # ── Session carry ────────────────────────────────────────────────
 
-    def _session_carry(self, session_manager, session_id: str) -> Optional[GoalState]:
+    def _session_carry(self, session_manager, session_id: str, persist: bool = True) -> Optional[GoalState]:
         """Carry forward the active goal from the previous turn with decay."""
         if session_manager is None:
             return None
@@ -173,7 +263,8 @@ class GoalDetector:
             goal_shifts=stored.get("goal_shifts", 0),
         )
         # Persist updated turn count
-        self._persist_goal(session_manager, session_id, state)
+        if persist:
+            self._persist_goal(session_manager, session_id, state)
         return state
 
     # ── LLM inference ────────────────────────────────────────────────
@@ -195,7 +286,7 @@ class GoalDetector:
         if not user_input.strip():
             return None
 
-        prompt = _GOAL_PROMPT.format(intent=intent_str, user_input=user_input[:500])
+        prompt = _GOAL_PROMPT.format(history="(none)", intent=intent_str, user_input=user_input[:500])
 
         try:
             result = llm.create_chat_completion(
@@ -295,3 +386,28 @@ class GoalDetector:
             "goal_shifts": state.goal_shifts,
         }
         session_manager.set_session_meta(session_id, "goal_state", serialized)
+
+
+def _keep_late(session_id: str, fut: Future) -> None:
+    try:
+        goal = fut.result()
+    except Exception:
+        return
+    if goal is not None:
+        with _LATE_LOCK:
+            _LATE[session_id] = goal
+
+
+def _recent_history(session_manager, session_id: str) -> str:
+    """The last few exchanges, trimmed, oldest first."""
+    try:
+        msgs: List[dict] = list(session_manager.get_history(session_id) or [])[-HISTORY_MESSAGES:]
+    except Exception:
+        return ""
+    lines = []
+    for m in msgs:
+        role = "User" if m.get("role") == "user" else "GAIA"
+        text = " ".join(str(m.get("content") or "").split())[:HISTORY_CHARS]
+        if text:
+            lines.append(f"{role}: {text}")
+    return "\n".join(lines)

@@ -3028,6 +3028,20 @@ class AgentCore:
             # Enhance the packet with knowledge from the knowledge base
             packet = enhance_packet(packet)
     
+            # rdq1.7: the turn's goal is inferred in the background from the
+            # recent conversation, alongside RAG, intent detection and
+            # retrieval; the goal section below collects it.
+            _goal_detector = None
+            _goal_inference = None
+            if pipeline_depth == "THINKER":
+                try:
+                    from gaia_core.cognition.goal_detector import GoalDetector
+                    _goal_detector = GoalDetector(config=self.config)
+                    _goal_inference = _goal_detector.start_inference(
+                        packet, self.session_manager, session_id, self.model_pool,
+                        intent=_early_intent)
+                except Exception:
+                    logger.debug("Goal inference could not start (non-fatal)", exc_info=True)
             _mark("rag")
             # RAG: Retrieve documents from vector store if a knowledge base is specified.
             # Phase 4 dedup: if the semantic probe already found strong hits from the
@@ -3561,12 +3575,13 @@ class AgentCore:
             if pipeline_depth == "THINKER":
                 try:
                     from gaia_core.cognition.goal_detector import GoalDetector
-                    goal_detector = GoalDetector(config=self.config)
+                    goal_detector = _goal_detector or GoalDetector(config=self.config)
                     packet.goal_state = goal_detector.detect(
                         packet=packet,
                         session_manager=self.session_manager,
                         session_id=session_id,
                         model_pool=self.model_pool,
+                        inference=_goal_inference,
                     )
                     if packet.goal_state and packet.goal_state.current_goal:
                         ts_write({
