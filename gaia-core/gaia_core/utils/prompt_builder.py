@@ -370,8 +370,12 @@ def correction_line(asked: str, messages: List[Dict]) -> str:
             "words; where it already agrees with them, say so. Then carry on from what they said.")
 
 
+# 2026-12-01: "Post 'Good evening' in the general channel on Discord" matched
+# none of grotto / discord channel / the channel; she had no tool line and
+# said she couldn't post to Discord at all.
 _POST_ASK_RE = re.compile(
-    r"\b(?:post|say|tell|send|message|announce|share|let)\b[^.?!]{0,120}\b(?:grotto|discord channel|the channel)\b"
+    r"\b(?:post|send|announce|share|message)\b[^.?!]{0,120}\b(?:grotto|discord|channel)\b"
+    r"|\b(?:say|tell|let)\b[^.?!]{0,120}\b(?:grotto|channel)\b"
     r"|\b(?:grotto|discord channel)\b[^.?!]{0,60}\b(?:post|say|tell|send|announce)\b", re.IGNORECASE)
 
 

@@ -1994,10 +1994,26 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     # expand_context is the CFR recall fault-handler — never
                                     # suppress it; it's how GAIA pages a set-aside turn back
                                     # into focus, and is meaningful even on a chatty turn.
-                                    if _suppress_tools and pe.tool_name != "expand_context":
+                                    # l63t: only a call AROUND a chat reply is noise. A
+                                    # call that is the reply ("Post 'Good evening from
+                                    # GAIA' in the channel" read as a greeting) means the
+                                    # intent was misread; dropped, it left an empty
+                                    # "[Prime]". It goes through, checks and all.
+                                    from gaia_core.memory.session_manager import _strip_mind_tag as _smt_l63t
+                                    _said_yet = _smt_l63t("".join(response_pieces)).strip()
+                                    # Kept only when it acts (writes, per DOMAIN_TOOLS): a
+                                    # worldstate() before a greeting is still the noise
+                                    # this suppression was made for (h3ds).
+                                    from gaia_common.utils.domain_tools import DOMAIN_TOOLS as _DT_l63t
+                                    _acts = bool(((_DT_l63t.get(pe.tool_name) or {}).get("actions") or {})
+                                                 .get(getattr(pe, "tool_action", "") or "", {}).get("writes"))
+                                    if _suppress_tools and pe.tool_name != "expand_context" and (_said_yet or not _acts):
                                         logger.info("Tool call '%s' suppressed (tool-free intent)", pe.tool_name)
                                         _suppressed_tool_count += 1
                                         continue
+                                    if _suppress_tools:
+                                        logger.info("Tool call '%s' kept on a tool-free intent: it acts and is the whole reply",
+                                                    pe.tool_name)
                                     if _recent_recall_turn and pe.tool_name != "expand_context":
                                         logger.info("Tool call '%s' dropped: the visible turns answer a recent recall",
                                                     pe.tool_name)
