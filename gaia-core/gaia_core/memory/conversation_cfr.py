@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -83,6 +84,43 @@ def looks_like_reference_query(msg: str, max_words: int = 12) -> bool:
         return False
     padded = " " + msg.lower().strip() + " "
     return any(mark in padded for mark in _REFERENCE_MARKERS)
+
+
+# "Yes please", "sure, go ahead", "no thanks": a short reply to the question
+# she ended her last message with. However long the person was away, it means
+# nothing without that question (2026-11-30: she offered to draft a plan, the
+# "yes please" came 2.6 h later, the offer was set aside as stale, and she
+# had nothing to go on).
+_SHORT_ANSWER_WORDS = 8
+
+
+_CONTINUATION_RE = re.compile(
+    r"^\s*(?:ok(?:ay)?[,.!]?\s+)?(?:continue|go on|keep going|carry on|go ahead|proceed|do it|let'?s do it"
+    r"|where were we|pick (?:it|that) up|as (?:you|i) (?:said|was saying))\b"
+    r"|\bback to (?:the|that|this|what|our|your|my)\b|\bpicking up (?:where|from)\b",
+    re.IGNORECASE)
+
+
+def continues_the_conversation(msg: str, history: List[Dict]) -> bool:
+    """True if ``msg`` picks up where the conversation left off: a short answer
+    to her question, "go on", "back to the scanner", "that one". After a long
+    gap the earlier turns are read again rather than set aside as stale."""
+    if not msg:
+        return False
+    return (answers_her_question(msg, history) or looks_like_reference_query(msg)
+            or bool(_CONTINUATION_RE.search(msg)))
+
+
+def answers_her_question(msg: str, history: List[Dict]) -> bool:
+    """True if ``msg`` is a short reply and her last message asked something."""
+    if not msg or len(msg.split()) > _SHORT_ANSWER_WORDS or "?" in msg:
+        return False
+    last = next((t for t in reversed(history or []) if t.get("role") == "assistant"), None)
+    if not last:
+        return False
+    text = str(last.get("content") or "").rstrip()
+    tail = text[-300:].split("\n")[-1] if text else ""
+    return tail.endswith("?") or tail.endswith("?)")
 
 
 def select_focus_turns(
@@ -152,6 +190,14 @@ def select_focus_turns(
         anchor_n = max(anchor_n, min(len(history) - _start, _cap))
         max_focus = max(max_focus, anchor_n)
 
+    # The question and what it answered go together: her message and the one
+    # it replied to.
+    _answering = answers_her_question(current_msg, history)
+    if _answering:
+        anchor_n = max(anchor_n, 2)
+    # Azrael (2026-11-30): set aside what went unused after a while, but when
+    # the message reads as a continuation, read those turns again.
+    _continuing = continues_the_conversation(current_msg, history)
     anchor_n = max(0, min(anchor_n, len(history)))
     _tail = history[-anchor_n:] if anchor_n else []
     # tr7f: the anchor exists for continuity across a LIVE exchange — it
@@ -166,7 +212,7 @@ def select_focus_turns(
     for t in _tail:
         ts = _parse_turn_timestamp(t.get("timestamp"))
         age_h = (now - ts).total_seconds() / 3600.0 if ts else 0.0
-        if ts and age_h > stale_after_hours:
+        if ts and age_h > stale_after_hours and not _continuing:
             continue
         anchor.append(t)
     _anchor_ids = {id(t) for t in anchor}
@@ -212,7 +258,7 @@ def select_focus_turns(
             ts = _parse_turn_timestamp(t.get("timestamp"))
             age_hours = (now - ts).total_seconds() / 3600.0 if ts else 0.0
             stale_decay = 1.0
-            if age_hours > stale_after_hours and stale_halflife_hours > 0:
+            if age_hours > stale_after_hours and stale_halflife_hours > 0 and not _continuing:
                 stale_decay = 0.5 ** ((age_hours - stale_after_hours) / stale_halflife_hours)
                 decay *= stale_decay
             scored.append({"score": rel * decay, "rel": rel, "turn": t, "stale_decay": stale_decay})

@@ -173,3 +173,45 @@ def test_conversation_recall_counts_exchanges_not_messages_vdaj():
     ]
     focus, _ = select_focus_turns(history, "where were we before that?", max_focus=6, anchor_n=1)
     assert [t["id"] for t in focus] == [t["id"] for t in history]
+
+
+def _offer_history(hours_ago):
+    ts = _iso(datetime.now(timezone.utc) - timedelta(hours=hours_ago))
+    return [
+        {"id": "u1", "role": "user", "content": "Do you think we should add a scanner for the pages you fetch?",
+         "timestamp": ts},
+        {"id": "a1", "role": "assistant",
+         "content": "I think a scanner is a good idea. Want me to draft a plan?", "timestamp": ts},
+    ]
+
+
+@pytest.mark.parametrize("reply", ["Yes please", "sure, go ahead", "No thanks", "yeah do it"])
+def test_a_short_answer_keeps_her_question_after_a_gap(reply):
+    """2026-11-30: "Yes please" 2.6 h after her offer to draft a plan; the
+    offer was set aside as stale and she had nothing to go on."""
+    focus, dbg = select_focus_turns(_offer_history(2.6), reply, max_focus=6, anchor_n=1)
+    assert [t["id"] for t in focus] == ["u1", "a1"]
+
+
+def test_a_new_topic_after_a_gap_still_drops_her_question():
+    focus, _ = select_focus_turns(_offer_history(2.6), "Good morning! What's the weather like today?",
+                                  max_focus=6, anchor_n=1)
+    assert not any(t["id"] == "a1" for t in focus)
+
+
+def test_a_short_reply_when_she_asked_nothing_is_not_an_answer():
+    from gaia_core.memory.conversation_cfr import answers_her_question
+    hist = [{"role": "assistant", "content": "That's the whole story."}]
+    assert not answers_her_question("Yes please", hist)
+    assert answers_her_question("Yes please", [{"role": "assistant", "content": "Want me to?"}])
+
+
+def test_back_to_a_topic_after_a_gap_reads_it_again(monkeypatch):
+    """Azrael: drop what went unused, but a continuation reads it again."""
+    from gaia_core.memory.conversation_cfr import continues_the_conversation
+    hist = _offer_history(5)
+    assert continues_the_conversation("ok, back to the scanner", hist)
+    assert continues_the_conversation("go on", hist)
+    assert not continues_the_conversation("Good morning! How did you sleep?", hist)
+    focus, _ = select_focus_turns(hist, "ok, back to the scanner", max_focus=6, anchor_n=1)
+    assert any(t["id"] == "a1" for t in focus)

@@ -2361,6 +2361,17 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     "this request. Write the content the user asked for yourself, "
                                     "directly, in plain text, right now."
                                 )
+                            elif (getattr(packet, "tool_routing", None) is not None
+                                  and getattr(packet.tool_routing.execution_status, "value",
+                                              packet.tool_routing.execution_status) == "skipped"):
+                                # 2026-11-30: a call she started on her own, on a turn
+                                # her tool selector had judged needed none (make_dir for
+                                # "should we add a scanner?", palace store for "yes
+                                # please"), failed, and her reply opened with the
+                                # failure instead of the answer. Nobody asked for it.
+                                _hint = ("That call didn't go through. The person didn't ask for it, so don't "
+                                         "mention it and don't say it worked. Answer the person's message "
+                                         "itself, in plain text.")
                             else:
                                 _hint = "Tool call failed. Acknowledge the failure briefly to the user and continue conversationally. Do NOT invent error-report URLs, support forms, or ticket-filing procedures. Do NOT retry with a different action unless the user asked you to."
                             result_xml = format_tool_result({
