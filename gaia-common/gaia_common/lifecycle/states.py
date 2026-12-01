@@ -22,11 +22,11 @@ The "clutch" is not a state — it's the transition protocol itself:
   3. Load target tier
   4. Replay context into new backend
 
-VRAM budget (measured on RTX 5080 16GB):
-  Core E4B NF4 safetensors:    ~8.8 GB
-  Prime 26B-A4B Expert Buffered: ~4.6 GB
-  CUDA context overhead:        ~2.9 GB (manager process, unavoidable while running)
-  Both on GPU simultaneously:   NOT FEASIBLE on 16 GB (13.4 GB + KV cache = OOM)
+VRAM budget (RTX 5080 16GB; which models these are is read from the engines
+and /models/LINEAGE.json, not written here):
+  Core on GPU (gaia_cpp Q6_K + projector + MTP): ~12.8 GB (12.95 of 16.3 measured 2026-11-10)
+  Prime on GPU (NF4):                            ~4.6 GB
+  Both on GPU simultaneously: not feasible on 16 GB
 """
 
 import json
@@ -296,7 +296,7 @@ GEAR_INFO: Dict[LifecycleState, dict] = {
     },
     LifecycleState.AWAKE: {
         "gear": "1", "name": "Operator",
-        "description": "Core 12B on GPU (gaia_cpp: Q6_K + projector + MTP, q8_0 KV). Rapid chat, vision, audio, tools.",
+        "description": "Core on GPU (gaia_cpp: Q6_K + projector + MTP, q8_0 KV). Rapid chat, vision, audio, tools.",
         # Core's own allocation, measured 2026-11-10 (frlp): ~12.5 GB.
         "vram_estimate_mb": 12800,
     },
@@ -309,7 +309,7 @@ GEAR_INFO: Dict[LifecycleState, dict] = {
     },
     LifecycleState.FOCUSING: {
         "gear": "2", "name": "Sovereign",
-        "description": "Prime 26B-A4B on GPU (Expert Buffered). Deep reasoning.",
+        "description": "Prime on GPU (NF4). Deep reasoning.",
         "vram_estimate_mb": 4600,
     },
     LifecycleState.MEDITATION: {

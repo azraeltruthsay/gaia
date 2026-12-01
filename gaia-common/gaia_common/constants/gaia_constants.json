@@ -667,24 +667,18 @@
     }
   },
   "MODEL_REGISTRY": {
+    "_about": "Paths only. Which model each tier runs, and its history, is read from the engines and /models/LINEAGE.json (gaia_common/utils/self_model.py); descriptions kept here went stale (rdq1, 2026-12-01).",
     "models_dir": "/models",
     "prime": {
       "base": "/models/Qwen/Qwen3-VL-8B-Instruct",
       "merged": "/models/prime",
       "gguf": "/models/prime.gguf",
-      "family": "qwen3-vl",
-      "params": "8B",
-      "multimodal": true,
-      "notes": "Qwen3-VL-8B-GAIA-Prime-v1, Azrael identity-aligned, self-abliterated 2026-06-09. Symlinks: prime -> Qwen3-VL-8B-GAIA-Prime-v1-abliterated, prime.gguf -> its Q4_K_M."
+      "multimodal": true
     },
     "core": {
-      "base": "/models/google/gemma-4-E4B",
       "merged": "/models/core",
       "gguf": "/models/core.gguf",
-      "family": "gemma4",
-      "params": "E4B",
-      "multimodal": true,
-      "notes": "Gemma4-E4B-GAIA-Core CORE_IDENTITY_V3 (baked 2026-06-09). Symlinks: core -> ...-Multimodal-CORE_IDENTITY_V3, core.gguf -> IDENTITY_V3-Q8_0."
+      "multimodal": true
     },
     "nano": {
       "merged": "/models/nano",

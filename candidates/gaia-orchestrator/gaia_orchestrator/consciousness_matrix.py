@@ -305,7 +305,7 @@ class ConsciousnessMatrix:
     # Sovereign Duality: Two-tier architecture (Core + Prime)
     # Nano (E2B) deprecated — E4B handles all operator tasks including triage.
     # Core (E4B): 8.8GB NF4 on GPU — operator, triage, tools, vision, audio
-    # Prime (26B-A4B): 4.6GB Expert Buffering — deep reasoning, FOCUSING only
+    # Prime (NF4, ~4.6 GB): deep reasoning, FOCUSING only
     # Future: E4B text-only reflex (~2.8GB) + on-demand modality tower loading
     _PRESETS = {
         "awake": {"core": ConsciousnessLevel.CONSCIOUS, "prime": ConsciousnessLevel.SUBCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
