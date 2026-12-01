@@ -296,12 +296,27 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
     return out
 
 
+def _auth_headers(method: str, path: str) -> dict:
+    """gaia-core's own signing (gaia_common.utils.service_auth), loaded from the
+    mounted repo rather than copied here: one source for the HMAC."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_gaia_service_auth", "/gaia/GAIA_Project/gaia-common/gaia_common/utils/service_auth.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.auth_headers(method, path)
+    except Exception:
+        return {}
+
+
 def archive_sessions(run_id: str) -> dict:
     """The run's sessions leave her session store for the drill archive (2nzm.4)."""
     try:
         req = urllib.request.Request(f"{CORE}/drills/archive",
                                      data=json.dumps({"prefix": f"simon-{run_id}", "label": run_id}).encode(),
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json",
+                                              **_auth_headers("POST", "/drills/archive")})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read())
     except Exception as e:
