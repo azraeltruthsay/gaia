@@ -38,13 +38,6 @@ SYNC_ITEMS=(
     "sleep_state/prime.md"
     "sleep_state/prime_previous.md"
     "lite_journal/Lite.md"
-    # Inter-service HMAC auth key (GAIA_Project-8j0q): docker-compose.ha.yml
-    # points candidate-core/mcp at LIVE gaia-mcp/gaia-core for real failover,
-    # but the candidate shared volume never gets this file on its own — every
-    # approval-gated tool call (write_file, ai_write, shell) 401s against the
-    # live service without it. Same key value system-wide, so a plain copy
-    # (not a per-candidate key) is correct.
-    "secrets/gaia_service_key"
 )
 
 case "$MODE" in

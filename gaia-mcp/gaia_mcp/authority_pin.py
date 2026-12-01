@@ -32,7 +32,10 @@ from gaia_common.utils import domain_tools as dt
 
 logger = logging.getLogger("GAIA.MCP.AuthorityPin")
 
-PIN_PATH = Path(os.environ.get("AUTHORITY_PIN_PATH", "/shared/authority/pinned.json"))
+# compose sets /authority/pinned.json: a volume only gaia-mcp mounts. On the
+# shared volume anything could delete the pin, and gaia-mcp would re-pin from
+# the code at its next start (rdq1, 2026-12-01).
+PIN_PATH = Path(os.environ.get("AUTHORITY_PIN_PATH", "/authority/pinned.json"))
 ADOPTIONS_PATH = PIN_PATH.with_name("adoptions.jsonl")
 KEY_PATHS = (os.environ.get("GAIA_MCP_PIN_KEY_FILE", ""), "/run/secrets/gaia_mcp_pin_key")
 FIRST_START = "first start (unconfirmed)"

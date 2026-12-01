@@ -42,6 +42,8 @@ services:
     hostname: gaia-orchestrator
     restart: unless-stopped
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
       # Docker socket for container management
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -50,10 +52,20 @@ services:
       # Shared state for persistence
       - gaia-shared:/shared:rw
       - gaia-candidate-shared:/candidate-shared:rw
-      # Project root rw: the orchestrator is the self-deploy "hands" — it
-      # runs git checkout/commit for rollback + auto-commit (kmcb). Was ro,
-      # which silently broke /candidate/rollback (EROFS on checkout).
-      - .:/gaia/GAIA_Project:rw
+      # The orchestrator is the self-deploy "hands" (kmcb): it promotes,
+      # commits and rolls back. It writes git, candidates/ and the service
+      # code dirs (_PROD_SRC_DIRS); the rest of the repo (compose files,
+      # scripts, knowledge) is read-only to it (rdq1, 2026-12-01).
+      - .:/gaia/GAIA_Project:ro   # rdq1: the repo is read-only; writable paths below
+      - ./.git:/gaia/GAIA_Project/.git:rw
+      - ./candidates:/gaia/GAIA_Project/candidates:rw
+      - ./gaia-core:/gaia/GAIA_Project/gaia-core:rw
+      - ./gaia-web:/gaia/GAIA_Project/gaia-web:rw
+      - ./gaia-mcp:/gaia/GAIA_Project/gaia-mcp:rw
+      - ./gaia-study:/gaia/GAIA_Project/gaia-study:rw
+      - ./gaia-orchestrator:/gaia/GAIA_Project/gaia-orchestrator:rw
+      - ./gaia-audio:/gaia/GAIA_Project/gaia-audio:rw
+      - ./gaia-common:/gaia/GAIA_Project/gaia-common:rw
       # Warm pool for model sync (self-awareness pipeline)
       - ${GAIA_WARM_POOL_HOST:-/mnt/gaia_warm_pool}:/warm_pool:rw
       # Model store: source side of /warm-pool/sync (was never mounted, so
@@ -203,9 +215,15 @@ services:
 
     volumes:
       # Project root for unified access
-      - .:/gaia/GAIA_Project:rw
+      - .:/gaia/GAIA_Project:ro   # rdq1: the repo is read-only; writable paths below
+      - ./candidates:/gaia/GAIA_Project/candidates:rw          # her self-repair (CodeMind)
+      - ./knowledge/curricula:/gaia/GAIA_Project/knowledge/curricula:rw   # self-study syllabus, curriculum sync
       # Source code (development mode)
-      - ./gaia-core:/app:rw
+      - ./gaia-core:/app:ro
+      - ./gaia-core/data:/app/data:rw         # session vectors
+      - ./gaia-core/logs:/app/logs:rw
+      - ./gaia-core/scratch:/app/scratch:rw
+      - ./gaia-core/shared:/app/shared:rw
       # Entrypoint (live reload — standby control)
       - ./gaia-core/entrypoint.sh:/entrypoint.sh:ro
       # Shared library (development mode - mount for live reload)
@@ -237,6 +255,7 @@ services:
       - gaia-shared:/shared:rw
 
     environment:
+      - GAIA_MERGE_CANDIDATES_DIR=/shared/world_merges   # runtime data, not repo (rdq1)
       # The engine's awareness injection and CogPacket compression shape prompts;
       # never installed here before the engine became one shared mount — keep off.
       - GAIA_ENGINE_AWARENESS=${GAIA_ENGINE_AWARENESS:-0}
@@ -427,6 +446,7 @@ services:
       start_period: 60s
 
     secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - groq_api_key
       # ccqf: no gaia_mcp_totp_secret. Only gaia-mcp checks Azrael's code; code
       # the doctor deploys into gaia-core can't read the approver's secret.
@@ -453,7 +473,7 @@ services:
       # Project root for unified access
       - .:/gaia/GAIA_Project:ro
       # Source code (development mode)
-      - ./gaia-web:/app:rw
+      - ./gaia-web:/app:ro
       # Shared library (development mode)
       - ./gaia-common:/gaia-common:ro
       # GAIA Engine Python overlay (preserves compiled cpp .so from docker build)
@@ -547,6 +567,7 @@ services:
           memory: 2048M
 
     secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - discord_bot_token
 
   # ═══════════════════════════════════════════════════════════════════════════
@@ -563,11 +584,15 @@ services:
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
       # Project root for unified access
-      - .:/gaia/GAIA_Project:rw
+      - .:/gaia/GAIA_Project:ro   # rdq1: the repo is read-only; writable paths below
       # Source code (development mode)
-      - ./gaia-study:/app:rw
+      - ./gaia-study:/app:ro
+      - ./gaia-study/gptqmodel_offload:/app/gptqmodel_offload:rw
+      - ./gaia-study/unsloth_compiled_cache:/app/unsloth_compiled_cache:rw
       # Shared library (development mode)
       - ./gaia-common:/gaia-common:ro
       # GAIA Engine Python overlay (preserves compiled cpp .so from docker build)
@@ -596,6 +621,7 @@ services:
       - gaia-shared:/shared:rw
 
     environment:
+      - GAIA_MERGE_CANDIDATES_DIR=/shared/world_merges   # runtime data, not repo (rdq1)
       # The engine's awareness injection and CogPacket compression shape prompts;
       # never installed here before the engine became one shared mount — keep off.
       - GAIA_ENGINE_AWARENESS=${GAIA_ENGINE_AWARENESS:-0}
@@ -667,9 +693,12 @@ services:
 
     volumes:
       # Project root for unified access
-      - .:/gaia/GAIA_Project:rw
+      - .:/gaia/GAIA_Project:ro   # rdq1: the repo is read-only; writable paths below
       # Source code (development mode)
-      - ./gaia-mcp:/app:rw
+      - ./gaia-mcp:/app:ro
+      # The pinned authority tiers: a volume only gaia-mcp mounts. On /shared,
+      # anything could delete the pin and gaia-mcp would re-pin from code (rdq1).
+      - gaia-authority:/authority:rw
       # Shared library (development mode)
       - ./gaia-common:/gaia-common:ro
       # GAIA Engine Python overlay (preserves compiled cpp .so from docker build)
@@ -701,6 +730,7 @@ services:
       - /home/azrael/.notebooklm:/auth/notebooklm:ro
 
     environment:
+      - AUTHORITY_PIN_PATH=/authority/pinned.json
       # The engine's awareness injection and CogPacket compression shape prompts;
       # never installed here before the engine became one shared mount — keep off.
       - GAIA_ENGINE_AWARENESS=${GAIA_ENGINE_AWARENESS:-0}
@@ -754,6 +784,7 @@ services:
       start_period: 30s
 
     secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - gaia_mcp_totp_secret
       # 2nzm.6: signs the pinned authority tiers; gaia-mcp only
       - gaia_mcp_pin_key
@@ -773,10 +804,12 @@ services:
     depends_on:
       - gaia-core
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
       # Project root for unified access
       - .:/gaia/GAIA_Project:ro
-      - ./gaia-audio:/app:rw
+      - ./gaia-audio:/app:ro
       - ./gaia-common:/gaia-common:ro
       # GAIA Engine Python overlay (preserves compiled cpp .so from docker build)
       # The whole engine package, Python and gaia_cpp native build (gaia-engine/
@@ -974,6 +1007,8 @@ services:
     hostname: gaia-monkey
     restart: unless-stopped
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /usr/bin/docker:/usr/bin/docker:ro
@@ -1209,6 +1244,10 @@ volumes:
   gaia-sandbox:
     name: gaia-sandbox
 
+  # gaia-mcp's pinned authority tiers (mounted in gaia-mcp only)
+  gaia-authority:
+    name: gaia-authority
+
   # Elasticsearch data persistence
   gaia-elastic-data:
     name: gaia-elastic-data
@@ -1238,7 +1277,7 @@ secrets:
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
   gaia_mcp_pin_key:
-    # 2nzm.6: HMAC key for /shared/authority/pinned.json. Mounted in gaia-mcp
+    # 2nzm.6: HMAC key for /authority/pinned.json. Mounted in gaia-mcp
     # only, so nothing else can sign a pin; /run/secrets is Blast-Shielded
     # from her shell and file tools.
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key

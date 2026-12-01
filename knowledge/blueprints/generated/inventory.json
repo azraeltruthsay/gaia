@@ -1542,7 +1542,9 @@
      "where": "gaia-audio/gaia_audio/main.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
      "mode": "ro",
@@ -1551,7 +1553,7 @@
      "type": "bind"
     },
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": "gaia-audio",
      "target": "/app",
      "type": "bind"
@@ -1607,6 +1609,7 @@
     "GAIA_LOCALE_CITY",
     "GAIA_LOCALE_LAT",
     "GAIA_LOCALE_LON",
+    "GAIA_MERGE_CANDIDATES_DIR",
     "GAIA_SERVICE",
     "GGUF_GPU_LAYERS",
     "GGUF_THREADS",
@@ -4194,19 +4197,56 @@
     }
    ],
    "secrets": [
+    "gaia_service_key",
     "groq_api_key"
    ],
    "volumes": [
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
      "type": "bind"
     },
     {
      "mode": "rw",
+     "source": "candidates",
+     "target": "/gaia/GAIA_Project/candidates",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "knowledge/curricula",
+     "target": "/gaia/GAIA_Project/knowledge/curricula",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
      "source": "gaia-core",
      "target": "/app",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-core/data",
+     "target": "/app/data",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-core/logs",
+     "target": "/app/logs",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-core/scratch",
+     "target": "/app/scratch",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-core/shared",
+     "target": "/app/shared",
      "type": "bind"
     },
     {
@@ -4304,6 +4344,12 @@
      "source": "gaia-shared",
      "target": "/shared",
      "type": "volume"
+    },
+    {
+     "mode": "ro",
+     "source": "gaia-core/gaia_core",
+     "target": "/app/gaia_core",
+     "type": "bind"
     }
    ]
   },
@@ -5182,11 +5228,11 @@
    ],
    "env": {
     "AUTHORITY_PIN_PATH": {
-     "candidate": null,
+     "candidate": "/authority/pinned.json",
      "code": [
-      "'/shared/authority/pinned.json'"
+      "'/authority/pinned.json'"
      ],
-     "compose": null,
+     "compose": "/authority/pinned.json",
      "where": [
       "gaia-mcp/gaia_mcp/authority_pin.py"
      ]
@@ -5529,20 +5575,27 @@
    ],
    "secrets": [
     "gaia_mcp_pin_key",
-    "gaia_mcp_totp_secret"
+    "gaia_mcp_totp_secret",
+    "gaia_service_key"
    ],
    "volumes": [
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
      "type": "bind"
     },
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": "gaia-mcp",
      "target": "/app",
      "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-authority",
+     "target": "/authority",
+     "type": "volume"
     },
     {
      "mode": "ro",
@@ -5632,6 +5685,12 @@
      "mode": "ro",
      "source": "/home/azrael/.notebooklm",
      "target": "/auth/notebooklm",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
+     "source": "gaia-mcp/gaia_mcp",
+     "target": "/app/gaia_mcp",
      "type": "bind"
     }
    ]
@@ -5865,7 +5924,9 @@
      "where": "gaia-monkey/gaia_monkey/main.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
      "mode": "ro",
@@ -6318,7 +6379,9 @@
     }
    },
    "image": "gaia-orchestrator:latest",
-   "libraries": [],
+   "libraries": [
+    "gaia-common"
+   ],
    "ports": [
     6410
    ],
@@ -6751,7 +6814,9 @@
      "where": "gaia-orchestrator/gaia_orchestrator/main.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
      "mode": "ro",
@@ -6778,9 +6843,63 @@
      "type": "volume"
     },
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": ".git",
+     "target": "/gaia/GAIA_Project/.git",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "candidates",
+     "target": "/gaia/GAIA_Project/candidates",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-core",
+     "target": "/gaia/GAIA_Project/gaia-core",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-web",
+     "target": "/gaia/GAIA_Project/gaia-web",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-mcp",
+     "target": "/gaia/GAIA_Project/gaia-mcp",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-study",
+     "target": "/gaia/GAIA_Project/gaia-study",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-orchestrator",
+     "target": "/gaia/GAIA_Project/gaia-orchestrator",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-audio",
+     "target": "/gaia/GAIA_Project/gaia-audio",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-common",
+     "target": "/gaia/GAIA_Project/gaia-common",
      "type": "bind"
     },
     {
@@ -7303,6 +7422,7 @@
     "GAIA_BLUEPRINTS_ROOT",
     "GAIA_ENGINE_AWARENESS",
     "GAIA_ENGINE_COGPACKET_COMPRESS",
+    "GAIA_MERGE_CANDIDATES_DIR",
     "GAIA_SERVICE",
     "HOME",
     "LD_LIBRARY_PATH",
@@ -8052,18 +8172,32 @@
      "where": "gaia-study/gaia_study/server.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
      "type": "bind"
     },
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": "gaia-study",
      "target": "/app",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-study/gptqmodel_offload",
+     "target": "/app/gptqmodel_offload",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "gaia-study/unsloth_compiled_cache",
+     "target": "/app/unsloth_compiled_cache",
      "type": "bind"
     },
     {
@@ -8149,6 +8283,12 @@
      "source": "gaia-shared",
      "target": "/shared",
      "type": "volume"
+    },
+    {
+     "mode": "ro",
+     "source": "gaia-study/gaia_study",
+     "target": "/app/gaia_study",
+     "type": "bind"
     }
    ]
   },
@@ -9682,7 +9822,8 @@
     }
    ],
    "secrets": [
-    "discord_bot_token"
+    "discord_bot_token",
+    "gaia_service_key"
    ],
    "volumes": [
     {
@@ -9692,7 +9833,7 @@
      "type": "bind"
     },
     {
-     "mode": "rw",
+     "mode": "ro",
      "source": "gaia-web",
      "target": "/app",
      "type": "bind"
@@ -9768,6 +9909,12 @@
      "source": "gaia-shared",
      "target": "/shared",
      "type": "volume"
+    },
+    {
+     "mode": "ro",
+     "source": "gaia-web/gaia_web",
+     "target": "/app/gaia_web",
+     "type": "bind"
     }
    ]
   },

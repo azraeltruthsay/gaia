@@ -17,8 +17,14 @@ services:
     restart: "no"
     user: "${UID:-1000}:${GID:-1000}"
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
-      - ./candidates/gaia-core:/app:rw
+      - ./candidates/gaia-core:/app:ro   # rdq1: code read-only; runtime data below
+      - ./candidates/gaia-core/data:/app/data:rw
+      - ./candidates/gaia-core/logs:/app/logs:rw
+      - ./candidates/gaia-core/scratch:/app/scratch:rw
+      - ./candidates/gaia-core/shared:/app/shared:rw
       - ./candidates/gaia-common:/gaia-common:ro
       # GAIA Engine Python overlay (GAIA_Project-p6j9): candidate never had
       # these mounts at all, so the embedded engine silently fell back to
@@ -41,6 +47,7 @@ services:
       - ../gaia-instance/logs:/logs:rw
 
     environment:
+      - GAIA_MERGE_CANDIDATES_DIR=/shared/world_merges
       # The engine's awareness injection and CogPacket compression shape prompts;
       # never installed here before the engine became one shared mount — keep off.
       - GAIA_ENGINE_AWARENESS=${GAIA_ENGINE_AWARENESS:-0}
@@ -152,8 +159,10 @@ services:
     restart: "no"
     user: "${UID:-1000}:${GID:-1000}"
 
+    secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
-      - ./candidates/gaia-web:/app:rw
+      - ./candidates/gaia-web:/app:ro
       - ./candidates/gaia-common:/gaia-common:ro
       - ../gaia-instance/knowledge:/knowledge:ro
       - ./knowledge/blueprints:/knowledge/blueprints:ro
@@ -205,6 +214,7 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
 
     environment:
+      - AUTHORITY_PIN_PATH=/authority/pinned.json
       - PYTHONPATH=/app:/app/gaia-common
       - GAIA_ENV=development
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -214,7 +224,8 @@ services:
       - KANKA_API_KEY=${KANKA_API_KEY:-}
 
     volumes:
-      - ./candidates/gaia-mcp:/app:rw
+      - ./candidates/gaia-mcp:/app:ro
+      - gaia-candidate-authority:/authority:rw
       - ./candidates/gaia-common:/app/gaia-common:ro
       # GAIA_Project-afg2: Dockerfile COPY-bakes gaia-common to /gaia-common at
       # build time (`pip install -e /gaia-common/`); config.py's constants
@@ -248,6 +259,7 @@ services:
       retries: 3
 
     secrets:
+      - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - gaia_mcp_totp_secret
       - gaia_mcp_pin_key
 
@@ -480,8 +492,12 @@ volumes:
   gaia-candidate-shared:
     name: gaia-candidate-shared
   gaia-candidate-sandbox:
+  gaia-candidate-authority:
+    name: gaia-candidate-authority
 
 secrets:
+  gaia_service_key:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
   # GAIA_Project-96xm: same enrolled secret as production's gaia_mcp_totp_secret
   # (docker-compose.yml) -- one human approver either way, so one secret.
   gaia_mcp_totp_secret:

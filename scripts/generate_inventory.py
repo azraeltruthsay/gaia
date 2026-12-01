@@ -551,7 +551,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="exit 1 if the generated files are stale")
     a = ap.parse_args()
-    prod = compose_config(["docker-compose.yml"])
+    # docker-compose.override.yml is applied by plain `docker compose`, which
+    # is how production runs: leaving it out described a different stack.
+    prod = compose_config(["docker-compose.yml"] + (["docker-compose.override.yml"]
+                          if (ROOT / "docker-compose.override.yml").exists() else []))
     try:
         # The "ha" profile is how the candidates run (gaia-core and gaia-mcp
         # candidates exist only under it).

@@ -48,7 +48,4 @@ None.
 
 ## Writable mounts of the whole repo
 
-- gaia-core: `/gaia/GAIA_Project` rw
-- gaia-mcp: `/gaia/GAIA_Project` rw
-- gaia-orchestrator: `/gaia/GAIA_Project` rw
-- gaia-study: `/gaia/GAIA_Project` rw
+None.

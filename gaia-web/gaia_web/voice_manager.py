@@ -702,7 +702,7 @@ class VoiceManager:
     def _signed_headers(method: str, path: str) -> dict:
         """HMAC auth headers for inter-service calls to gaia-audio (+ JSON type).
         gaia-audio's /transcribe and /synthesize are NOT public paths, so they
-        require an X-GAIA-Auth signature (shared key at /shared/secrets/gaia_service_key)."""
+        require an X-GAIA-Auth signature (the gaia_service_key Docker secret)."""
         h = {"Content-Type": "application/json"}
         try:
             from gaia_common.utils.service_auth import auth_headers

@@ -38,10 +38,11 @@ from typing import Dict, Optional
 logger = logging.getLogger("GAIA.ServiceAuth")
 
 # Where the shared secret lives
+# The Docker secret, mounted in each service that signs or verifies. The
+# world-readable copy on /shared is gone (rdq1, 2026-12-01).
 _SECRET_PATHS = [
     "/run/secrets/gaia_service_key",
     os.environ.get("GAIA_SERVICE_KEY_PATH", ""),
-    "/shared/secrets/gaia_service_key",
 ]
 
 # Header name
