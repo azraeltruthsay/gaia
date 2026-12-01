@@ -81,3 +81,27 @@ def test_a_listed_page_is_not_added_again(tmp_path):
     assert add_to_syllabus(e, syl) == 0
     units = yaml.safe_load(syl.read_text())["units"]
     assert sum(len(v) for v in units.values()) == 2
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("q", [
+    "Which user's open issues do you want to see?", "Are you able to access this folder ?",
+    "How does your palatial memory work?", "Which LoRA adapters are currently loaded?",
+    "Can you see if you can access Kanka? If so can you find the character entries?",
+    "Azrael: What's the name of the tool for marking a domain as trusted in the web tool set?",
+    "What's the priority order for these requests? Andy wants Blogett.pdf from the welding folder"])
+def test_not_study_material(q):
+    from gaia_core.cognition.self_improve import study_material
+    assert not study_material(q)
+
+
+@pytest.mark.parametrize("q", [
+    "A source reads 400 mR/hr at 2 m. What is the rate at 4 m behind 3 half-value layers?",
+    "GAIA, what code year of the IBC has Washington adopted?",
+    "How is flow in an open channel computed?", "What limits memory bandwidth in a DDR5 bus?",
+    "What issues come up when curing concrete in cold weather?"])
+def test_study_material(q):
+    from gaia_core.cognition.self_improve import study_material
+    assert study_material(q)

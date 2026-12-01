@@ -91,6 +91,23 @@ PLAN_THOUGHT = ("Questions I couldn't answer well lately (I was corrected, could
                 "Questions that aren't about engineering, I'll leave.")
 
 
+# beho: gaps come from every question she couldn't answer, and the planner
+# turned any of them into engineering topics ("Which user's open issues do
+# you want to see?" became Environmental Health Engineering, 2026-11-24). A
+# question to her, or about her own parts or someone's own things, isn't
+# study material. Words that are also engineering terms (channel, memory,
+# issues) are left out of the list on purpose.
+_ADDRESSED = re.compile(r"^\s*(?:GAIA|Azrael|[A-Z][a-z]+)\s*[:,]\s*")
+_TO_HER = re.compile(r"\b(?:you|your|yours|yourself|you'?re|you'?ve|you'?d|you'?ll)\b", re.IGNORECASE)
+_HER_THINGS = re.compile(r"\b(?:adapters?|lora|palace|tools?|sessions?|beads?|kanka|folders?|files?|pdfs?|"
+                         r"discord|dashboard|gaia)\b", re.IGNORECASE)
+
+
+def study_material(question: str) -> bool:
+    q = _ADDRESSED.sub("", question or "").strip()
+    return bool(q) and not _TO_HER.search(q) and not _HER_THINGS.search(q)
+
+
 def plan_topics(gaps: List[Dict], generate: Callable[[List[dict]], str]) -> List[str]:
     from gaia_core.cognition.inner_monologue import ask_myself
     listed = "\n".join(f"- {g['question'][:200]} ({g['kind']})" for g in gaps[:12])
@@ -218,7 +235,7 @@ def tick(generate: Optional[Callable[[List[dict]], str]] = None, now: Optional[f
     current = ar.active("engineering", os.environ.get("ENGINEERING_ADAPTER", ""))
 
     if stage == "idle":
-        gaps = learning_gaps.since(state.get("gaps_since", 0))
+        gaps = [g for g in learning_gaps.since(state.get("gaps_since", 0)) if study_material(g.get("question", ""))]
         if len(gaps) < MIN_GAPS or now - state.get("last_train", 0) < COOLDOWN_S or generate is None:
             return state
         topics = plan_topics(gaps, generate)
