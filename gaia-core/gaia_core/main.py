@@ -1890,6 +1890,7 @@ async def process_packet(packet_data: Dict[str, Any]):
             _pending_tool_calls = []
             _seen_tool_calls = set()  # Dedup repeated tool calls
             _tool_texts_for_observer: list = []
+            _wrote_this_turn = False  # ag66: a write ran; what's there now wasn't read
             _tool_evidence: list = []   # wtfr: only calls that returned something
 
             # Suppress tool calls on tool-free conversational intents — Core
@@ -2505,6 +2506,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                         # 0kv2: with its name, so "the Discord API rejected
                         # that" is backed by the discord call it describes.
                         _tool_texts_for_observer.append(f"{_tool_label} ({tc.tool_name}): {_tool_text}")
+                        try:
+                            from gaia_common.utils.domain_tools import DOMAIN_TOOLS as _DT_ag66
+                            if ((_DT_ag66.get(tc.tool_name) or {}).get("actions") or {}).get(tc.tool_action or "", {}).get("writes"):
+                                _wrote_this_turn = True
+                        except Exception:
+                            pass
                         # wtfr: an error is not evidence. "No issue ''" backed "I have
                         # no open issues" in the audit's blind check (2026-11-23).
                         _ar_ok = rpc_result.get("ok") and not (
@@ -2768,8 +2775,13 @@ async def process_packet(packet_data: Dict[str, Any]):
                     from gaia_core.cognition.reply_guard import correct_history, guard_reply
                     from gaia_core.models.turn_context import speaker_for
                     _said = "".join(response_pieces)
+                    _known = ""
+                    if _wrote_this_turn:
+                        _known = "\n".join(_tool_texts_for_observer) + "\n" + "\n".join(
+                            str(m.get("content") or "") for m in (history or [])[-12:])
                     _guarded = guard_reply(user_input or "", _said,
-                                           bool((speaker_for(session_id) or {}).get("operator")))
+                                           bool((speaker_for(session_id) or {}).get("operator")),
+                                           wrote=_wrote_this_turn, known=_known)
                     if _guarded is not None and _guarded != _said:
                         logger.warning("session=%s: reply replaced by the reply guard", session_id)
                         yield json.dumps({"type": "retract"}) + "\n"

@@ -32,3 +32,32 @@ class _SM:
 def test_history_takes_the_correction():
     sm = _SM([{"role": "user", "content": "x"}, {"role": "assistant", "content": "[Prime] Hi! I'm Nova."}])
     assert correct_history(sm, "s", "Hi! I'm Nova.", "I'm GAIA.") and sm.h[-1]["content"] == "I'm GAIA." and sm.saved
+
+
+def test_an_unread_inventory_after_a_write_goes():
+    """ag66: the list she gave after unloading was never read."""
+    from gaia_core.cognition.reply_guard import guard_reply
+    said = ("I'll remove it.\nUnloaded prime_thinking_v3.\nAdapter list now has: gaia, llama2, mistral, "
+            "coder, gpt_neox, wmt19, zebra.")
+    out = guard_reply("Unload prime_thinking_v3", said, True, wrote=True,
+                      known="study(adapter_unload) (study): Done.")
+    assert out == "I'll remove it.\nUnloaded prime_thinking_v3."
+
+
+def test_a_list_she_read_stands():
+    from gaia_core.cognition.reply_guard import guard_reply
+    said = "Unloaded it. Still loaded: gaia_persona_v1, engineering_v2, thinking_v1."
+    known = "study(adapter_unload): {'unloaded': 'x', 'loaded': ['gaia_persona_v1', 'engineering_v2', 'thinking_v1']}"
+    assert guard_reply("Unload x", said, True, wrote=True, known=known) is None
+
+
+def test_no_write_no_check():
+    from gaia_core.cognition.reply_guard import guard_reply
+    said = "Three good rivers: Amazon, Nile, Yangtze."
+    assert guard_reply("Name three rivers", said, True) is None
+
+
+def test_prose_with_commas_is_not_a_list():
+    from gaia_core.cognition.reply_guard import guard_reply
+    said = "Done. I posted it, checked the channel, and it went through without trouble."
+    assert guard_reply("Post hi in the channel", said, True, wrote=True, known="discord: Done.") is None
