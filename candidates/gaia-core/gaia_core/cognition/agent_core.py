@@ -1831,6 +1831,7 @@ class AgentCore:
                 except Exception:
                     logger.debug("Failed to get loop recovery context", exc_info=True)
 
+            _mark("stakes")
             # --- Stakes classification (GAIA_Project-6ho Phase 2) ---
             # Multi-axis disambiguation BEFORE persona overlay: detect whether
             # the utterance is real-world urgency, in-game, or AMBIGUOUS (the
@@ -1869,6 +1870,7 @@ class AgentCore:
             except Exception:
                 logger.debug("Stakes classification failed", exc_info=True)
 
+            _mark("semantic_probe")
             # --- Semantic Probe: pre-cognition vector lookup ---
             # Runs BEFORE persona selection. Extracts interesting phrases from
             # user input, probes all vector collections, and uses hits to drive
@@ -1921,6 +1923,7 @@ class AgentCore:
             except Exception:
                 logger.debug("SemanticProbe: probe failed, falling back to keyword routing", exc_info=True)
 
+            _mark("early_intent")
             # --- Early intent estimate (aba) ---
             # The "real" intent classification runs ~1200 lines later in this
             # function, AFTER grounding. The intent-based skip-set gates that
@@ -1970,6 +1973,7 @@ class AgentCore:
             except Exception:
                 logger.debug("Early intent estimate failed (non-blocking)", exc_info=True)
 
+            _mark("grounding")
             # --- Stage 0: Neural Grounding (pre-cognition context injection) ---
             # Extract entities via Nano, probe KG → Vector → Web per hierarchy.
             # Results injected into packet.content.data_fields as 'auto_grounding'.
@@ -2117,6 +2121,7 @@ class AgentCore:
             elif _stage0_skip_for_followup:
                 logger.info("Stage 0 Grounding skipped: follow-up on the last exchange — grounded from the conversation")
 
+            _mark("persona_kb")
             # --- Persona & KB selection (probe-driven with keyword fallback) ---
             if probe_result and probe_result.primary_collection:
             # Probe found a dominant domain — adopt that persona
@@ -2593,6 +2598,7 @@ class AgentCore:
                     yield {"type": "token", "value": "I am currently unable to process your request as my primary model is unavailable."}
                     return
     
+            _mark("routing")
             # --- Cascade Routing (Phase 5-C: NeuralRouter) ---
             # Unified routing: embed + weighted score + Nano tiebreak in one call.
             # v0.5: audio_payloads trigger adaptive multimodal routing (Proposal 11).
@@ -2701,6 +2707,7 @@ class AgentCore:
             logger.info(f"[RESPONDER] Selected responder model: '{selected_model_name}'")
             logger.info("AgentCore: selected model %s", selected_model_name)
 
+            _mark("depth")
             # ── Pipeline Depth: tier-based gating ────────────────────────
             # REFLEX:   minimal pipeline — just generate (nano already handled above)
             # OPERATOR: intent → slim prompt → generation → 1 reflection → observer
@@ -3021,6 +3028,7 @@ class AgentCore:
             # Enhance the packet with knowledge from the knowledge base
             packet = enhance_packet(packet)
     
+            _mark("rag")
             # RAG: Retrieve documents from vector store if a knowledge base is specified.
             # Phase 4 dedup: if the semantic probe already found strong hits from the
             # same collection, use those as seed context and skip the redundant MCP query.
@@ -3135,6 +3143,7 @@ class AgentCore:
                     except Exception:
                         self.logger.debug("Epistemic gate confidence check failed; proceeding with generation", exc_info=True)
     
+            _mark("ingestion")
             # ── Knowledge Ingestion Pipeline ──────────────────────────────
             # Check for explicit save commands or auto-detected knowledge dumps
             # before intent detection so we can short-circuit or tag the packet.
@@ -3413,6 +3422,7 @@ class AgentCore:
             packet.content.data_fields.append(DataField(key='read_only_intent', value=plan.read_only, type='boolean'))
             ts_write({"type": "intent_detect", "intent": plan.intent, "read_only": plan.read_only}, session_id, source=source, destination_context=_metadata)
 
+            _mark("adversarial")
             # ── Adversarial Translation (Phase 5i — Personal Force Field) ──
             # Instead of hard-blocking injection attempts, translate the attack
             # into a sanitized summary via Nano. The actual payload is stripped;
@@ -3453,6 +3463,7 @@ class AgentCore:
                 user_input = "[This message was flagged as adversarial and has been translated for your awareness.]"
                 packet.content.original_prompt = user_input
 
+            _mark("recitation")
             # ── Recitation Pipeline ────────────────────────────────────
             # When the classifier detects intent=recitation (only reachable
             # now for requests naming a specific work — see
