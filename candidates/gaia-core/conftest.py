@@ -41,3 +41,10 @@ def _shared_is_scratch(tmp_path, monkeypatch):
         monkeypatch.setattr(cfg, "HISTORY_DIR", str(shared / "history"), raising=False)
     except Exception:
         pass
+    # Turn timings (rdq1.7) went to the live /logs/turn_timings.jsonl: 74
+    # test_ turns sat among her real ones.
+    try:
+        from gaia_core.cognition.agent_core import AgentCore
+        monkeypatch.setattr(AgentCore, "_TURN_TIMINGS", str(shared / "turn_timings.jsonl"), raising=False)
+    except Exception:
+        pass
