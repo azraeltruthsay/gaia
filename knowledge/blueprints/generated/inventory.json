@@ -52,13 +52,6 @@
   {
    "exists": true,
    "from": "gaia-core",
-   "path": "/api/cognitive/similarity",
-   "to": "gaia-core",
-   "where": "gaia-core/gaia_core/cognition/observer_scorer.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
    "path": "/sleep/distracted-check",
    "to": "gaia-core",
    "where": "gaia-core/gaia_rescue.py"
@@ -279,13 +272,6 @@
    "path": "/study/start",
    "to": "gaia-study",
    "where": "gaia-core/gaia_core/cognition/code_skill_loop.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/study/start",
-   "to": "gaia-study",
-   "where": "gaia-core/gaia_core/cognition/observer_scorer.py"
   },
   {
    "exists": true,
@@ -3065,26 +3051,6 @@
       "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
-    "OBSERVER_BUFFER_PATH": {
-     "candidate": null,
-     "code": [
-      "'/shared/observer/training_buffer.jsonl'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/observer_scorer.py"
-     ]
-    },
-    "OBSERVER_BUFFER_THRESHOLD": {
-     "candidate": null,
-     "code": [
-      "'20'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/observer_scorer.py"
-     ]
-    },
     "OBSERVER_CALL_TIMEOUT": {
      "candidate": null,
      "code": [
@@ -3153,26 +3119,6 @@
      "compose": "1",
      "where": [
       "gaia-core/gaia_core/main.py"
-     ]
-    },
-    "OBSERVER_RUBRIC_PATH": {
-     "candidate": null,
-     "code": [
-      "'/shared/doctor/cognitive_rubric.json'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/observer_scorer.py"
-     ]
-    },
-    "OBSERVER_RUBRIC_TTL": {
-     "candidate": null,
-     "code": [
-      "'60'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/observer_scorer.py"
      ]
     },
     "OBSERVER_TOP_P": {
@@ -3458,16 +3404,6 @@
       "gaia-core/gaia_core/cognition/drive_nav.py"
      ]
     },
-    "SIMILARITY_ENDPOINT": {
-     "candidate": null,
-     "code": [
-      "'http://gaia-core:6415/api/cognitive/similarity'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/observer_scorer.py"
-     ]
-    },
     "SLEEP_CPU_INFERENCE_TIMEOUT": {
      "candidate": null,
      "code": [
@@ -3506,8 +3442,8 @@
      "compose": "http://gaia-study:8766",
      "where": [
       "gaia-core/gaia_core/cognition/code_skill_loop.py",
-      "gaia-core/gaia_core/cognition/observer_scorer.py",
       "gaia-core/gaia_core/cognition/self_improve.py",
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },

@@ -1,5 +1,5 @@
-"""Whether GAIA may start training on her own (sleep tasks, the observer
-scorer, the code-skill loop).
+"""Whether GAIA may start training on her own (sleep tasks, the code-skill
+loop; the observer scorer that also did was retired in rdq1).
 
 Retired for now (Azrael, 2026-12-01): since Prime became Qwen3-VL the
 trainer couldn't load it, and every automatic run failed and (until

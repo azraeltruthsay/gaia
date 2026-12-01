@@ -1,4 +1,6 @@
-"""CodeMind Detector — aggregates signals from immune MRI, observer-scorer, and code_review.
+"""CodeMind Detector — aggregates signals from the immune MRI and other detectors.
+
+(The observer scorer and the code_review sleep task were retired in rdq1, 2026-12-01.)
 
 Reads the detect queue (/shared/codemind/detect_queue.jsonl), deduplicates,
 and prioritizes issues for the CodeMind engine to process.

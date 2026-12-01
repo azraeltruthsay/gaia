@@ -6074,26 +6074,8 @@ class AgentCore:
                     logger.warning("Post-stream observer review failed; continuing without interruption.", exc_info=True)
 
             _mark("after_generation")
-            # ── Observer Scoring (async, non-blocking) ──
-            try:
-                from gaia_core.cognition.observer_scorer import get_observer_scorer
-                _scorer = get_observer_scorer(self.config)
-                if _scorer:
-                    import threading
-                    # `review` may or may not have been assigned by an earlier
-                    # branch in this function — the dir()-based existence
-                    # check is intentional (a genuine runtime conditional),
-                    # not resolvable by mypy's flow analysis.
-                    _obs_review = review if 'review' in dir() else None  # type: ignore[has-type]
-                    threading.Thread(
-                        target=_scorer.score_turn,
-                        args=(user_input, full_response, packet),
-                        kwargs={"observer_review": _obs_review},
-                        daemon=True,
-                    ).start()
-            except Exception:
-                logger.debug("Observer scorer hook failed", exc_info=True)
-
+            # (rdq1, 2026-12-01: observer scoring, which filled a buffer for
+            # automatic training, is retired with automatic training.)
             # ── Lookup memory feedback (6afh, async, non-blocking) ──
             # Did the answer come from the lookups it was grounded on? A
             # hedge or invented names marks them unhelpful for this question
@@ -6172,43 +6154,10 @@ class AgentCore:
                         self.logger.info(f"AgentCore: reflex insufficient (match={ratio:.2f}); yielding full response as refinement.")
                         final_yield_text = "\n\n---\n🔄 **[Refinement — here's the fuller answer]**\n" + user_facing_response
 
-            # ── Epistemic Confabulation Gate ─────────────────────────────
-            # Detect when GAIA claims to have reviewed/evaluated something
-            # that wasn't grounded in retrieved documents or tool output.
-            _confab_signals = [
-                "solid upgrade", "great addition", "looks good", "well designed",
-                "i've reviewed", "i've seen", "i can confirm", "glad you",
-                "happy with", "the implementation is", "nice work on",
-            ]
-            _response_lower = (final_yield_text or "").lower()
-            _has_confab_signal = any(s in _response_lower for s in _confab_signals)
-            if _has_confab_signal:
-                # Check if there's grounding: retrieved docs or tool execution results
-                _has_grounding = bool(execution_results)
-                if not _has_grounding:
-                    for _df in packet.content.data_fields:
-                        if _df.key == "retrieved_documents" and _df.value:
-                            _has_grounding = True
-                            break
-                if not _has_grounding:
-                    self.logger.warning(
-                        "AgentCore: Epistemic confabulation detected — "
-                        "response claims evaluation without grounding"
-                    )
-                    seed_msg = (
-                        f"THOUGHT_SEED: Confabulation detected — claimed to have "
-                        f"reviewed/evaluated something without grounding documents. "
-                        f"Prompt: '{user_input[:50]}...'"
-                    )
-                    self.logger.info(seed_msg)
-                    ts_write(seed_msg)
-                    # Persist to /knowledge/seeds/ so heartbeat can triage
-                    try:
-                        from gaia_core.cognition.thought_seed import save_thought_seed
-                        save_thought_seed(seed_msg, packet, self.config)
-                    except Exception as _seed_exc:
-                        logger.debug("AgentCore: thought seed save failed (non-fatal): %s", _seed_exc)
-            # ── End Epistemic Confabulation Gate ──────────────────────────
+            # (rdq1, 2026-12-01: the keyword "confabulation gate" that stood here
+            # is retired. It matched phrases like "looks good" without retrieved
+            # documents; the deliberated path's pre-send check and cross-tier
+            # audit check her claims against what she actually retrieved.)
 
             # IMPORTANT: If we already streamed the response tokens, do NOT yield it again as a single chunk.
             # Only yield if it's a 'Refinement' (reflex_text was present and response differs).

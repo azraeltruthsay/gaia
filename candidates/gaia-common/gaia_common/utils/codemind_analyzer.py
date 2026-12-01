@@ -361,7 +361,6 @@ TRACE_MAP = {
     ],
     "training": [
         "candidates/gaia-study/scripts/build_curriculum.py",
-        "candidates/gaia-core/gaia_core/cognition/observer_scorer.py",
     ],
 }
 
