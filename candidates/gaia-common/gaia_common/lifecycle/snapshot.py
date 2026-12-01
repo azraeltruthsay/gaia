@@ -9,7 +9,7 @@ by gaia-core, gaia-web, and the dashboard.
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from gaia_common.lifecycle.states import LifecycleState, TransitionTrigger
 
@@ -50,10 +50,15 @@ class LifecycleSnapshot(BaseModel):
     # Per-tier live status
     tiers: Dict[str, TierLiveStatus] = Field(default_factory=lambda: {
         "core": TierLiveStatus(),
-        "nano": TierLiveStatus(),
         "prime": TierLiveStatus(),
         "study": TierLiveStatus(),
     })
+
+    @field_validator("tiers", mode="before")
+    @classmethod
+    def _drop_retired_tiers(cls, v):
+        # gaia-nano was retired (Sovereign Duality); saved snapshots still list it
+        return {k: t for k, t in v.items() if k != "nano"} if isinstance(v, dict) else v
 
     # GPU memory — tracked-tier estimate (sum of GAIA tiers' reported vram_mb)
     vram_total_mb: int = 15833      # RTX 5080 usable

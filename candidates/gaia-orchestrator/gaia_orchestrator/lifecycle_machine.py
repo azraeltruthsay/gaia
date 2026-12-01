@@ -119,15 +119,13 @@ class LifecycleMachine:
         # Tier engine endpoints (Docker network)
         self._tier_endpoints = {
             "core": os.environ.get("CORE_INFERENCE_ENDPOINT", "http://gaia-core:8092"),
-            "nano": os.environ.get("NANO_INFERENCE_ENDPOINT", "http://gaia-core:8092"),
             "prime": os.environ.get("PRIME_INFERENCE_ENDPOINT", "http://gaia-prime:7777"),
         }
 
         # Model paths per tier
         self._tier_models = {
-            "core": os.environ.get("CORE_MODEL_PATH", "/models/Qwen3.5-2B-GAIA-Core-v3"),
-            "nano": os.environ.get("NANO_MODEL_PATH", "/models/Qwen3.5-0.8B-Abliterated-merged"),
-            "prime": os.environ.get("PRIME_MODEL_PATH", "/models/Huihui-Qwen3-8B-GAIA-Prime-adaptive-GPTQ"),
+            "core": os.environ.get("CORE_MODEL_PATH", "/models/core"),
+            "prime": os.environ.get("PRIME_MODEL_PATH", "/models/prime"),
         }
 
         # Audio endpoint
@@ -845,16 +843,13 @@ class LifecycleMachine:
 
         # Determine actual state from what's loaded
         core_gpu = probed.get("core", TierLiveStatus()).model_loaded and probed["core"].device == "gpu"
-        nano_gpu = probed.get("nano", TierLiveStatus()).model_loaded and probed["nano"].device == "gpu"
         prime_gpu = probed.get("prime", TierLiveStatus()).model_loaded and probed["prime"].device == "gpu"
 
         # Infer state from actual tier placement
         if prime_gpu:
             inferred = LifecycleState.FOCUSING
-        elif core_gpu and nano_gpu:
+        elif core_gpu:
             inferred = LifecycleState.AWAKE
-        elif core_gpu or nano_gpu:
-            inferred = LifecycleState.AWAKE  # Partial — treat as awake
         else:
             # Nothing on GPU
             core_loaded = probed.get("core", TierLiveStatus()).model_loaded
@@ -872,8 +867,8 @@ class LifecycleMachine:
         self._snapshot.vram_used_mb = vram
         self._snapshot.vram_free_mb = self._snapshot.vram_total_mb - vram
 
-        logger.info("LIFECYCLE: reconciled %s → %s (core_gpu=%s, nano_gpu=%s, prime_gpu=%s)",
-                     old_state, inferred, core_gpu, nano_gpu, prime_gpu)
+        logger.info("LIFECYCLE: reconciled %s → %s (core_gpu=%s, prime_gpu=%s)",
+                     old_state, inferred, core_gpu, prime_gpu)
 
         # Auto-fix: reload missing required tiers for the current state
         expected = TIER_EXPECTATIONS.get(inferred, {})
@@ -1055,7 +1050,7 @@ class LifecycleMachine:
             if resolved_target == LifecycleState.AWAKE:
                 self._snapshot.transition_phase = "kv_prewarm"
                 await self._persist()
-                for tier in ("core", "nano"):
+                for tier in ("core",):
                     if any(a.startswith(f"{tier}:load") for a in actions_taken):
                         await self._prewarm_kv(tier)
                         actions_taken.append(f"{tier}:kv_prewarm")
@@ -1184,10 +1179,11 @@ class LifecycleMachine:
     def _dedupe_aliased_tiers(self) -> None:
         """Zero VRAM on tiers that are forwarders to another tier's engine.
 
-        Post-Sovereign-Duality, gaia-nano is a socat TCP forwarder to
-        gaia-core:8092 — probing it returns Core's exact health response,
-        which would double-count the same VRAM. Dict insertion order in
-        ``_tier_endpoints`` determines the primary (first wins).
+        A tier whose endpoint forwards to another tier's engine (gaia-nano
+        did, to gaia-core:8092, until it was retired) returns that engine's
+        exact health response, which would double-count the same VRAM. Kept
+        as a guard. Dict insertion order in ``_tier_endpoints`` determines the
+        primary (first wins).
         """
         seen: Dict[tuple, str] = {}
         by_endpoint: Dict[str, str] = {}

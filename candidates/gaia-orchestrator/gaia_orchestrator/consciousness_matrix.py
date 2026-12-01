@@ -14,7 +14,7 @@ Gear mapping (measured on RTX 5080 16GB):
 
 The "clutch" is the transition protocol: capture context via Neural
 Handoff before unloading GPU tier, replay into CPU backend after load.
-Nano is deprecated in Sovereign Duality — all entries set to UNCONSCIOUS.
+gaia-nano, the retired third tier, is gone from the matrix (rdq1, 2026-12-01).
 """
 
 import asyncio
@@ -95,14 +95,12 @@ class ConsciousnessMatrix:
 
         # Tier engine endpoints
         self._endpoints = {
-            "nano": os.environ.get("NANO_INFERENCE_ENDPOINT", cfg["inference_endpoints"].get("nano", "http://gaia-core:8092")),
             "core": os.environ.get("CORE_INFERENCE_ENDPOINT", cfg["inference_endpoints"].get("core", "http://gaia-core:8092")),
             "prime": os.environ.get("PRIME_INFERENCE_ENDPOINT", cfg["inference_endpoints"].get("prime", "http://gaia-prime:7777")),
         }
 
         # Safetensors model paths (for state 3 = Conscious/GPU)
         self._gpu_models = {
-            "nano": os.environ.get("NANO_SAFETENSORS_PATH", cfg["gpu_models"].get("nano", "/models/nano")),
             # CORE_GPU_MODEL_PATH (frlp): what gear 1 loads onto the GPU. A
             # .gguf runs on gaia_cpp (llama.cpp CUDA; Q6_K + mmproj + MTP);
             # unset keeps the torch path (CORE_SAFETENSORS_PATH, NF4).
@@ -113,21 +111,19 @@ class ConsciousnessMatrix:
 
         # GGUF model paths (for state 2 = Subconscious/CPU)
         self._cpu_models = {
-            "nano": os.environ.get("NANO_GGUF_PATH", cfg["cpu_models"].get("nano", "/models/nano.gguf")),
             "core": os.environ.get("CORE_GGUF_PATH", cfg["cpu_models"].get("core", "/models/core.gguf")),
             "prime": os.environ.get("PRIME_GGUF_PATH", cfg["cpu_models"].get("prime", "/models/prime.gguf")),
         }
 
         # The matrix — one entry per tier
         self._tiers: Dict[str, TierState] = {
-            "nano": TierState(tier="nano"),
             "core": TierState(tier="core"),
             "prime": TierState(tier="prime"),
         }
 
         # Default startup preset — configurable via CONSCIOUSNESS_DEFAULT_PRESET env
         # Options: "awake", "sleep", "unconscious"
-        # "awake" = Core+Nano GPU, Prime CPU (normal operation)
+        # "awake" = Core GPU, Prime CPU (normal operation)
         # "unconscious" = everything starts unloaded (manual control)
         self._default_preset = os.environ.get("CONSCIOUSNESS_DEFAULT_PRESET", "parked")
 
@@ -141,7 +137,6 @@ class ConsciousnessMatrix:
         self._cpu_adapters = {
             "prime": os.environ.get("PRIME_CPU_ADAPTER", ""),
             "core": os.environ.get("CORE_CPU_ADAPTER", ""),
-            "nano": os.environ.get("NANO_CPU_ADAPTER", ""),
         }
         self._adapter_scale = float(os.environ.get("CPU_ADAPTER_SCALE", "0.5"))
 
@@ -279,15 +274,15 @@ class ConsciousnessMatrix:
     def _load_config() -> dict:
         """Load tier paths and endpoints from gaia_constants.json."""
         defaults = {
-            "inference_endpoints": {"nano": "http://gaia-core:8092", "core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777"},
-            "gpu_models": {"nano": "/models/nano", "core": "/models/core", "prime": "/models/prime"},
-            "cpu_models": {"nano": "/models/nano.gguf", "core": "/models/core.gguf", "prime": "/models/prime.gguf"},
+            "inference_endpoints": {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777"},
+            "gpu_models": {"core": "/models/core", "prime": "/models/prime"},
+            "cpu_models": {"core": "/models/core.gguf", "prime": "/models/prime.gguf"},
         }
         try:
             from gaia_common.config import Config
             cfg = Config.get_instance()
             defaults["inference_endpoints"] = dict(cfg.inference_endpoints)
-            for tier in ("nano", "core", "prime"):
+            for tier in ("core", "prime"):
                 merged = cfg.model_path(tier, "merged")
                 if merged:
                     defaults["gpu_models"][tier] = merged
@@ -303,21 +298,19 @@ class ConsciousnessMatrix:
     # Tier targets for each configuration.
     # Used by both the public preset methods and _apply_configuration().
     # Sovereign Duality: Two-tier architecture (Core + Prime)
-    # Nano (E2B) deprecated — E4B handles all operator tasks including triage.
-    # Core (E4B): 8.8GB NF4 on GPU — operator, triage, tools, vision, audio
+    # Core (gaia_cpp Q6_K, ~12.8 GB on GPU): operator, triage, tools, vision, audio
     # Prime (NF4, ~4.6 GB): deep reasoning, FOCUSING only
-    # Future: E4B text-only reflex (~2.8GB) + on-demand modality tower loading
     _PRESETS = {
-        "awake": {"core": ConsciousnessLevel.CONSCIOUS, "prime": ConsciousnessLevel.SUBCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
+        "awake": {"core": ConsciousnessLevel.CONSCIOUS, "prime": ConsciousnessLevel.SUBCONSCIOUS},
         # Voice gear (heo): same tier layout as awake — Core CONSCIOUS (on GPU) —
         # but _load_tier_gpu loads Core as the GGUF (GPU-offloaded, ~3.7GB) instead
         # of NF4 (~10.5GB) so STT + TTS fit on the GPU alongside it. Prime stays CPU.
-        "listening": {"core": ConsciousnessLevel.CONSCIOUS, "prime": ConsciousnessLevel.SUBCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
-        "focusing": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.CONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
-        "sleep": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
-        "deep_sleep": {"core": ConsciousnessLevel.UNCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
-        "parked": {"nano": ConsciousnessLevel.UNCONSCIOUS, "core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS},
-        "meditation": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS, "nano": ConsciousnessLevel.UNCONSCIOUS},
+        "listening": {"core": ConsciousnessLevel.CONSCIOUS, "prime": ConsciousnessLevel.SUBCONSCIOUS},
+        "focusing": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.CONSCIOUS},
+        "sleep": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS},
+        "deep_sleep": {"core": ConsciousnessLevel.UNCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS},
+        "parked": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS},
+        "meditation": {"core": ConsciousnessLevel.SUBCONSCIOUS, "prime": ConsciousnessLevel.UNCONSCIOUS},
     }
 
     async def _apply_configuration(self, config_name: str, sync_lifecycle: bool = True) -> dict:
@@ -351,11 +344,7 @@ class ConsciousnessMatrix:
         if sync_lifecycle:
             self._explicit_config_in_flight = config_name
         try:
-            # r2kn: nano is deprecated (socat alias → gaia-core:8092). Acting on
-            # it here posts /model/unload to Core's live engine mid-use — the
-            # same trap training() already sidesteps. Skip it everywhere.
-            todo = {t: lv for t, lv in targets.items() if t != "nano"}
-            results.update(await self._apply_targets(todo))
+            results.update(await self._apply_targets(targets))
         finally:
             if sync_lifecycle and self._explicit_config_in_flight == config_name:
                 self._explicit_config_in_flight = None
@@ -465,9 +454,6 @@ class ConsciousnessMatrix:
 
         Target tier → UNCONSCIOUS (unloaded so GPU is free)
         Other tiers → SUBCONSCIOUS (CPU/GGUF — still answerable, no GPU)
-        nano       → skipped (deprecated socat proxy to core in Sovereign
-                     Duality; manipulating gaia-nano:8080 routes to
-                     gaia-core:8092 and inadvertently unloads core)
 
         GAIA_Project-3b4: sync the lifecycle FSM to MEDITATION **before**
         running the slow tier transitions. The poll loop's
@@ -479,11 +465,9 @@ class ConsciousnessMatrix:
         # 1. Set lifecycle to MEDITATION first — poll loop skip engages.
         lifecycle = await self._sync_lifecycle("training")
 
-        # 2. Apply tier targets. nano is deprecated and aliased to core.
+        # 2. Apply tier targets.
         results = {}
         for t in self._tiers:
-            if t == "nano":
-                continue
             if t == tier:
                 results[t] = await self.set_target(t, ConsciousnessLevel.UNCONSCIOUS)
             else:
@@ -1083,7 +1067,7 @@ class ConsciousnessMatrix:
         if self._boot_label_verified or not self._lifecycle_machine:
             return
         # Wait for first settle: every real tier at target, healthy, idle.
-        if not all(s.ok for t, s in self._tiers.items() if t != "nano"):
+        if not all(s.ok for s in self._tiers.values()):
             return
         self._boot_label_verified = True
         try:
@@ -1174,13 +1158,7 @@ class ConsciousnessMatrix:
                 # users manually load GPU models without the matrix unloading
                 # them every 10 seconds. Explicit downshift requests
                 # (apply_configuration) will still work normally.
-                #
-                # SKIP NANO: deprecated in Sovereign Duality. The gaia-nano
-                # container is a socat proxy to Core, not a real tier. Trying
-                # to load/unload it triggers spurious GPU worker spawns.
                 for tier, state in self._tiers.items():
-                    if tier == "nano":
-                        continue
                     if state.ok or state.transitioning:
                         continue
                     if state.loading:

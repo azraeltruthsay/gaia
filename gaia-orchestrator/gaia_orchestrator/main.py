@@ -313,7 +313,7 @@ async def get_status():
             life = getattr(snap.state, "value", str(snap.state)).lower()
             gpu_state = {"focusing": "focusing", "transitioning": "transitioning"}.get(life, "idle")
             held = [f"{name}({t.vram_mb}MB)" for name, t in (snap.tiers or {}).items()
-                    if name != "nano" and str(getattr(t, "device", "")).lower().endswith("gpu")
+                    if str(getattr(t, "device", "")).lower().endswith("gpu")
                     and getattr(t, "model_loaded", False)]
             gpu_owner = " + ".join(held) if held else "--"
             vram_external_mb = snap.vram_external_mb
@@ -335,7 +335,6 @@ async def get_status():
         "gpu_holders": gpu_holders,
         "watch": {n: {"device": t.device.value, "vram_mb": t.vram_mb}
                   for n, t in watch.tiers.items()},
-        "nano": state.nano.model_dump(),
         "containers": state.containers.model_dump(),
         "active_handoff": state.active_handoff.model_dump() if state.active_handoff else None,
         "last_updated": state.last_updated.isoformat(),
@@ -756,7 +755,7 @@ async def gpu_wake():
 # =============================================================================
 
 _RESTART_ALLOWED = {
-    "gaia-prime", "gaia-nano", "gaia-core", "gaia-web",
+    "gaia-prime", "gaia-core", "gaia-web",
     "gaia-study", "gaia-mcp", "gaia-audio",
 }
 
@@ -765,8 +764,8 @@ _RESTART_ALLOWED = {
 async def restart_single_container(container_name: str):
     """Restart a single container by name.
 
-    Used by the self-awareness pipeline to restart gaia-prime and gaia-nano
-    after deploying new model weights. Whitelist prevents arbitrary restarts.
+    Used by the self-awareness pipeline to restart gaia-prime after
+    deploying new model weights. Whitelist prevents arbitrary restarts.
     """
     if _docker_manager is None:
         raise HTTPException(status_code=501, detail="Docker manager not available")
@@ -1352,7 +1351,7 @@ async def get_watch_state():
 
 @app.post("/watch/focus")
 async def watch_focus(reason: str = "user_request", priority: str = "NORMAL"):
-    """Transition to FOCUSING — load Prime, unload Core+Nano via lifecycle.
+    """Transition to FOCUSING via the lifecycle machine.
 
     Priority: URGENT (immediate yield), NORMAL (finish current batch),
     SCHEDULED (pre-emptive coordination).
@@ -1365,17 +1364,12 @@ async def watch_focus(reason: str = "user_request", priority: str = "NORMAL"):
         return {"ok": result.ok, "state": result.to_state,
                 "elapsed_s": result.elapsed_s, "error": result.error}
 
-    if _watch_manager is None:
-        raise HTTPException(status_code=501, detail="Watch manager not available")
-    result = await _watch_manager.focus(reason=reason, priority=priority)
-    if not result.get("ok"):
-        raise HTTPException(status_code=500, detail=result.get("error", "focus failed"))
-    return result
+    raise HTTPException(status_code=501, detail="Lifecycle machine not available")
 
 
 @app.post("/watch/idle")
 async def watch_idle(reason: str = "inactivity"):
-    """Transition to AWAKE — unload Prime, load Core+Nano on GPU via lifecycle."""
+    """Transition to AWAKE via the lifecycle machine."""
     if _lifecycle_machine is not None:
         from gaia_common.lifecycle.states import TransitionTrigger, LifecycleState
         result = await _lifecycle_machine.transition(
@@ -1384,12 +1378,7 @@ async def watch_idle(reason: str = "inactivity"):
         return {"ok": result.ok, "state": result.to_state,
                 "elapsed_s": result.elapsed_s, "error": result.error}
 
-    if _watch_manager is None:
-        raise HTTPException(status_code=501, detail="Watch manager not available")
-    result = await _watch_manager.idle(reason=reason)
-    if not result.get("ok"):
-        raise HTTPException(status_code=500, detail=result.get("error", "idle failed"))
-    return result
+    raise HTTPException(status_code=501, detail="Lifecycle machine not available")
 
 
 # =============================================================================

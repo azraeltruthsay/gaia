@@ -1,7 +1,7 @@
 """
 Tier Router — automatic GPU handoff for cognitive tier inference.
 
-When a request targets a tier (core/nano/prime), the router:
+When a request targets a tier (core/prime), the router:
 1. Checks if that tier's model is currently loaded on GPU
 2. If not, unloads the current GPU holder (via managed engine /model/unload)
 3. Loads the target tier's model (via managed engine /model/load)
@@ -34,12 +34,6 @@ def _build_tier_defaults() -> dict:
                 "device": os.environ.get("CORE_DEVICE", "cuda"),
                 "compile_mode": "reduce-overhead",
             },
-            "nano": {
-                "engine_endpoint": os.environ.get("NANO_INFERENCE_ENDPOINT", cfg.get_inference_endpoint("nano") or "http://gaia-core:8092"),
-                "model_path": os.environ.get("NANO_MODEL_PATH", cfg.model_path("nano", "merged") or "/models/nano"),
-                "device": os.environ.get("NANO_DEVICE", "cuda"),
-                "compile_mode": "reduce-overhead",
-            },
             "prime": {
                 "engine_endpoint": os.environ.get("PRIME_INFERENCE_ENDPOINT", cfg.get_inference_endpoint("prime") or "http://gaia-prime:7777"),
                 "model_path": os.environ.get("PRIME_MODEL_PATH", cfg.model_path("prime", "merged") or "/models/prime"),
@@ -54,12 +48,6 @@ def _build_tier_defaults() -> dict:
                 "engine_endpoint": os.environ.get("CORE_INFERENCE_ENDPOINT", "http://gaia-core:8092"),
                 "model_path": os.environ.get("CORE_MODEL_PATH", "/models/core"),
                 "device": os.environ.get("CORE_DEVICE", "cuda"),
-                "compile_mode": "reduce-overhead",
-            },
-            "nano": {
-                "engine_endpoint": os.environ.get("NANO_INFERENCE_ENDPOINT", "http://gaia-core:8092"),
-                "model_path": os.environ.get("NANO_MODEL_PATH", "/models/nano"),
-                "device": os.environ.get("NANO_DEVICE", "cuda"),
                 "compile_mode": "reduce-overhead",
             },
             "prime": {
@@ -115,7 +103,6 @@ class TierRouter:
         # Map tier to lifecycle state
         tier_to_state = {
             "core": LifecycleState.AWAKE,
-            "nano": LifecycleState.AWAKE,
             "prime": LifecycleState.FOCUSING,
         }
         target_state = tier_to_state.get(tier, LifecycleState.AWAKE)

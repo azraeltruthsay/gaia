@@ -8,7 +8,7 @@ handoff protocol, and notifications.
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Dict, List, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 import uuid
 
 
@@ -45,7 +45,7 @@ class TierDevice(str, Enum):
 
 class TierStatus(BaseModel):
     """Status of a single cognitive tier."""
-    name: str                                       # nano, core, prime
+    name: str                                       # core, prime
     role: str                                       # reflex, operator, thinker
     device: TierDevice = TierDevice.UNLOADED
     model_path: str = ""
@@ -59,28 +59,18 @@ class GPUWatchState(BaseModel):
     """Complete GPU watch rotation state."""
     gpu_state: GPUState = GPUState.IDLE
     tiers: Dict[str, TierStatus] = Field(default_factory=lambda: {
-        "nano": TierStatus(name="nano", role="nano"),
         "core": TierStatus(name="core", role="core"),
         "prime": TierStatus(name="prime", role="prime"),
     })
+
+    @field_validator("tiers", mode="before")
+    @classmethod
+    def _drop_retired_tiers(cls, v):
+        # gaia-nano was retired (Sovereign Duality); saved states still list it
+        return {k: t for k, t in v.items() if k != "nano"} if isinstance(v, dict) else v
     last_transition: Optional[datetime] = None
     transition_reason: str = ""
     transitions_total: int = 0
-
-
-# Legacy — NanoGPUMode still used by existing backoff system
-class NanoGPUMode(str, Enum):
-    """Nano model GPU placement mode."""
-    GPU = "gpu"
-    CPU = "cpu"
-
-
-class NanoGPUStatus(BaseModel):
-    """Current Nano GPU/CPU placement status."""
-    mode: NanoGPUMode = NanoGPUMode.GPU
-    last_transition: Optional[datetime] = None
-    reason: Optional[str] = None
-    transitions: int = 0
 
 
 class GPUAcquireRequest(BaseModel):
@@ -243,7 +233,6 @@ class Notification(BaseModel):
 class OrchestratorState(BaseModel):
     """Complete orchestrator state for persistence."""
     gpu: GPUStatus = Field(default_factory=GPUStatus)
-    nano: NanoGPUStatus = Field(default_factory=NanoGPUStatus)
     watch: GPUWatchState = Field(default_factory=GPUWatchState)
     containers: ContainerStatus = Field(default_factory=ContainerStatus)
     active_handoff: Optional[HandoffStatus] = None

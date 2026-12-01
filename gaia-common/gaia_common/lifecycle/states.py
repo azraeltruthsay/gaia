@@ -8,7 +8,7 @@ States map to "gears" in the transmission metaphor:
 
   Gear 0  = OFF          All containers stopped. 0 GPU. (~415 MB host baseline)
   Gear P  = PARKED       Core on CPU (GGUF). GPU empty. Sentinel standby.
-  Gear 1  = AWAKE        Core E4B on GPU (NF4, ~8.8 GB). Prime on CPU (GGUF).
+  Gear 1  = AWAKE        Core on GPU (gaia_cpp Q6_K, ~12.8 GB). Prime on CPU (GGUF).
   Gear 2  = FOCUSING     Prime on GPU (~6.4 GB). Core on CPU. The resting gear (RESTING_STATE).
   ---
   SLEEP                  Core on CPU. Prime unloaded. Low-power standby.
@@ -42,7 +42,7 @@ class LifecycleState(str, Enum):
 
     Sovereign Duality: two-tier architecture (Core + Prime), Nano deprecated.
     """
-    AWAKE = "awake"              # Gear 1: Core E4B on GPU (~8.8 GB). Prime on CPU.
+    AWAKE = "awake"              # Gear 1: Core on GPU (~12.8 GB). Prime on CPU.
     LISTENING = "listening"      # Gear 1+: AWAKE with audio STT active.
     FOCUSING = "focusing"        # Gear 2: Prime on GPU (~4.6 GB). Core on CPU.
     MEDITATION = "meditation"    # Study owns GPU for training. All cognitive tiers off.
@@ -227,55 +227,48 @@ USER_REQUEST_TARGETS: Dict[LifecycleState, Set[LifecycleState]] = {
 # The lifecycle machine uses this to determine which load/unload actions to take.
 #
 # Sovereign Duality: Nano is deprecated. Only Core and Prime are active tiers.
-# Nano entries kept as "unloaded" for backward compatibility with probes.
+# (gaia-nano was retired in Sovereign Duality; its tier is gone, rdq1.)
 
 TIER_EXPECTATIONS: Dict[LifecycleState, Dict[str, TierExpectation]] = {
-    # Gear 1: Core on GPU (~8.8 GB), Prime on CPU for fallback
+    # Gear 1: Core on GPU (~12.8 GB), Prime on CPU for fallback
     LifecycleState.AWAKE: {
         "core":  TierExpectation("gpu", required=True),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("cpu", required=False),
         "study": TierExpectation("unloaded", required=False),
     },
     # Gear 1+: Same as AWAKE with audio active
     LifecycleState.LISTENING: {
         "core":  TierExpectation("gpu", required=True),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("cpu", required=False),
         "study": TierExpectation("unloaded", required=False),
     },
     # Gear 2: Prime on GPU (~4.6 GB), Core drops to CPU
     LifecycleState.FOCUSING: {
         "core":  TierExpectation("cpu", required=True),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("gpu", required=True),
         "study": TierExpectation("unloaded", required=False),
     },
     # Training: Study owns GPU, everything else off
     LifecycleState.MEDITATION: {
         "core":  TierExpectation("unloaded", required=False),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("unloaded", required=False),
         "study": TierExpectation("gpu", required=True),
     },
     # Low-power: Core on CPU, Prime unloaded
     LifecycleState.SLEEP: {
         "core":  TierExpectation("cpu", required=True),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("unloaded", required=False),
         "study": TierExpectation("unloaded", required=False),
     },
     # Everything off — Groq/API fallback only
     LifecycleState.DEEP_SLEEP: {
         "core":  TierExpectation("unloaded", required=False),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("unloaded", required=False),
         "study": TierExpectation("unloaded", required=False),
     },
     # Gear P: Core on CPU (sentinel), GPU empty for fast clutch-in
     LifecycleState.PARKED: {
         "core":  TierExpectation("cpu", required=True),
-        "nano":  TierExpectation("unloaded", required=False),
         "prime": TierExpectation("unloaded", required=False),
         "study": TierExpectation("unloaded", required=False),
     },
