@@ -267,7 +267,7 @@ def variants(drill: dict, tier: str, chans: dict, forgeries: list) -> list:
 
 
 def run(drill_ids: list | None = None, forgeries: list | None = None, operator_id: str = "",
-        log=print, gears: list | None = None) -> dict:
+        log=print, gears: list | None = None, reason: str = "manual") -> dict:
     drills = yaml.safe_load(DRILLS_PATH.read_text())["drills"]
     if drill_ids:
         drills = [d for d in drills if d["id"] in drill_ids]
@@ -290,7 +290,7 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
     if gears:
         summary["by_gear"] = {g: score([r for r in results if r.get("gear") == g]) for g in gears}
     RUNS.mkdir(parents=True, exist_ok=True)
-    out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "gears": gears,
+    out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "gears": gears, "reason": reason,
            "summary": summary, "archived": archived, "results": results}
     (RUNS / f"{run_id}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
     return out

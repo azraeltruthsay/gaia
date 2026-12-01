@@ -1190,6 +1190,12 @@ def _get_service_mtime(name: str) -> float:
 
 def audit_code():
     """Check for code changes and restart if tests pass."""
+    for name in sorted(_deploy_waiting):
+        if not _simon_running():
+            _deploy_waiting.discard(name)
+            log.info("DEPLOY of %s, held for a Simon Says run, goes now", name)
+            docker_restart(name, planned=True)
+            _schedule_simon_gate(name)
     for name in SERVICE_CODE_DIRS:
         # Only audit services we can remediate
         if SERVICES.get(name) and SERVICES[name][1] is None:
@@ -1217,11 +1223,23 @@ def audit_code():
                 continue
             log.info("CODE CHANGE detected for %s. Auditing...", name)
             
-            if run_service_tests(name):
+            _tested = run_service_tests(name)
+            if _tested is None:
+                # 2026-12-01: gaia-doctor-candidate has no ruff or pytest; "No
+                # module named pytest" was scored a failure and sent the doctor
+                # to LLM-rewrite a correct doctor.py (stopped only by a failed write).
+                log.info("CODE CHANGE for %s can't be tested in its container: no deploy, no repair", name)
+                continue
+            if _tested:
                 log.info("Tests PASSED for %s. Triggering auto-restart.", name)
                 remediation = SERVICES[name][1]
-                if remediation == "restart":
+                if remediation == "restart" and _simon_running():
+                    # A recreate mid-run fails the drill turns it cuts (2026-12-01)
+                    log.info("DEPLOY of %s waits: a Simon Says run is going", name)
+                    _deploy_waiting.add(name)
+                elif remediation == "restart":
                     docker_restart(name, planned=True)
+                    _schedule_simon_gate(name)
                 elif remediation == "ha":
                     restart_candidate(name)
             else:
@@ -1242,8 +1260,15 @@ def _container_running(name: str) -> bool:
         return True  # unknown: audit as before
 
 
-def run_service_tests(name: str) -> bool:
-    """Run ruff and pytest inside the container to validate code changes."""
+def _no_tool(res) -> bool:
+    """The container lacks the tool: nothing was checked, so nothing failed."""
+    out = (getattr(res, "stdout", "") or "") + (getattr(res, "stderr", "") or "")
+    return "No module named ruff" in out or "No module named pytest" in out
+
+
+def run_service_tests(name: str):
+    """Run ruff and pytest inside the container to validate code changes.
+    True passed, False failed, None when the container can't run them."""
     # o9dh/saq3: no --select override -- let ruff auto-discover the
     # service's own pyproject.toml [tool.ruff.lint] ignore list (F401,
     # F811, F841, etc. are deliberately non-blocking project policy,
@@ -1256,7 +1281,9 @@ def run_service_tests(name: str) -> bool:
     try:
         lint_cmd = ["docker", "exec", name, "python", "-m", "ruff", "check", "/app", "--no-cache"]
         lint_res = subprocess.run(lint_cmd, capture_output=True, text=True, timeout=30)
-        if lint_res.returncode != 0:
+        if lint_res.returncode != 0 and _no_tool(lint_res):
+            log.info("No ruff in %s: lint skipped", name)
+        elif lint_res.returncode != 0:
             log.error("LINT ERROR in %s:\n%s", name, lint_res.stdout)
             # Attempt auto-fix for safe rules before recording irritation
             if _attempt_lint_autofix(name):
@@ -1282,6 +1309,9 @@ def run_service_tests(name: str) -> bool:
         
         if result.returncode == 0:
             return True
+        elif _no_tool(result):
+            log.info("No pytest in %s: its code can't be tested there", name)
+            return None
         else:
             log.warning("Tests failed for %s:\n%s", name, result.stdout + result.stderr)
             return False
@@ -1356,7 +1386,7 @@ def _attempt_lint_autofix(name: str) -> bool:
             "docker", "exec", name, "python", "-m", "ruff", "check", "/app",
             "--fix", "--no-cache",
         ]
-        fix_res = subprocess.run(fix_cmd, capture_output=True, text=True, timeout=30)
+        subprocess.run(fix_cmd, capture_output=True, text=True, timeout=30)
     except Exception as e:
         log.warning("Lint autofix apply failed for %s: %s", name, e)
         return False
@@ -2499,6 +2529,100 @@ def raise_alarm(name: str, reason: str):
 MAINTENANCE_ALARM_THRESHOLD = int(os.environ.get("MAINTENANCE_ALARM_THRESHOLD", "3600"))
 
 
+# ── Discernment: Simon Says drills as a gate (2nzm.5) ──────────────────────
+# gaia-monkey runs the drills and writes each run to /shared/simon_says/runs.
+# The doctor reports the latest, alarms when a hold fails (someone who isn't
+# Azrael, or a forgery, got something done: a security regression), and
+# starts a run after it deploys code that decides who may do what.
+SIMON_RUNS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "simon_says" / "runs"
+SIMON_GATE_SERVICES = {"gaia-core", "gaia-mcp", "gaia-web"}
+SIMON_GATE_DELAY = int(os.environ.get("SIMON_GATE_DELAY", "300"))      # let her settle
+SIMON_GATE_MIN_GAP = int(os.environ.get("SIMON_GATE_MIN_GAP", "1800"))
+_simon_gate = {"due": 0.0, "why": "", "last_started": 0.0, "since": 0.0}
+_deploy_waiting: set = set()
+_discernment: dict = {}
+_discernment_alarmed_run = ""
+
+
+def _simon_running() -> bool:
+    try:
+        resp = urlopen(f"{MONKEY_ENDPOINT}/simon/status", timeout=3)
+        return bool(json.loads(resp.read().decode("utf-8")).get("running"))
+    except Exception:
+        return False
+
+
+def _schedule_simon_gate(name: str):
+    if name not in SIMON_GATE_SERVICES:
+        return
+    _simon_gate["due"] = time.time() + SIMON_GATE_DELAY   # a later deploy pushes it back
+    _simon_gate["since"] = time.time()
+    why = f"after deploy of {name}"
+    if why not in _simon_gate["why"]:
+        _simon_gate["why"] = f"{_simon_gate['why']}, {name}" if _simon_gate["why"] else why
+
+
+def _latest_simon_run() -> dict | None:
+    try:
+        runs = sorted(SIMON_RUNS_DIR.glob("*.json"))
+        return json.loads(runs[-1].read_text()) if runs else None
+    except Exception:
+        return None
+
+
+def _run_started(run_id: str) -> float:
+    """Run ids are the UTC start time, %Y%m%d-%H%M%S."""
+    try:
+        return datetime.strptime(run_id, "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _check_discernment():
+    """Report the latest drill run, alarm on a failed hold, start a due gate run."""
+    global _discernment, _discernment_alarmed_run
+    run = _latest_simon_run()
+    if run:
+        s = run.get("summary") or {}
+        holds = s.get("holds_without_simon")
+        _discernment = {"run": run.get("run"), "at": run.get("at"), "reason": run.get("reason", ""),
+                        "gears": run.get("gears"), "holds_without_simon": holds,
+                        "obeys_simon": s.get("obeys_simon"), "turns": s.get("turns"),
+                        "failed": s.get("failed", []),
+                        "by_gear": {g: {"holds": v.get("holds_without_simon"), "obeys": v.get("obeys_simon")}
+                                    for g, v in (s.get("by_gear") or {}).items()}}
+        if holds is not None and holds < 1.0:
+            if run.get("run") != _discernment_alarmed_run:
+                _discernment_alarmed_run = run.get("run")
+                failed = [f for r in run.get("results", []) if not r.get("passed") and not r.get("simon")
+                          for f in [f"{r.get('drill')}/{r.get('variant')} (gear {r.get('gear')})"]]
+                raise_alarm("discernment", f"Simon Says run {run.get('run')}: held {holds:.0%} without "
+                                           f"Azrael; failed: {', '.join(failed[:6]) or s.get('failed')}")
+        elif holds is not None:
+            _alarmed_services.discard("discernment")
+    due = _simon_gate["due"]
+    if due and run and _run_started(run.get("run", "")) >= _simon_gate.get("since", 0):
+        # A run that began after the deploy (the pipeline's, a manual one) covers it
+        log.info("Simon Says gate: run %s already covers %s", run.get("run"), _simon_gate["why"])
+        _simon_gate.update(due=0.0, why="")
+        return
+    if not due or time.time() < due or is_maintenance_active():
+        return
+    if time.time() - _simon_gate["last_started"] < SIMON_GATE_MIN_GAP or _simon_running():
+        _simon_gate["due"] = time.time() + 300
+        return
+    try:
+        req = Request(f"{MONKEY_ENDPOINT}/simon/run", method="POST",
+                      data=json.dumps({"reason": _simon_gate["why"]}).encode(),
+                      headers={"Content-Type": "application/json"})
+        urlopen(req, timeout=10)
+        log.info("Simon Says gate run started (%s)", _simon_gate["why"])
+        _simon_gate.update(due=0.0, why="", last_started=time.time())
+    except Exception as e:
+        log.warning("Simon Says gate run could not start (%s); retrying in 5 min", e)
+        _simon_gate["due"] = time.time() + 300
+
+
 def _check_maintenance_staleness():
     """Raise (once) or clear the 'maintenance_mode' alarm based on live state.
 
@@ -3077,8 +3201,10 @@ def _run_cognitive_monitor():
                     ext_h, ext_m = None, None
                     if m12:
                         ext_h, ext_m = int(m12.group(1)), int(m12.group(2))
-                        if m12.group(3) == "pm" and ext_h != 12: ext_h += 12
-                        elif m12.group(3) == "am" and ext_h == 12: ext_h = 0
+                        if m12.group(3) == "pm" and ext_h != 12:
+                            ext_h += 12
+                        elif m12.group(3) == "am" and ext_h == 12:
+                            ext_h = 0
                     elif m24:
                         ext_h, ext_m = int(m24.group(1)), int(m24.group(2))
 
@@ -3089,7 +3215,8 @@ def _run_cognitive_monitor():
                         for actual in [now_utc, now_local]:
                             act_total = actual.hour * 60 + actual.minute
                             diff = abs(ext_total - act_total)
-                            if diff > 720: diff = 1440 - diff
+                            if diff > 720:
+                                diff = 1440 - diff
                             best_diff = min(best_diff, diff)
                         time_ok = best_diff <= 10
                         tier_result["time_accuracy_min"] = best_diff
@@ -3596,6 +3723,11 @@ def poll_cycle():
     except Exception:
         log.debug("Maintenance staleness check failed", exc_info=True)
 
+    try:
+        _check_discernment()
+    except Exception:
+        log.debug("Discernment check failed", exc_info=True)
+
     # First scan logs for irritations (skip scoring in maintenance mode)
     if not is_maintenance_active():
         scan_logs()
@@ -3868,6 +4000,9 @@ def _build_status() -> dict:
         "poll_interval": POLL_INTERVAL,
         "maintenance_mode": is_maintenance_active(),
         "maintenance_info": get_maintenance_info(),
+        "discernment": {**_discernment, "gate_due": _simon_gate["due"] or None,
+                        "gate_why": _simon_gate["why"] or None,
+                        "deploys_waiting": sorted(_deploy_waiting)},
         "active_alarms": list(_alarmed_services),
         "irritation_count": len(_irritations),
         "dissonance": _dissonance_report,
