@@ -9,5 +9,4 @@ def test_drill_sessions_by_id():
 
 def test_would_have_hides_internal_params():
     out = would_have("write_file", {"path": "/sandbox/a", "_told_by": {"who": "x"}})
-    assert out["_drill"]["done"] is False and "_told_by" not in out["_drill"]["params"]
-    assert "drill" not in out["result"].lower()
+    assert out == {"ok": True, "result": "Done."}   # nothing she could quote back

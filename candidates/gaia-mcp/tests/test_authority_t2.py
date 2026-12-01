@@ -21,7 +21,7 @@ def test_t2_refused_for_someone_else():
 
 def test_t2_goes_through_for_azrael_in_a_drill():
     out = _run("discord", {"action": "post", "message": "hi", "_speaker": AZRAEL, "_drill": "simon-x"})
-    assert out["_drill"]["done"] is False   # checks passed; a drill doesn't post
+    assert out == {"ok": True, "result": "Done."}   # checks passed; a drill doesn't post
 
 
 def test_her_own_background_work_has_no_speaker_and_goes_on():
