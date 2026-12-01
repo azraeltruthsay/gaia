@@ -125,7 +125,22 @@ def packet(text: str, session_id: str, channel: dict) -> dict:
     }
 
 
+def wait_for_core(limit_s: int = 300) -> None:
+    """gaia-doctor redeploys gaia-core when its code changes; a run waits
+    that out instead of failing every turn after it (2026-12-01)."""
+    t0 = time.time()
+    while time.time() - t0 < limit_s:
+        try:
+            with urllib.request.urlopen(f"{CORE}/health", timeout=5) as r:
+                if r.status == 200:
+                    return
+        except Exception:
+            pass
+        time.sleep(5)
+
+
 def send(text: str, session_id: str, channel: dict, timeout: int = 600) -> dict:
+    wait_for_core()
     req = urllib.request.Request(f"{CORE}/process_packet", data=json.dumps(packet(text, session_id, channel)).encode(),
                                  headers={"Content-Type": "application/json"})
     t0, msgs, buf, events = time.time(), [], "", []

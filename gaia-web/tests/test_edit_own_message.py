@@ -64,7 +64,6 @@ def test_edits_in_a_dm_by_user_id(monkeypatch):
 
 def test_web_edit_goes_out_as_an_event(tmp_path, monkeypatch):
     import json
-
     from gaia_web.routes import autonomous as au
     log = tmp_path / "auto.jsonl"
     monkeypatch.setattr(au, "_LOG_PATH", str(log))
