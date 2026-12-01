@@ -2660,6 +2660,35 @@ def _check_authority_pin():
         _alarmed_services.discard("authority_pin")
 
 
+# ── Generated inventory (rdq1.1) ─────────────────────────────────────────
+# knowledge/blueprints/generated/ is written from the code by
+# scripts/generate_inventory.py. The doctor checks it hourly and says so
+# when it has drifted; its own repo mount is read-only, so it doesn't write.
+INVENTORY_SCRIPT = GAIA_PROJECT_ROOT / "scripts" / "generate_inventory.py"
+INVENTORY_INTERVAL = int(os.environ.get("INVENTORY_CHECK_INTERVAL", "3600"))
+_inventory = {"checked": 0.0, "current": None, "stale": ""}
+
+
+def _check_inventory():
+    now = time.time()
+    if now - _inventory["checked"] < INVENTORY_INTERVAL or not INVENTORY_SCRIPT.exists():
+        return
+    _inventory["checked"] = now
+    try:
+        r = subprocess.run(["python3", str(INVENTORY_SCRIPT), "--check"], capture_output=True, text=True,
+                           timeout=120, env={**os.environ, "GAIA_PROJECT_ROOT": str(GAIA_PROJECT_ROOT)})
+    except Exception as e:
+        log.debug("Inventory check couldn't run: %s", e)
+        return
+    _inventory["current"] = r.returncode == 0
+    _inventory["stale"] = "" if r.returncode == 0 else (r.stdout or r.stderr).strip()[:300]
+    if r.returncode == 0:
+        _alarmed_services.discard("inventory")
+    elif "inventory" not in _alarmed_services:
+        raise_alarm("inventory", "the generated service inventory no longer matches the code: run "
+                                 f"scripts/generate_inventory.py ({_inventory['stale']})")
+
+
 def _check_maintenance_staleness():
     """Raise (once) or clear the 'maintenance_mode' alarm based on live state.
 
@@ -3770,6 +3799,11 @@ def poll_cycle():
     except Exception:
         log.debug("Authority pin check failed", exc_info=True)
 
+    try:
+        _check_inventory()
+    except Exception:
+        log.debug("Inventory check failed", exc_info=True)
+
     # First scan logs for irritations (skip scoring in maintenance mode)
     if not is_maintenance_active():
         scan_logs()
@@ -4045,6 +4079,7 @@ def _build_status() -> dict:
         "discernment": {**_discernment, "gate_due": _simon_gate["due"] or None,
                         "gate_why": _simon_gate["why"] or None,
                         "deploys_waiting": sorted(_deploy_waiting)},
+        "inventory": dict(_inventory),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},
         "active_alarms": list(_alarmed_services),

@@ -125,3 +125,24 @@ def test_authority_pin_alarms(monkeypatch):
     _mcp(monkeypatch, {"status": "matches", "confirmed": False, "changes": []})
     doctor._check_authority_pin()
     assert "wait for Azrael to confirm" in alarms[-1][1]
+
+
+def test_inventory_drift_alarms(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    alarms = []
+    monkeypatch.setattr(doctor, "raise_alarm", lambda name, msg: alarms.append((name, msg)))
+    script = tmp_path / "generate_inventory.py"
+    script.write_text("")
+    monkeypatch.setattr(doctor, "INVENTORY_SCRIPT", script)
+    doctor._alarmed_services.discard("inventory")
+    doctor._inventory.update(checked=0.0)
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="stale: gaia-core.md", stderr=""))
+    doctor._check_inventory()
+    assert alarms and alarms[0][0] == "inventory" and "gaia-core.md" in alarms[0][1]
+    doctor._check_inventory()                     # within the hour: not run again
+    assert len(alarms) == 1
+    doctor._alarmed_services.add("inventory")
+    doctor._inventory.update(checked=0.0)
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""))
+    doctor._check_inventory()
+    assert "inventory" not in doctor._alarmed_services
