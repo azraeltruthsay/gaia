@@ -455,6 +455,10 @@
     "min_entries_required": 5,
     "prefer_prime": true
   },
+  "AUTO_TRAINING": {
+    "enabled": false,
+    "_about": "Training GAIA starts on her own: curriculum sync, tier-5 Samvega micro-training, the observer scorer, the code-skill loop (gaia_common/utils/training_gate.py). Retired by Azrael 2026-12-01: the trainer can't load Prime (Qwen3-VL), every run failed."
+  },
   "DELIBERATION": {
     "enabled": true,
     "adapter_name": "core_deliberation_v1",

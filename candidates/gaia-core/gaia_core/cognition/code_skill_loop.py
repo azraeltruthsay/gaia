@@ -255,6 +255,9 @@ def _count_training_buffer() -> int:
 
 def _trigger_training() -> bool:
     """Trigger LoRA training via gaia-study from the accumulated buffer."""
+    from gaia_common.utils.training_gate import auto_training_enabled
+    if not auto_training_enabled("code-skill training"):
+        return False
     buffer_count = _count_training_buffer()
     if buffer_count < TRAINING_TRIGGER_COUNT:
         return False

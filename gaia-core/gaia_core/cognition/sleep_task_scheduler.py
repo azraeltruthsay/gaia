@@ -886,6 +886,10 @@ class SleepTaskScheduler:
             "tags": ["curriculum_sync", "incremental"],
         }
 
+        from gaia_common.utils.training_gate import auto_training_enabled
+        if not auto_training_enabled("curriculum-sync training"):
+            return
+
         try:
             import urllib.request
             import urllib.error
@@ -2697,6 +2701,9 @@ class SleepTaskScheduler:
         else:
             payload["max_steps"] = fallback_max_steps
 
+        from gaia_common.utils.training_gate import auto_training_enabled
+        if not auto_training_enabled("tier-5 micro-training"):
+            return
         study_url = os.getenv("STUDY_ENDPOINT", "http://gaia-study:8766")
         try:
             import urllib.request

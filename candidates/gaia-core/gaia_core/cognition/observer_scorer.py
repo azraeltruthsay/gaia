@@ -259,6 +259,9 @@ class ObserverScorer:
         return str(candidates[0]) if candidates else None
 
     def _trigger_study(self) -> None:
+        from gaia_common.utils.training_gate import auto_training_enabled
+        if not auto_training_enabled("observer-delta training"):
+            return
         adapter_name = f"observer-delta-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
         # Incremental: resume from latest observer adapter if one exists
         resume_from = self._find_latest_adapter()
