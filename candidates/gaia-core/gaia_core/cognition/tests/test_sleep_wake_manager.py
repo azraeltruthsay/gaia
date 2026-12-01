@@ -441,6 +441,14 @@ class TestOffline:
 
 # ── LLM-generated checkpoint (Phase 2) ──────────────────────────────
 
+def _turn():
+    """A real turn behind the checkpoint: without one there is nothing to
+    introspect on, and the checkpoint says so without a model call."""
+    from types import SimpleNamespace
+    return SimpleNamespace(header=SimpleNamespace(session_id="discord_dm_1", persona=None),
+                           content=SimpleNamespace(original_prompt="How's the scanner plan going?"))
+
+
 class TestLLMCheckpoint:
     def test_llm_checkpoint_with_model_pool(self, mock_config):
         """When model_pool provides a lite model, checkpoint uses LLM generation."""
@@ -452,7 +460,7 @@ class TestLLMCheckpoint:
         mock_pool.get_model_for_role.return_value = mock_llm
 
         mgr = SleepWakeManager(mock_config, model_pool=mock_pool)
-        mgr.initiate_drowsy()
+        mgr.initiate_drowsy(_turn())
 
         checkpoint_file = Path(mock_config.SHARED_DIR) / "sleep_state" / "prime.md"
         content = checkpoint_file.read_text(encoding="utf-8")
@@ -468,7 +476,7 @@ class TestLLMCheckpoint:
         mock_pool.get_model_for_role.return_value = None
 
         mgr = SleepWakeManager(mock_config, model_pool=mock_pool)
-        mgr.initiate_drowsy()
+        mgr.initiate_drowsy(_turn())
 
         checkpoint_file = Path(mock_config.SHARED_DIR) / "sleep_state" / "prime.md"
         content = checkpoint_file.read_text(encoding="utf-8")
@@ -483,7 +491,7 @@ class TestLLMCheckpoint:
         mock_pool.get_model_for_role.return_value = mock_llm
 
         mgr = SleepWakeManager(mock_config, model_pool=mock_pool)
-        result = mgr.initiate_drowsy()
+        result = mgr.initiate_drowsy(_turn())
         assert result is True  # should still enter ASLEEP
 
         checkpoint_file = Path(mock_config.SHARED_DIR) / "sleep_state" / "prime.md"
@@ -492,11 +500,21 @@ class TestLLMCheckpoint:
 
     def test_template_without_model_pool(self, manager, mock_config):
         """Without model_pool, checkpoint uses static template."""
-        manager.initiate_drowsy()
+        manager.initiate_drowsy(_turn())
 
         checkpoint_file = Path(mock_config.SHARED_DIR) / "sleep_state" / "prime.md"
         content = checkpoint_file.read_text(encoding="utf-8")
         assert "static template" in content
+
+    def test_nothing_in_progress_needs_no_model(self, mock_config):
+        """2026-12-01: 697 of 733 checkpoints had no session, and the model
+        invented where it left off ("Elara", a "gatekeeper refactor")."""
+        mock_pool = MagicMock()
+        mgr = SleepWakeManager(mock_config, model_pool=mock_pool)
+        mgr.initiate_drowsy()
+        content = (Path(mock_config.SHARED_DIR) / "sleep_state" / "prime.md").read_text(encoding="utf-8")
+        assert "No conversation was in progress" in content
+        mock_pool.get_model_for_role.assert_not_called()
 
 
 # ── Checkpoint consumed sentinel ─────────────────────────────────────

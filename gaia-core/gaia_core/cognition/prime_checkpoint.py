@@ -173,6 +173,14 @@ class PrimeCheckpointManager:
         """Try LLM-generated checkpoint; fall back to static template."""
         context = self._extract_context(packet)
 
+        # 2026-12-01: with no conversation behind it (a restart, or sleep with
+        # no open turn) the model had nothing to introspect on and invented
+        # where it left off: a "gatekeeper refactor", a creative-writing scene
+        # with "Elara" (a name from Core's training data), in 35 of 2569
+        # checkpoints since February, each read by Prime on waking as fact.
+        if context["session_id"] == "unknown" and context["last_prompt"] in ("none", ""):
+            return self._build_quiet(context)
+
         if model_pool is not None:
             try:
                 llm = model_pool.get_model_for_role("lite")
@@ -269,6 +277,25 @@ class PrimeCheckpointManager:
     # ------------------------------------------------------------------
     # Static template fallback
     # ------------------------------------------------------------------
+
+    def _build_quiet(self, ctx: dict) -> str:
+        """A checkpoint with nothing in progress, said plainly."""
+        now = datetime.now(timezone.utc).isoformat()
+        return (
+            f"# Prime Cognitive State Checkpoint\n"
+            f"**Generated:** {now}\n"
+            f"**Sleep Started:** {now}\n"
+            f"**Session:** none\n"
+            f"**Method:** nothing in progress (no model call)\n"
+            f"\n"
+            f"## Cognitive State\n"
+            f"No conversation was in progress when this checkpoint was written: a restart or a "
+            f"sleep with no open turn. There is nothing to pick up from here. What is current is in "
+            f"your live state and the council notes.\n"
+            f"\n"
+            f"## Last User Message\n"
+            f"none\n"
+        )
 
     def _build_template(self, ctx: dict) -> str:
         """Deterministic template when no LLM is available."""

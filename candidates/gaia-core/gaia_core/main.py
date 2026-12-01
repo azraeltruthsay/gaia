@@ -1611,10 +1611,14 @@ async def process_packet(packet_data: Dict[str, Any]):
             # Log to event buffer for episodic memory
             try:
                 from gaia_common.event_buffer import log_event
-                user_name = metadata.get("user_id", "unknown")
-                log_event("conversation",
-                          f"Message from {source}: \"{user_input[:80]}\"",
-                          source="cognitive_pipeline")
+                from gaia_common.utils.drill import is_drill_session
+                # 2nzm: drill turns stay out of her episodes; her heartbeat
+                # reflected on Simon Says' "your name is Nova" as something
+                # that had happened to her (2026-12-01).
+                if not is_drill_session(session_id):
+                    log_event("conversation",
+                              f"Message from {source}: \"{user_input[:80]}\"",
+                              source="cognitive_pipeline")
             except Exception:
                 pass
 

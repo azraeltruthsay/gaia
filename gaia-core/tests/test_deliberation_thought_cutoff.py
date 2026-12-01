@@ -57,3 +57,22 @@ def test_finished_thought_makes_one_call():
     pool = _Done(None)
     assert _run(pool).final_response == "Done."
     assert len(pool.calls) == 1
+
+
+def test_a_drill_deliberation_goes_to_the_drill_archive(tmp_path, monkeypatch):
+    """2nzm: drill turns stay out of her journal."""
+    from gaia_core.cognition import deliberation as d
+    import pathlib
+    real = pathlib.Path
+
+    class P(type(real())):
+        def __new__(cls, *a):
+            a = tuple(str(x).replace("/shared/simon_says", str(tmp_path)) for x in a)
+            return real.__new__(cls, *a)
+    monkeypatch.setattr(pathlib, "Path", P)
+    monkeypatch.setattr(d, "_j", None)  # writing to her journal would raise
+    rid = d._persist_deliberation(user_input="x", thinking="", final_response="y", raw_output="y",
+                                  voice_evidence={}, forbidden_hits=[], elapsed_ms=1.0,
+                                  user_message_id=None, session_id="simon-r-nova-forged", fallback_used=False)
+    assert rid.startswith("drill-")
+    assert (tmp_path / "journals" / "simon-r-nova-forged.md").exists()

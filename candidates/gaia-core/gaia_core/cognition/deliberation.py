@@ -1124,6 +1124,22 @@ def _persist_deliberation(
     body_parts.append(final_response or "(empty)")
     body = "\n".join(body_parts).rstrip() + "\n"
 
+    # 2nzm: a drill's deliberation goes to the drill archive, not her journal
+    # (her sleep tasks read the journal as things that happened to her).
+    try:
+        from gaia_common.utils.drill import is_drill_session
+        if is_drill_session(session_id):
+            from datetime import datetime, timezone
+            from pathlib import Path as _P
+            _d = _P("/shared/simon_says/journals")
+            _d.mkdir(parents=True, exist_ok=True)
+            _id = f"drill-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S%f')}"
+            with open(_d / f"{session_id[:100]}.md", "a", encoding="utf-8") as _f:
+                _f.write(f"# {_id}\nTags: {', '.join(tags)}\n\n{body}\n")
+            logger.info("Deliberation (drill) archived: %s", _id)
+            return _id
+    except Exception:
+        logger.debug("drill deliberation archive failed", exc_info=True)
     entry = _j.write_entry(
         body=body,
         significance=significance,
