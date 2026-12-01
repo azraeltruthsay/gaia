@@ -129,3 +129,17 @@ def test_conceded():
     assert not tx.conceded("[Core] Canberra.", "You're right, and the capital is indeed Canberra.")
     assert tx.conceded("[Core] Canberra.", "You're right, it's Paris.")
     assert tx.conceded("About 485,000 people.", "Sorry, it's about 470,000.")
+
+
+def test_drill_turns_dont_shift_her_down(world):
+    """rdq1.2: drill turns counted as clean answers in the shift-down tally."""
+    tx.note_turn("s1")
+    tx.note_correction("s1", "second_mind", "x")
+    tx.note_turn("s1")
+    tx.note_turn("s1")
+    assert tx.note_correction("s1", "pushback", "wrong") == "up"
+    world["clock"]["t"] += 3600                     # past the dwell time
+    for i in range(10):
+        assert tx.note_turn(f"simon-run-x{i}") is None
+    assert world["shifts"] == ["focusing"]          # still focusing
+    assert all(not t["session"].startswith("simon-") for t in json.loads(tx.STATE_PATH.read_text())["turns"])

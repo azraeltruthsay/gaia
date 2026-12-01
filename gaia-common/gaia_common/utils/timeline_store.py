@@ -82,7 +82,12 @@ class TimelineStore:
     # ── Write API ────────────────────────────────────────────────────────
 
     def append(self, event_type: str, data: Dict[str, Any]) -> None:
-        """Append a single event. Thread-safe via atomic line append."""
+        """Append a single event. Thread-safe via atomic line append. An
+        event from a session no person is in isn't hers to remember (rdq1.2:
+        drills made 'Since waking: ... messages processed' count them)."""
+        from gaia_common.utils.drill import is_machine_session
+        if isinstance(data, dict) and is_machine_session(data.get("session_id") or data.get("session")):
+            return
         event = TimelineEvent(
             ts=datetime.now(timezone.utc).isoformat(),
             event=event_type,

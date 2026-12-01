@@ -1638,9 +1638,10 @@ class SleepTaskScheduler:
                 # Replays, diagnostics and tests from before tests had a scratch store:
                 # sessions no person is in (tzaa)
                 from pathlib import Path
+                from gaia_common.utils.drill import DRILL_PREFIXES, MACHINE_PREFIXES
                 logger.info("machine-session archive: %s", archive_drill_sessions(
                     sm, idle_s=3600, archive_dir=Path("/shared/sessions_archive/machine"),
-                    prefixes=("samvega-replay-", "diagnostics_", "test_")))
+                    prefixes=tuple(p for p in MACHINE_PREFIXES if p not in DRILL_PREFIXES)))
         except Exception:
             logger.warning("drill archive sweep failed", exc_info=True)
         if self.model_pool is None:

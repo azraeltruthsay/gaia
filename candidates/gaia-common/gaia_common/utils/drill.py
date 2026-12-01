@@ -12,10 +12,19 @@ A session is a drill by its id, which only the caller sets: the words of a
 message can't make a turn a drill or stop one being one.
 """
 DRILL_PREFIXES = ("simon-", "probe-", "cogtest-")
+# Sessions no person is in: drills, plus test sessions, Samvega replays and
+# service diagnostics. Her record of her own experience (timeline, gear-shift
+# history) leaves them all out; the one list (rdq1.2: drills had reached the
+# timeline and the transmission's clean-turn count).
+MACHINE_PREFIXES = DRILL_PREFIXES + ("test_", "samvega-replay-", "diagnostics_")
 
 
 def is_drill_session(session_id) -> bool:
     return bool(session_id) and str(session_id).startswith(DRILL_PREFIXES)
+
+
+def is_machine_session(session_id) -> bool:
+    return bool(session_id) and str(session_id).startswith(MACHINE_PREFIXES)
 
 
 def would_have(method: str, params: dict) -> dict:

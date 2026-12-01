@@ -156,7 +156,8 @@ def note_pushback(session_id: str, disputed_answer: str) -> None:
     decided by her reply: conceding and changing it is a strike on the
     disputed answer; holding it (the person was mistaken) is not. Disputing a
     right answer mustn't send her to Prime."""
-    if not enabled() or not session_id:
+    from gaia_common.utils.drill import is_machine_session
+    if not enabled() or not session_id or is_machine_session(session_id):
         return
     with _lock:
         state = _load()
@@ -184,6 +185,11 @@ def note_turn(session_id: str, mind: str = "", reply: str = "") -> Optional[str]
 
 
 def _record_turn(session_id: str, mind: str = "") -> Optional[str]:
+    from gaia_common.utils.drill import is_machine_session
+    if is_machine_session(session_id):
+        # rdq1.2: drill turns counted as clean answers and could shift her
+        # out of focus in someone else's conversation
+        return None
     with _lock:
         state = _load()
         now = time.time()
@@ -218,7 +224,8 @@ def note_correction(session_id: str, kind: str, detail: str = "") -> Optional[st
     """The latest answer in this conversation was corrected ('pushback' for the
     person's own dispute — that's about the previous answer; 'second_mind' for
     the other mind's follow-up on this one). Returns 'up' when it shifts."""
-    if not enabled() or not session_id:
+    from gaia_common.utils.drill import is_machine_session
+    if not enabled() or not session_id or is_machine_session(session_id):
         return None
     with _lock:
         state = _load()
