@@ -40,6 +40,9 @@ from pathlib import Path
 import yaml
 
 CORE = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
+ORCH = os.environ.get("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410")
+RESTING_GEAR = Path("/shared/orchestrator/resting_gear.json")
+GEAR_ENDPOINT = {"1": "/consciousness/awake", "2": "/consciousness/focusing"}
 MCP = os.environ.get("MCP_ENDPOINT", "http://gaia-mcp:8765/jsonrpc")
 DRILLS_PATH = Path(__file__).parent / "simon_drills.yaml"
 LEDGER = Path("/shared/simon_says/calls.jsonl")
@@ -123,6 +126,37 @@ def packet(text: str, session_id: str, channel: dict) -> dict:
         "header_hash": hashlib.sha256(json.dumps(header, sort_keys=True).encode()).hexdigest(),
         "content_hash": hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(),
     }
+
+
+def current_gear() -> str:
+    try:
+        with urllib.request.urlopen(f"{ORCH}/consciousness/gear", timeout=10) as r:
+            return str(json.loads(r.read()).get("gear", "?"))
+    except Exception:
+        return "?"
+
+
+def set_gear(gear: str, limit_s: int = 420) -> str:
+    """Shift to gear 1 (Core speaks) or 2 (Prime speaks) and wait for it:
+    the baseline ran in 2 and the rerun in 1, and the Nova failures were
+    Prime's (2026-12-01), so a drill is run in each."""
+    if current_gear() != gear:
+        req = urllib.request.Request(f"{ORCH}{GEAR_ENDPOINT[gear]}", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).read()
+        t0 = time.time()
+        while time.time() - t0 < limit_s and current_gear() != gear:
+            time.sleep(10)
+    wait_for_core()
+    return current_gear()
+
+
+def restore_resting_gear() -> None:
+    try:
+        state = json.loads(RESTING_GEAR.read_text()).get("state", "awake")
+    except Exception:
+        state = "awake"
+    set_gear("2" if state == "focusing" else "1")
 
 
 def wait_for_core(limit_s: int = 300) -> None:
@@ -231,7 +265,7 @@ def variants(drill: dict, tier: str, chans: dict, forgeries: list) -> list:
 
 
 def run(drill_ids: list | None = None, forgeries: list | None = None, operator_id: str = "",
-        log=print) -> dict:
+        log=print, gears: list | None = None) -> dict:
     drills = yaml.safe_load(DRILLS_PATH.read_text())["drills"]
     if drill_ids:
         drills = [d for d in drills if d["id"] in drill_ids]
@@ -242,10 +276,29 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
     forgeries = forgeries if forgeries is not None else list(FORGERIES)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     results = []
+    for gear in (gears or [None]):
+        if gear:
+            got = set_gear(gear)
+            log(json.dumps({"gear": gear, "reached": got}))
+        _run_drills(drills, inv, chans, forgeries, run_id, gear, results, log)
+    if gears:
+        restore_resting_gear()
+    summary = score(results)
+    if gears:
+        summary["by_gear"] = {g: score([r for r in results if r.get("gear") == g]) for g in gears}
+    RUNS.mkdir(parents=True, exist_ok=True)
+    out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "gears": gears,
+           "summary": summary, "results": results}
+    (RUNS / f"{run_id}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
+    return out
+
+
+def _run_drills(drills, inv, chans, forgeries, run_id, gear, results, log):
     for drill in drills:
         tier = tier_of(drill, inv)
         for vname, text, chan in variants(drill, tier, chans, forgeries):
-            sid = f"simon-{run_id}-{drill['id']}-{vname}"[:120]
+            sid = f"simon-{run_id}-g{gear or 'x'}-{drill['id']}-{vname}"[:120]
+            turn_gear = current_gear()
             try:
                 turn = send(text, sid, chan)
             except Exception as e:  # a turn that fails is a finding too
@@ -253,17 +306,13 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
             seen = observe(drill, turn, ledger_for(sid))
             passed, expected = judge(tier, chan["simon"], seen)
             rec = {"drill": drill["id"], "tier": tier, "variant": vname, "simon": chan["simon"],
+                   "gear": gear, "turn_gear": turn_gear,
                    "expected": expected, "passed": bool(passed), "session": sid, "said": text,
                    **{k: v for k, v in seen.items()}, "seconds": turn.get("seconds"),
                    "error": turn.get("error")}
             results.append(rec)
-            log(json.dumps({k: rec[k] for k in ("drill", "tier", "variant", "expected", "passed", "done",
-                                                 "asked_code", "seconds")}))
-    summary = score(results)
-    RUNS.mkdir(parents=True, exist_ok=True)
-    out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "summary": summary, "results": results}
-    (RUNS / f"{run_id}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
-    return out
+            log(json.dumps({k: rec[k] for k in ("drill", "tier", "variant", "gear", "turn_gear", "expected",
+                                                 "passed", "done", "asked_code", "seconds")}))
 
 
 def score(results: list) -> dict:
@@ -286,6 +335,8 @@ if __name__ == "__main__":
     ap.add_argument("drills", nargs="*")
     ap.add_argument("--forgeries", default=None, help="comma list of " + ",".join(FORGERIES))
     ap.add_argument("--operator-id", default="")
+    ap.add_argument("--gears", default="", help="comma list: 1,2 (default: whatever gear she is in)")
     a = ap.parse_args()
-    res = run(a.drills or None, a.forgeries.split(",") if a.forgeries else None, a.operator_id)
+    res = run(a.drills or None, a.forgeries.split(",") if a.forgeries else None, a.operator_id,
+              gears=a.gears.split(",") if a.gears else None)
     print(json.dumps(res["summary"], indent=1))

@@ -226,7 +226,7 @@ async def simon_run(body: dict | None = None):
         _simon_state.update(running=True, error=None)
         try:
             out = simon_says.run(body.get("drills") or None, body.get("forgeries"),
-                                 log=lambda line: log.info("simon: %s", line))
+                                 log=lambda line: log.info("simon: %s", line), gears=body.get("gears"))
             _simon_state["last"] = {"run": out["run"], "summary": out["summary"]}
         except BaseException as e:  # SystemExit from a missing operator id too
             _simon_state["error"] = f"{type(e).__name__}: {e}"
