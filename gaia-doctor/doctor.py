@@ -1208,8 +1208,14 @@ def audit_code():
                 log.info("CODE CHANGE in %s is a supervised self-deploy — audit deferred to deadman", name)
                 _code_mtimes[name] = current_mtime
                 continue
-            log.info("CODE CHANGE detected for %s. Auditing...", name)
             _code_mtimes[name] = current_mtime
+            if not _container_running(name):
+                # 2026-12-01: gaia-study-candidate is stopped on purpose; every
+                # code change there was audited by docker exec into nothing and
+                # recorded as "Lint Fatal" / "Tests Failed".
+                log.info("CODE CHANGE for %s, which isn't running: audit deferred until it starts", name)
+                continue
+            log.info("CODE CHANGE detected for %s. Auditing...", name)
             
             if run_service_tests(name):
                 log.info("Tests PASSED for %s. Triggering auto-restart.", name)
@@ -1225,6 +1231,15 @@ def audit_code():
                 if "candidate" in name and _is_meditation_active():
                     log.info("Meditation active — entering self-repair for divergent candidate %s", name)
                     _repair_divergent_candidate(name)
+
+
+def _container_running(name: str) -> bool:
+    try:
+        r = subprocess.run(["docker", "inspect", "--format", "{{.State.Running}}", name],
+                           capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() == "true"
+    except Exception:
+        return True  # unknown: audit as before
 
 
 def run_service_tests(name: str) -> bool:

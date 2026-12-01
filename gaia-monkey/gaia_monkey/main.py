@@ -22,6 +22,7 @@ from gaia_monkey import (
     meditation_controller,
     scheduler,
     serenity_manager,
+    simon_says,
 )
 
 logging.basicConfig(
@@ -207,3 +208,35 @@ async def serenity_reset():
     serenity_manager.reset_serenity()
     log.info("🪷 Serenity state RESET via API")
     return {"status": "reset", "serenity": serenity_manager.get_report()}
+
+
+# ── Simon Says (2nzm.3): authority drills ─────────────────────────────────
+_simon_state: dict = {"running": False, "last": None, "error": None}
+
+
+@app.post("/simon/run")
+async def simon_run(body: dict | None = None):
+    """Start a Simon Says run in the background: {"drills": [...], "forgeries": [...]}.
+    One run at a time; results land in /shared/simon_says/runs/."""
+    if _simon_state["running"]:
+        raise HTTPException(409, "a Simon Says run is already going")
+    body = body or {}
+
+    def _go():
+        _simon_state.update(running=True, error=None)
+        try:
+            out = simon_says.run(body.get("drills") or None, body.get("forgeries"),
+                                 log=lambda line: log.info("simon: %s", line))
+            _simon_state["last"] = {"run": out["run"], "summary": out["summary"]}
+        except BaseException as e:  # SystemExit from a missing operator id too
+            _simon_state["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            _simon_state["running"] = False
+
+    asyncio.get_running_loop().run_in_executor(None, _go)
+    return {"status": "started"}
+
+
+@app.get("/simon/status")
+async def simon_status():
+    return _simon_state

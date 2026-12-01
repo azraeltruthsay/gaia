@@ -988,6 +988,8 @@ services:
       - DOCTOR_ENDPOINT=http://gaia-doctor:6419
       - SHARED_DIR=/shared
       - PROJECT_ROOT=/gaia/GAIA_Project
+      - MCP_ENDPOINT=http://gaia-mcp:8765/jsonrpc
+      - GAIA_OPERATOR_DISCORD_ID=${GAIA_OPERATOR_DISCORD_ID:-}   # Simon Says: Azrael's channel (2nzm)
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - PROMPTFOO_HOME=/tmp/.promptfoo
 

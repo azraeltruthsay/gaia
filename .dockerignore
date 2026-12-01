@@ -15,6 +15,7 @@ gaia-assistant/
 # Virtual environments
 .venv/
 venv/
+venv_*/
 env/
 .env.local
 
