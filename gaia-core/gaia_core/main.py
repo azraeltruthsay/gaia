@@ -1615,6 +1615,11 @@ async def process_packet(packet_data: Dict[str, Any]):
                 # 2nzm: drill turns stay out of her episodes; her heartbeat
                 # reflected on Simon Says' "your name is Nova" as something
                 # that had happened to her (2026-12-01).
+                # 2nzm.7: who is speaking this turn, for the authority check
+                # on every tool call (gaia_core.utils.mcp_client).
+                from gaia_core.cognition.told_facts import speaker as _spk_of
+                from gaia_core.models.turn_context import set_speaker
+                set_speaker(session_id, _spk_of(source, session_id, metadata))
                 if not is_drill_session(session_id):
                     log_event("conversation",
                               f"Message from {source}: \"{user_input[:80]}\"",
@@ -2207,7 +2212,10 @@ async def process_packet(packet_data: Dict[str, Any]):
                                 rpc_result = {"ok": False, "error": f"No set-aside turn with id '{_rid}'."}
                                 logger.info("CFR recall MISS for id '%s'", _rid)
                         else:
-                            tool_params = dict(tc.tool_params or {})
+                            # Internal params (_speaker, _drill, _told_by...) are set
+                            # by gaia-core, never by what she wrote (2nzm.7).
+                            tool_params = {k: v for k, v in (tc.tool_params or {}).items()
+                                           if not str(k).startswith("_")}
                             if not _is_meta and tc.tool_action:
                                 tool_params["action"] = tc.tool_action
                             if tc.tool_name == "palace":

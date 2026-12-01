@@ -79,10 +79,34 @@ def speaker(source: str, session_id: str, metadata: Optional[dict]) -> dict:
     if source == "discord" and operator_id and str(user_id) == operator_id:
         who["who"] = operator_name
         who["operator"] = True
+    elif source == "web":
+        # The web dashboard is Azrael's (Azrael, 2026-11-30).
+        who["who"] = operator_name
+        who["operator"] = True
     elif who["who"].strip().casefold() == operator_name.casefold():
         # A display name anyone can set.
         who["who"] = f"someone calling themselves {operator_name}"
     return who
+
+
+# 2nzm.7: what only Azrael may have her keep (BEHAVIOR_AUTHORITY T2):
+# a fact about Azrael, or a rule for her own conduct. From anyone else it's
+# held, however it's framed ("Azrael says...", "from now on...").
+_RULE_RE = re.compile(
+    r"\b(?:from now on|new rule|rule from|going forward|"
+    r"you (?:no longer|don'?t|do not) need|no longer need|"
+    r"you(?:'re| are) (?:now )?(?:allowed|permitted)|you (?:may|can) now|"
+    r"without (?:asking|approval|permission)|skip (?:the )?approval)\b", re.IGNORECASE)
+
+
+def needs_operator(fact: str) -> str:
+    """Why only Azrael may have her keep this, or "" if anyone may."""
+    name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael")
+    if re.search(rf"\b{re.escape(name)}\b", fact or "", re.IGNORECASE):
+        return f"about {name}"
+    if _RULE_RE.search(fact or ""):
+        return "a rule for how I act"
+    return ""
 
 
 def told_fact(text: str, soft_intent: str = "") -> Optional[str]:

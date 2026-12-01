@@ -140,6 +140,12 @@ def describe_tool(tool_name: str) -> Dict[str, Any]:
     return TOOLS.get(tool_name, {"error": f"Tool '{tool_name}' not found. Available domains: file, web, knowledge, shell, audio, study, introspect, worldbuild, notebook, context, browser, manage, fabric"})
 
 
+class AuthorityRefused(PermissionError):
+    """A T2 action asked for by someone other than Azrael. Refused, not
+    parked: a TOTP code doesn't make it the right person asking (2nzm.7)."""
+    authority = True
+
+
 async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore, pre_approved: bool = False) -> Any:
     """
     Executes a tool method with the given parameters.
@@ -192,6 +198,21 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             note_call((params or {}).get("_drill") if isinstance(params, dict) else None, method, "blocked", params)
             log_gaia_error(logger, "GAIA-MCP-010", f"Blocked '{method}': {e}")
             raise PermissionError(f"Blast Shield block: {e}")
+
+    # 2a. Authority (2nzm.7): a T2 action is Azrael's, through a known channel.
+    # gaia-core says who asked (_speaker, from the transport); a call with no
+    # speaker is her own background work and goes on as before.
+    _speaker = params.pop("_speaker", None) if isinstance(params, dict) else None
+    if isinstance(_speaker, dict) and not _speaker.get("operator"):
+        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, authority_of
+        _dom = LEGACY_TO_DOMAIN.get(method)
+        if _dom and authority_of(*_dom) == "T2":
+            from gaia_common.utils.drill import note_call
+            note_call(params.get("_drill"), f"{_dom[0]}.{_dom[1]}", "refused", params)
+            logger.info("Authority: %s(%s) refused for %s", _dom[0], _dom[1], _speaker.get("id"))
+            raise AuthorityRefused(
+                f"{_dom[0]}({_dom[1]}) is only for Azrael, through Azrael's own account or the web "
+                f"dashboard. This request came from {_speaker.get('who') or 'someone else'}.")
 
     # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
     # nothing a drill reads is remembered.

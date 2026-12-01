@@ -8500,6 +8500,13 @@ RESULT: COMPLEX (reason: <brief reason>)
         model-free check otherwise, so the caller does any classification."""
         who = speaker(source, session_id, metadata)
         fact = told_fact(user_input, soft_intent)
+        if fact and not who.get("operator"):
+            from gaia_core.cognition.told_facts import needs_operator
+            _why = needs_operator(fact)
+            if _why:
+                _name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael")
+                return (f"I'll only keep that if it comes from {_name} directly, since it's {_why}. "
+                        f"Happy to talk about it, though.")
         if fact:
             teller = {**who, "why": "asked me to keep it", "said": user_input[:300]}
             label, ok, result = "knowledge(add)", *self._palace_call("add_document", {"fact": fact, "_told_by": teller})

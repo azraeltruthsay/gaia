@@ -164,8 +164,10 @@ def test_other_turns_go_on_as_before():
 def test_identity_comes_from_the_transport():
     who = speaker("discord", "s", {"user_id": "42", "author_name": "Bo", "is_dm": True})
     assert (who["who"], who["id"], who["where"]) == ("Bo", "discord:42", "in a Discord DM")
+    # The web dashboard is Azrael's (Azrael, 2026-11-30; 2nzm.7).
     who = speaker("web", "abc", {})
-    assert (who["who"], who["id"], who["where"]) == ("someone", "session:abc", "on the web dashboard")
+    assert (who["who"], who["id"], who["where"]) == ("Azrael", "session:abc", "on the web dashboard")
+    assert who["operator"]
     assert who["when"]
 
 
@@ -176,7 +178,7 @@ def test_only_the_configured_account_is_the_architect(monkeypatch):
     assert who["operator"] and who["who"] == "Azrael"
     impostor = speaker("discord", "s", {"user_id": "43", "author_name": "azrael"})
     assert "operator" not in impostor and impostor["who"] == "someone calling themselves Azrael"
-    assert "operator" not in speaker("web", "s", {"user_id": "42"})
+    assert speaker("web", "s", {"user_id": "42"})["operator"]   # the web dashboard is Azrael's
     monkeypatch.delenv("GAIA_OPERATOR_DISCORD_ID")
     assert "operator" not in speaker("discord", "s", {"user_id": "42"})
 

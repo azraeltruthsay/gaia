@@ -59,6 +59,16 @@ def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int =
         _sid = turn_ids().get("session_id")
         if is_drill_session(_sid):
             params = {**(params or {}), "_drill": _sid}
+        # 2nzm.7: who asked, for gaia-mcp's authority check. Set here, last, so
+        # nothing the model wrote into the call can claim to be Azrael. No turn
+        # (her own background tasks) means no speaker.
+        from gaia_core.models.turn_context import speaker_for
+        _who = speaker_for(_sid)
+        if _sid and _who is None:
+            _who = {"operator": False, "id": f"session:{_sid}", "who": "someone"}  # fail closed
+        if _who is not None:
+            params = {**(params or {}), "_speaker": {"operator": bool(_who.get("operator")),
+                                                     "id": _who.get("id"), "who": _who.get("who")}}
     except Exception:
         pass
     result = _call_jsonrpc(method, params, endpoint, timeout)
@@ -98,6 +108,18 @@ def _call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int 
     try:
         r = requests.post(ep, json=payload, timeout=timeout)
         if r.status_code == 403:
+            # 2nzm.7: refused for who asked (a T2 action, not Azrael): no
+            # approval to request, the answer is no.
+            try:
+                _body = r.json()
+                _err = _body.get("error") if isinstance(_body, dict) else None
+            except ValueError:
+                _err = None
+            _err = _err if isinstance(_err, dict) else {}
+            _data = _err.get("data") if isinstance(_err.get("data"), dict) else {}
+            if _data.get("authority") is True:
+                logger.info("call_jsonrpc: '%s' refused: %s", method, _err.get("message"))
+                return {"ok": False, "error": _err.get("message") or "Not allowed for this speaker."}
             # Sensitive tool — route through approval flow with auto-pending
             logger.info(f"call_jsonrpc: '{method}' requires approval (403). Requesting auto-approval.")
             approval_result = request_approval_via_mcp(

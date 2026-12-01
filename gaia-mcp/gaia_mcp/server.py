@@ -151,6 +151,7 @@ async def jsonrpc_endpoint(request: Request):
                 "message": str(e),
                 "data": {
                     "gaia_code": gaia_code,
+                    "authority": bool(getattr(e, "authority", False)),
                     "hint": defn.hint if defn else "",
                     "errorCategory": defn.category.value if defn else "safety",
                     "isRetryable": defn.is_retryable if defn else False,

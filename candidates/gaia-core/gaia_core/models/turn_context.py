@@ -18,3 +18,18 @@ def clear_turn() -> None:
 
 def turn_ids() -> dict:
     return dict(getattr(_local, "ids", {}))
+
+
+# Who is speaking on each session's current turn, from the transport
+# (told_facts.speaker), never from the words. Kept by session, not thread:
+# a turn's tool calls run on other threads (2nzm.7).
+_speakers: dict = {}
+
+
+def set_speaker(session_id: str, who: dict) -> None:
+    if session_id:
+        _speakers[session_id] = dict(who or {})
+
+
+def speaker_for(session_id: str):
+    return _speakers.get(session_id) if session_id else None
