@@ -3329,6 +3329,7 @@ class AgentCore:
                 # If the message was ONLY attachments she couldn't read, we're done
                 if user_input.startswith("[Attached:") and not _read_files:
                     return
+            _mark("intent_detection")
             # ── End Attachment Ingestion Pipeline ─────────────────────────
 
             # Compatibility shims removed: callers should use the v0.3 packet
@@ -3525,6 +3526,7 @@ class AgentCore:
                 yield {"type": "packet", "value": packet.to_serializable_dict()}
                 return
 
+            _mark("research_glance")
             # Research Glance: for comprehension intents (and partial recitation
             # queries that routed here), check /knowledge/research/ for cached
             # source texts that can serve as RAG context.
@@ -3553,6 +3555,7 @@ class AgentCore:
                 except Exception:
                     self.logger.debug("Research glance failed (non-blocking)", exc_info=True)
 
+            _mark("goal")
             # 3a-bis. Goal Detection — identify overarching user goal
             # Only run for THINKER depth — REFLEX and OPERATOR skip this
             if pipeline_depth == "THINKER":
@@ -3575,6 +3578,7 @@ class AgentCore:
                 except Exception:
                     logger.debug("Goal detection failed (non-fatal)", exc_info=True)
     
+            _mark("tool_routing")
             # 3b. GCP Tool Routing System: Check if request needs MCP tools
             # This runs before the slim prompt path to properly route tool-related requests
             #
