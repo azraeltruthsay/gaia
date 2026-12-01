@@ -2495,6 +2495,10 @@ def _simon_running() -> bool:
 def _schedule_simon_gate(name: str, deployed_at: float = 0.0):
     """deployed_at: when the deploy began. Taken after the recreate returned,
     a run started meanwhile (16:15:38 against 16:15:40) didn't count."""
+    if DRY_RUN:
+        # The candidate doctor observes only; it started duplicate runs that
+        # held production deploys (2026-12-01).
+        return
     if name not in SIMON_GATE_SERVICES:
         return
     _simon_gate["due"] = time.time() + SIMON_GATE_DELAY   # a later deploy pushes it back
