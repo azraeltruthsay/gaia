@@ -105,6 +105,7 @@ class GoalDetector:
         session_id: str,
         model_pool=None,
         inference: Optional[Future] = None,
+        infer_now: bool = True,
     ) -> GoalState:
         """The turn's goal.
 
@@ -154,7 +155,10 @@ class GoalDetector:
             )
             return carried
 
-        # Path 3: LLM inference via Lite model
+        # Path 3: LLM inference via Lite model (not when the caller has no
+        # mind on the GPU to spare: on the CPU it slows the whole turn)
+        if not infer_now:
+            return GoalState()
         llm_goal = self._llm_detect(packet, model_pool)
         if llm_goal:
             state = GoalState(current_goal=llm_goal, turn_count=0)
@@ -179,17 +183,19 @@ class GoalDetector:
         return GoalState(current_goal=goal, previous_goals=previous, turn_count=0, goal_shifts=shifts)
 
     def start_inference(self, packet: CognitionPacket, session_manager, session_id: str,
-                        model_pool, intent: str = "") -> Optional[Future]:
-        """Begin inferring the goal in the background; detect() collects it."""
+                        model_pool, intent: str = "", role: str = "lite") -> Optional[Future]:
+        """Begin inferring the goal in the background; detect() collects it.
+        role: the model to ask (the caller passes the one on the GPU)."""
         user_input = packet.content.original_prompt if packet.content else ""
         if model_pool is None or not (user_input or "").strip():
             return None
         history = _recent_history(session_manager, session_id)
-        return _EXECUTOR.submit(self._infer, user_input, intent or "unknown", history, model_pool)
+        return _EXECUTOR.submit(self._infer, user_input, intent or "unknown", history, model_pool, role)
 
-    def _infer(self, user_input: str, intent: str, history: str, model_pool) -> Optional["DetectedGoal"]:
+    def _infer(self, user_input: str, intent: str, history: str, model_pool,
+               role: str = "lite") -> Optional["DetectedGoal"]:
         try:
-            llm = model_pool.get_model_for_role("lite")
+            llm = model_pool.get_model_for_role(role)
         except Exception:
             llm = None
         if llm is None:

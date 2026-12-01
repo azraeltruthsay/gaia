@@ -357,3 +357,21 @@ class TestBackgroundInference:
         fut = GoalDetector().start_inference(_make_packet("chat", "what should I pack?"), sm, "s1", pool, intent="chat")
         assert fut.result(timeout=5).goal_id == "trip_planning"
         assert "User: I'm going to Lisbon" in seen["prompt"] and "GAIA: Lovely city." in seen["prompt"]
+
+
+class TestNoGpuToSpare:
+    def test_carries_only_without_inference(self):
+        sm = _make_session_manager()
+        pool = MagicMock()
+        state = GoalDetector().detect(_make_packet("chat", "plan my trip"), sm, "s1",
+                                      model_pool=pool, inference=None, infer_now=False)
+        assert state.current_goal is None
+        pool.get_model_for_role.assert_not_called()
+
+    def test_role_is_passed_through(self):
+        pool = MagicMock()
+        pool.get_model_for_role.return_value = None
+        fut = GoalDetector().start_inference(_make_packet("chat", "hi there"), _make_session_manager(),
+                                             "s1", pool, role="prime")
+        fut.result(timeout=5)
+        pool.get_model_for_role.assert_called_with("prime")

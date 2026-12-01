@@ -520,6 +520,35 @@ def _core_on_gpu(ttl: float = 10.0) -> bool:
     return on
 
 
+_PRIME_GPU_CACHE = {"at": 0.0, "on": False}
+
+
+def _prime_on_gpu(ttl: float = 10.0) -> bool:
+    """Whether Prime is loaded on the GPU right now (its /health, cached)."""
+    now = time.time()
+    if now - _PRIME_GPU_CACHE["at"] < ttl:
+        return _PRIME_GPU_CACHE["on"]
+    on = False
+    try:
+        import httpx
+        url = os.environ.get("PRIME_ENDPOINT", "http://gaia-prime:7777").rstrip("/") + "/health"
+        h = httpx.get(url, timeout=1.0).json()
+        on = bool(h.get("model_loaded")) and str(h.get("device", "")).startswith("cuda")
+    except Exception:
+        logger.debug("Prime GPU check failed; treating Prime as off the GPU", exc_info=True)
+    _PRIME_GPU_CACHE.update(at=now, on=on)
+    return on
+
+
+def _gpu_role() -> Optional[str]:
+    """The model role on the GPU now ("lite" = Core, "prime"), or None."""
+    if _core_on_gpu():
+        return "lite"
+    if _prime_on_gpu():
+        return "prime"
+    return None
+
+
 class AgentCore:
     """
     Encapsulates the core "Reason-Act-Reflect" loop for GAIA.
@@ -3031,15 +3060,20 @@ class AgentCore:
             # rdq1.7: the turn's goal is inferred in the background from the
             # recent conversation, alongside RAG, intent detection and
             # retrieval; the goal section below collects it.
+            # It runs on whichever mind holds the GPU: on the CPU it took the
+            # cores that embeddings and intent detection need (they slowed from
+            # ~0.9 s to 4-5 s). With both minds on the CPU the goal carries.
             _goal_detector = None
             _goal_inference = None
             if pipeline_depth == "THINKER":
                 try:
+                    _goal_role = _gpu_role()
                     from gaia_core.cognition.goal_detector import GoalDetector
                     _goal_detector = GoalDetector(config=self.config)
-                    _goal_inference = _goal_detector.start_inference(
-                        packet, self.session_manager, session_id, self.model_pool,
-                        intent=_early_intent)
+                    if _goal_role:
+                        _goal_inference = _goal_detector.start_inference(
+                            packet, self.session_manager, session_id, self.model_pool,
+                            intent=_early_intent, role=_goal_role)
                 except Exception:
                     logger.debug("Goal inference could not start (non-fatal)", exc_info=True)
             _mark("rag")
@@ -3582,6 +3616,7 @@ class AgentCore:
                         session_id=session_id,
                         model_pool=self.model_pool,
                         inference=_goal_inference,
+                        infer_now=_goal_inference is not None,
                     )
                     if packet.goal_state and packet.goal_state.current_goal:
                         ts_write({
