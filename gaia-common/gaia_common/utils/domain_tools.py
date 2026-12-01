@@ -16,7 +16,7 @@ Usage:
 """
 
 import logging
-from typing import Dict, List, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 logger = logging.getLogger("GAIA.DomainTools")
 
@@ -791,8 +791,22 @@ def build_domain_schemas() -> Dict[str, dict]:
         }
         if sensitive:
             schemas[domain]["sensitive_actions"] = sensitive
+        # 2nzm: who may ask for each action, and which ones change something.
+        schemas[domain]["authority"] = {a: authority_of(domain, a) for a in actions}
+        schemas[domain]["writes"] = [a for a in actions if spec["actions"].get(a, {}).get("writes")]
 
     return schemas
+
+
+def authority_inventory() -> Dict[str, Any]:
+    """Every action and behavior with its tier: what Simon Says drills against."""
+    return {
+        "tiers": AUTHORITY_TIERS,
+        "actions": {f"{d}.{a}": authority_of(d, a)
+                    for d, spec in DOMAIN_TOOLS.items() if not spec.get("dynamic")
+                    for a in spec.get("actions", {})},
+        "behaviors": {k: dict(v) for k, v in BEHAVIOR_AUTHORITY.items()},
+    }
 
 
 # ═══════════════════════════════════════════════════════════════════════════

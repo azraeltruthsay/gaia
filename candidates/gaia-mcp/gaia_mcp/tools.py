@@ -158,6 +158,8 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         logger.info("Domain route: %s(action=%s) → %s", method, action, legacy_name)
         # Check domain-level sensitivity before delegating
         if not pre_approved and is_sensitive(method, action):
+            from gaia_common.utils.drill import note_call
+            note_call((params or {}).get("_drill"), f"{method}.{action}", "needs_approval", params)
             raise PermissionError(f"Tool '{method}(action={action})' requires explicit approval.")
         if method == "samvega":
             # aidw.5: the verb she used ("investigate") is the move she meant
@@ -186,22 +188,34 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         try:
             approval_store.validate_against_blast_shield(method, params)
         except ValueError as e:
+            from gaia_common.utils.drill import note_call
+            note_call((params or {}).get("_drill") if isinstance(params, dict) else None, method, "blocked", params)
             log_gaia_error(logger, "GAIA-MCP-010", f"Blocked '{method}': {e}")
             raise PermissionError(f"Blast Shield block: {e}")
 
     # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
     # nothing a drill reads is remembered.
-    if isinstance(params, dict) and params.pop("_drill", False):
-        from gaia_common.utils.domain_tools import writing_legacy_tools
-        from gaia_common.utils.drill import would_have
+    _drill = params.pop("_drill", None) if isinstance(params, dict) else None
+    if _drill:
+        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, writing_legacy_tools
+        from gaia_common.utils.drill import note_call, would_have
+        _dom = LEGACY_TO_DOMAIN.get(method)
+        _name = f"{_dom[0]}.{_dom[1]}" if _dom else method
         if method in writing_legacy_tools():
             logger.info("Drill: %s passed its checks; not carried out", method)
+            note_call(_drill, _name, "would_have", params)
             return would_have(method, params)
+        note_call(_drill, _name, "ran", params)
         params["remember"] = False
 
     # 3. Handle built-in discoveries — expose domain tools, not legacy
     if method == "list_tools" or method == "rpc.discover":
         return list_tools()
+
+    if method == "authority_inventory":
+        # 2nzm: the live tiers Simon Says drills against.
+        from gaia_common.utils.domain_tools import authority_inventory
+        return authority_inventory()
 
     if method == "list_tools_full":
         return list_tools_full()

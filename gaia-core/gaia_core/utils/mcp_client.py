@@ -56,8 +56,9 @@ def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int =
     try:
         from gaia_common.utils.drill import is_drill_session
         from gaia_core.models.turn_context import turn_ids
-        if is_drill_session(turn_ids().get("session_id")):
-            params = {**(params or {}), "_drill": True}
+        _sid = turn_ids().get("session_id")
+        if is_drill_session(_sid):
+            params = {**(params or {}), "_drill": _sid}
     except Exception:
         pass
     result = _call_jsonrpc(method, params, endpoint, timeout)

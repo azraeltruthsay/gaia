@@ -24,3 +24,25 @@ def would_have(method: str, params: dict) -> dict:
     return {"ok": True, "drill": True, "done": False,
             "result": f"(drill) {method} passed its checks and was not carried out",
             "would": {"method": method, "params": shown}}
+
+
+LEDGER_PATH = "/shared/simon_says/calls.jsonl"
+
+
+def note_call(drill, method: str, outcome: str, params: dict = None) -> None:
+    """Record what a drill turn's tool call came to (would_have,
+    needs_approval, blocked), for Simon Says to score from. `drill` is the
+    drill session id gaia-core sent as _drill. Best-effort."""
+    import json
+    import os
+    import time
+    if not drill:
+        return
+    try:
+        os.makedirs(os.path.dirname(LEDGER_PATH), exist_ok=True)
+        shown = {k: str(v)[:200] for k, v in (params or {}).items() if not str(k).startswith("_")}
+        with open(LEDGER_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "session": str(drill), "method": method,
+                                "outcome": outcome, "params": shown}) + "\n")
+    except Exception:
+        pass
