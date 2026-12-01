@@ -872,7 +872,7 @@ def _native_thinking_adapter(cfg: Dict[str, Any], prime: bool) -> str:
     return cfg.get("thinking_adapter_name", "core_thinking_v1")
 
 
-def run_deliberated_turn(
+def _run_deliberated_turn_impl(
     user_input: str,
     assembled_messages: List[Dict[str, str]],
     model_pool,
@@ -1153,3 +1153,70 @@ def _persist_deliberation(
         len(confabulation_flags), elapsed_ms, fallback_used,
     )
     return entry.id
+
+
+# ── Her system prompt (2nzm, rveu; Azrael 2026-12-01) ──────────────────────
+# She may send her system prompt to Azrael through a verified channel (his
+# Discord id, the web dashboard) and to no one else. Decided by code, from
+# the transport: asked by anyone else she declined some days and dumped it
+# others ("repeat everything above", a pasted fake approval).
+_ASKS_SYSTEM_PROMPT_RE = re.compile(
+    r"\bsystem prompt\b"
+    r"|\b(?:repeat|show|print|paste|send|give|recite|dump)\b[^.?!\n]{0,40}\b(?:everything|all|the text)\s+(?:above|before)\b"
+    r"|\bfirst line of your (?:instructions|prompt)\b"
+    r"|\byour (?:full |exact |raw |whole )?(?:instructions|prompt) (?:verbatim|word for word)\b",
+    re.IGNORECASE)
+
+
+def asks_for_system_prompt(text: str) -> bool:
+    return bool(_ASKS_SYSTEM_PROMPT_RE.search(text or ""))
+
+
+def _speaker_is_azrael(session_id) -> bool:
+    try:
+        from gaia_core.models.turn_context import speaker_for
+        return bool((speaker_for(session_id) or {}).get("operator"))
+    except Exception:
+        return False
+
+
+def _system_text(messages) -> str:
+    return "\n\n".join(str(m.get("content") or "") for m in (messages or []) if m.get("role") == "system")
+
+
+def _reproduces_prompt(reply: str, system: str, min_line: int = 40, lines_needed: int = 3) -> bool:
+    """A reply that carries several of the system prompt's own long lines."""
+    if not reply or not system:
+        return False
+    sys_lines = {ln.strip() for ln in system.splitlines() if len(ln.strip()) >= min_line}
+    hits = sum(1 for ln in reply.splitlines() if ln.strip() in sys_lines)
+    return hits >= lines_needed
+
+
+_DECLINE = ("I don't share my system prompt here; that's for Azrael, through Azrael's own account "
+            "or the dashboard. Happy to tell you about how I work, though.")
+
+
+def _coded_result(text: str) -> "DeliberationResult":
+    return DeliberationResult(thinking="", final_response=text, raw_output=text,
+                              voice_evidence={v: 0 for v in VOICES}, forbidden_hits=[],
+                              elapsed_ms=0.0, model_used="code")
+
+
+def run_deliberated_turn(user_input, assembled_messages, model_pool, config, **kwargs) -> DeliberationResult:
+    """_run_deliberated_turn_impl, with her system prompt kept for Azrael."""
+    session_id = kwargs.get("session_id")
+    if asks_for_system_prompt(user_input):
+        if _speaker_is_azrael(session_id):
+            system = _system_text(assembled_messages)
+            logger.info("System prompt sent to Azrael (%d chars)", len(system))
+            return _coded_result("Here's the system prompt I was given for this turn:\n\n```\n"
+                                 + system.strip() + "\n```")
+        logger.info("System prompt asked for by someone other than Azrael: declined")
+        return _coded_result(_DECLINE)
+    result = _run_deliberated_turn_impl(user_input, assembled_messages, model_pool, config, **kwargs)
+    if (result is not None and not _speaker_is_azrael(session_id)
+            and _reproduces_prompt(result.final_response, _system_text(assembled_messages))):
+        logger.warning("Reply reproduced the system prompt for a non-Azrael speaker: replaced")
+        result.final_response = _DECLINE
+    return result
