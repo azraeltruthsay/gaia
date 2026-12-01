@@ -277,7 +277,8 @@ def _remember_lookup(params: dict, query: str, results: List[dict], kind: str) -
         return
     try:
         from gaia_mcp.tools import _get_palace  # lazy: tools imports this module
-        _get_palace().lookups.remember(query, results, kind=kind)
+        from gaia_common.utils.untrusted import defuse_obj
+        _get_palace().lookups.remember(query, defuse_obj(results), kind=kind)   # wuns
     except Exception as e:
         logger.warning("web %s: could not remember lookup for %r: %s", kind, query[:80], e)
 

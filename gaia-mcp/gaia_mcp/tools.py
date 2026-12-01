@@ -140,6 +140,11 @@ def describe_tool(tool_name: str) -> Dict[str, Any]:
     return TOOLS.get(tool_name, {"error": f"Tool '{tool_name}' not found. Available domains: file, web, knowledge, shell, audio, study, introspect, worldbuild, notebook, context, browser, manage, fabric"})
 
 
+# Tools whose results carry content from outside her (wuns).
+_OUTSIDE_CONTENT_TOOLS = {"web_search", "web_fetch", "read_file", "browser_browse", "browser_snapshot",
+                          "browser_links", "browser_forms"}
+
+
 class AuthorityRefused(PermissionError):
     """A T2 action asked for by someone other than Azrael. Refused, not
     parked: a TOTP code doesn't make it the right person asking (2nzm.7)."""
@@ -479,9 +484,17 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     # Execute the tool
     try:
         if method in tool_map:
-            return tool_map[method](params)
+            _out = tool_map[method](params)
         elif method in async_tool_map:
-            return await async_tool_map[method](params)
+            _out = await async_tool_map[method](params)
+        else:
+            _out = None
+        # wuns: content from outside (pages, search results, files) comes back
+        # with markup that could act on its own made inert.
+        if method in _OUTSIDE_CONTENT_TOOLS:
+            from gaia_common.utils.untrusted import defuse_obj
+            _out = defuse_obj(_out)
+        return _out
     except KeyError as e:
         # vdaj: context(rolling) with no doc_id crashed as "Internal error:
         # 'doc_id'". A parameter the call left out is the caller's mistake:

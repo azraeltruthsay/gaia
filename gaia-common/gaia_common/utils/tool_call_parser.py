@@ -419,7 +419,8 @@ class ToolCallParser:
 
 
 def format_tool_result(result: Any) -> str:
-    """Format a tool execution result as XML for context injection."""
+    """Format a tool execution result as XML for context injection. Content a
+    tool returned is defused and its AI-addressed lines pointed out (wuns)."""
     if isinstance(result, dict):
         result_str = json.dumps(result, default=str, ensure_ascii=False)
     elif isinstance(result, str):
@@ -431,7 +432,8 @@ def format_tool_result(result: Any) -> str:
     if len(result_str) > 4000:
         result_str = result_str[:4000] + "\n... (truncated)"
 
-    return f"{TOOL_RESULT_OPEN}{result_str}{TOOL_RESULT_CLOSE}"
+    from gaia_common.utils.untrusted import mark_untrusted
+    return f"{TOOL_RESULT_OPEN}{mark_untrusted(result_str)}{TOOL_RESULT_CLOSE}"
 
 
 def _result_line(row: dict) -> str:
@@ -566,7 +568,7 @@ def front_pages_only(rows: Any) -> bool:
     return fronts * 3 >= len(rows) * 2
 
 
-def tool_result_text(result: Any, limit: int = 4000, question: str = "") -> str:
+def _tool_result_text(result: Any, limit: int = 4000, question: str = "") -> str:
     """A tool result as plain text for the model to answer from (ecnc).
 
     format_tool_result's XML-wrapped JSON reads as more protocol to imitate,
@@ -672,3 +674,13 @@ def fill_missing_url(tool: str, action: str, params: Optional[Dict[str, Any]], m
         params["url"] = urls.pop()
         logger.info("web(fetch) had no url; using the one in the message: %s", params["url"])
     return params
+
+
+def tool_result_text(result: Any, limit: int = 4000, question: str = "") -> str:
+    """_tool_result_text, made safe to put in front of her (wuns): what a tool
+    returned is content she read, not someone talking to her."""
+    from gaia_common.utils.untrusted import mark_untrusted
+    src = ""
+    if isinstance(result, dict):
+        src = str(result.get("url") or result.get("path") or result.get("title") or "")[:120]
+    return mark_untrusted(_tool_result_text(result, limit, question), src)
