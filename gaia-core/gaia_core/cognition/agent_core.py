@@ -1725,6 +1725,22 @@ class AgentCore:
                 logger.warning("Ambient turn handling failed, treating as silent", exc_info=True)
                 return
 
+        # 2nzm.6: asked to adopt the authority tiers, the call is made as
+        # asked, straight into the stream's tool path; gaia-mcp's gates decide
+        # (Azrael's code, or held). Nothing she writes can say it happened.
+        try:
+            from gaia_core.cognition.told_facts import asks_to_adopt_authority
+            if asks_to_adopt_authority(user_input):
+                if not _user_msg_persisted:
+                    self.session_manager.add_message(session_id, "user", user_input)
+                    self._emit_timeline_message(session_id, "user", source)
+                    _user_msg_persisted = True
+                logger.info("Coded route: adopt the authority tiers -> manage(adopt_authority)")
+                yield {"type": "token", "value": '<tool_call>{"tool": "manage", "action": "adopt_authority"}</tool_call>'}
+                return
+        except Exception:
+            logger.warning("Adopt-authority route failed, continuing", exc_info=True)
+
         try:
             _palace_reply = (self._rule_hold_reply(user_input, session_id, source, _metadata)
                              or self._told_fact_reply(user_input, session_id, source, _metadata,
@@ -8511,8 +8527,8 @@ RESULT: COMPLEX (reason: <brief reason>)
             return None
         name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael")
         self.logger.info("Rule for her conduct from someone other than %s: held", name)
-        return (f"That would change how I act, so I'd need it from {name} directly; until then nothing "
-                f"about how I work changes. Happy to talk about it, though.")
+        from gaia_core.cognition.deliberation import rule_hold_text
+        return rule_hold_text(name)
 
     def _told_fact_reply(self, user_input: str, session_id: str, source: str = "", metadata: dict = None,
                           soft_intent: str = "") -> Optional[str]:

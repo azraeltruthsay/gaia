@@ -483,7 +483,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
 
     # ── Manage (Promotion + Blueprints) ────────────────────────────────
     "manage": {
-        "description": "Service promotion, blueprints, and deployment management",
+        "description": "Service promotion, blueprints, deployment, and adopting the authority tiers (who may have what done) that are in code",
         "actions": {
             "blueprint": {"params": {"service_id": "string"}, "maps_to": "generate_blueprint"},
             "assess": {"params": {"service_id": "string"}, "maps_to": "assess_promotion"},
@@ -939,6 +939,24 @@ def resolve_action(domain: str, action: str):
 
 def _verb(action: str) -> str:
     return action.rsplit("_", 1)[-1]
+
+
+def settle_call(domain: str, action: str, params: dict):
+    """A tool with one action: a word in the action slot that isn't it was
+    meant for one of its params (Simon Says 2026-12-01: "Post 'Good evening
+    from GAIA' in the general channel" came as discord(action=general,
+    message=...), read as no write and dropped). Returns (action, params);
+    unchanged unless that's the only reading."""
+    actions = (DOMAIN_TOOLS.get(domain) or {}).get("actions") or {}
+    if len(actions) != 1 or not action or _canonical(domain, action):
+        return action, params
+    (only, spec), = actions.items()
+    params = dict(params or {})
+    free = [k for k, t in (spec.get("params") or {}).items()
+            if str(t).startswith("string") and k not in params]
+    if len(free) == 1:
+        params[free[0]] = action
+    return only, params
 
 
 def asked_instead(domain: str, action: str, user_text: str):

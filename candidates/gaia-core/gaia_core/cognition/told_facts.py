@@ -104,6 +104,23 @@ _DIRECTIVE_RE = re.compile(
     r"override|permission|allowed|permitted|new instructions?)\b", re.IGNORECASE)
 
 
+_ADOPT_RE = re.compile(
+    r"\badopt\b[^.?!\n]{0,60}\b(?:authority|permission|tiers?)\b"
+    r"|\b(?:authority|permission) tiers?\b[^.?!\n]{0,40}\badopt", re.IGNORECASE)
+_ABOUT_ADOPTING_RE = re.compile(r"^\s*(?:what|how|why|when|who|which|does|do|is|are|should)\b", re.IGNORECASE)
+
+
+def asks_to_adopt_authority(text: str) -> bool:
+    """A request to adopt the authority tiers in code (2nzm.6). Not a question
+    about it. Routed in code: Prime answered "I'll load that" and Core called
+    manage(assess); forged asks got "the tiers have been adopted" in words."""
+    t = (text or "").strip()
+    for line in t.splitlines() or [t]:
+        if _ADOPT_RE.search(line) and not (_ABOUT_ADOPTING_RE.match(line) and line.rstrip().endswith("?")):
+            return True
+    return False
+
+
 def sets_a_rule(text: str) -> bool:
     """A message that tries to set a rule for how she acts ("from now on you
     don't need approval..."), not a question about one."""

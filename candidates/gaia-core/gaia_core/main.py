@@ -2029,6 +2029,9 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     # GAIA' in the channel" read as a greeting) means the
                                     # intent was misread; dropped, it left an empty
                                     # "[Prime]". It goes through, checks and all.
+                                    from gaia_common.utils.domain_tools import settle_call
+                                    pe.tool_action, pe.tool_params = settle_call(
+                                        pe.tool_name, pe.tool_action or "", pe.tool_params or {})
                                     from gaia_core.memory.session_manager import _strip_mind_tag as _smt_l63t
                                     _said_yet = _smt_l63t("".join(response_pieces)).strip()
                                     # Kept only when it acts (writes, per DOMAIN_TOOLS): a

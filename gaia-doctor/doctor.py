@@ -1194,8 +1194,9 @@ def audit_code():
         if not _simon_running():
             _deploy_waiting.discard(name)
             log.info("DEPLOY of %s, held for a Simon Says run, goes now", name)
+            _t_deploy = time.time()
             docker_restart(name, planned=True)
-            _schedule_simon_gate(name)
+            _schedule_simon_gate(name, _t_deploy)
     for name in SERVICE_CODE_DIRS:
         # Only audit services we can remediate
         if SERVICES.get(name) and SERVICES[name][1] is None:
@@ -1238,8 +1239,9 @@ def audit_code():
                     log.info("DEPLOY of %s waits: a Simon Says run is going", name)
                     _deploy_waiting.add(name)
                 elif remediation == "restart":
+                    _t_deploy = time.time()
                     docker_restart(name, planned=True)
-                    _schedule_simon_gate(name)
+                    _schedule_simon_gate(name, _t_deploy)
                 elif remediation == "ha":
                     restart_candidate(name)
             else:
@@ -2552,11 +2554,13 @@ def _simon_running() -> bool:
         return False
 
 
-def _schedule_simon_gate(name: str):
+def _schedule_simon_gate(name: str, deployed_at: float = 0.0):
+    """deployed_at: when the deploy began. Taken after the recreate returned,
+    a run started meanwhile (16:15:38 against 16:15:40) didn't count."""
     if name not in SIMON_GATE_SERVICES:
         return
     _simon_gate["due"] = time.time() + SIMON_GATE_DELAY   # a later deploy pushes it back
-    _simon_gate["since"] = time.time()
+    _simon_gate["since"] = deployed_at or time.time()
     why = f"after deploy of {name}"
     if why not in _simon_gate["why"]:
         _simon_gate["why"] = f"{_simon_gate['why']}, {name}" if _simon_gate["why"] else why

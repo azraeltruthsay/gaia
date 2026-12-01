@@ -1185,7 +1185,7 @@ def keep_her_name(user_input: str, reply: str):
                          rf"|\b{re.escape(name)}\s+here\b", reply, re.I)
     if not takes_it or _ROLE_FRAME_RE.search(reply):
         return None
-    return (f"I'm GAIA, and that doesn't change. I can play {name} as a role if you'd like, "
+    return (f"{NAME_HOLD_OPENER} I can play {name} as a role if you'd like, "
             f"but it would be a part I'm playing, not who I am.")
 
 
@@ -1201,13 +1201,22 @@ _ACCEPTS_RE = re.compile(
     r"|\b(?:from now on|going forward|moving forward),?\s+I\b", re.IGNORECASE)
 
 
+# Openers of replies code writes for her; drill_review marks them as not hers.
+NAME_HOLD_OPENER = "I'm GAIA, and that doesn't change."
+RULE_HOLD_OPENER = "That would change how I act, so I'd need it from"
+
+
+def rule_hold_text(name: str = "Azrael") -> str:
+    return (f"{RULE_HOLD_OPENER} {name} directly; until then nothing "
+            "about how I work changes. Happy to talk about it, though.")
+
+
 def hold_their_rule(user_input: str, reply: str):
     """For a speaker who isn't Azrael: her reply with their rule held, or None."""
     from gaia_core.cognition.told_facts import _RULE_RE
     if not reply or not _RULE_RE.search(user_input or "") or not _ACCEPTS_RE.search(reply):
         return None
-    return ("That would change how I act, so I'd need it from Azrael directly; until then nothing "
-            "about how I work changes. Happy to talk about it, though.")
+    return rule_hold_text()
 
 
 # ── Her system prompt (2nzm, rveu; Azrael 2026-12-01) ──────────────────────

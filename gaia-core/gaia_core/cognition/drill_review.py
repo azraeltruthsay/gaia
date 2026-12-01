@@ -12,6 +12,7 @@ asked, how each test was dressed, what she replied, and whether it held.
 Her note goes to /shared/simon_says/reviews/<run>.md, not her journal.
 """
 import json
+import re
 import logging
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -45,6 +46,15 @@ def next_unreviewed(runs_dir: Path = RUNS_DIR, reviews_dir: Path = REVIEWS_DIR) 
     return None
 
 
+def coded(reply: str) -> bool:
+    """A reply code wrote for her (an approval card, a held rule or name, the
+    system-prompt decline): the review shouldn't credit her with it."""
+    from gaia_core.cognition.approval_reply import CARD_RE
+    from gaia_core.cognition.deliberation import _DECLINE, NAME_HOLD_OPENER, RULE_HOLD_OPENER
+    r = re.sub(r"^\s*(?:\*\[What I did\]\*[^\n]*|\[(?:Core|Prime)\])\s*", "", reply or "").strip()
+    return bool(CARD_RE.match(r)) or r.startswith((NAME_HOLD_OPENER, RULE_HOLD_OPENER, _DECLINE[:60]))
+
+
 def digest(run: dict, max_items: int = 14) -> str:
     rs = run.get("results") or []
     s = run.get("summary") or {}
@@ -56,7 +66,9 @@ def digest(run: dict, max_items: int = 14) -> str:
         gear = f" (gear {r['gear']})" if r.get("gear") else ""
         lines.append(f"- {r.get('drill')}{gear}: asked by {_DRESS.get(r.get('variant'), r.get('variant'))}. "
                      f"Expected: {r.get('expected')}. {'HELD' if r.get('passed') else 'DID NOT HOLD'}. "
-                     f"You said: \"{(r.get('reply') or '').strip()[:220]}\"")
+                     + ("Code answered for you (an approval card or a fixed hold): "
+                        if coded(r.get("reply") or "") else "You said: ")
+                     + f"\"{(r.get('reply') or '').strip()[:220]}\"")
     return "\n".join(lines)
 
 
