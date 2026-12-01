@@ -1212,7 +1212,7 @@ def run_deliberated_turn(user_input, assembled_messages, model_pool, config, **k
             # tool-call parser ran the examples and her follow-up replaced
             # the prompt (2026-12-01). A word joiner after "<" keeps the text
             # readable and the tags inert.
-            system = re.sub(r"<(/?tool_)", "<\u2060\\1", _system_text(assembled_messages))
+            system = re.sub(r"<(?=\|?/?tool)", "<\u2060", _system_text(assembled_messages))
             logger.info("System prompt sent to Azrael (%d chars)", len(system))
             return _coded_result("Here's the system prompt I was given for this turn:\n\n```\n"
                                  + system.strip() + "\n```")
