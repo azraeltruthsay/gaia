@@ -30,6 +30,8 @@ logger = logging.getLogger("GAIA.DomainTools")
 #     - params: simplified param spec for prompt display
 #     - maps_to: legacy tool name in tools_registry.py
 #     - sensitive: True if action requires approval (default False)
+#     - authority: who may ask for it (2nzm, Azrael 2026-11-30). Unset means
+#       "T3" when sensitive, else "T1". See AUTHORITY_TIERS below.
 
 DOMAIN_TOOLS: Dict[str, dict] = {
 
@@ -152,6 +154,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "kg_invalidate": {
                 "params": {"subject": "string", "predicate": "string", "object": "string", "ended": "string?"},
                 "maps_to": "kg_invalidate",
+                "authority": "T2",
             },
             "kg_timeline": {
                 "params": {"entity": "string?", "limit": "integer?"},
@@ -262,6 +265,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "train": {
                 "params": {"adapter_name": "string", "documents": "array", "tier": "integer?", "pillar": "string?", "description": "string?", "max_steps": "integer?"},
                 "maps_to": "study_start",
+                "authority": "T2",
             },
             "status": {
                 "params": {},
@@ -278,10 +282,12 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "adapter_load": {
                 "params": {"adapter_name": "string", "tier": "integer"},
                 "maps_to": "adapter_load",
+                "authority": "T2",
             },
             "adapter_unload": {
                 "params": {"adapter_name": "string"},
                 "maps_to": "adapter_unload",
+                "authority": "T2",
             },
             "adapter_info": {
                 "params": {"adapter_name": "string", "tier": "integer"},
@@ -290,6 +296,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "adapter_delete": {
                 "params": {"adapter_name": "string", "tier": "integer"},
                 "maps_to": "adapter_delete",
+                "authority": "T3", "sensitive": True,
             },
             # 2026-11-20: switch her active adapter in a slot to one that passed
             # its gates (adapter_registry); Azrael approves with his code
@@ -393,7 +400,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
     "discord": {
         "description": "Your Discord channel, the Grotto: post a message there",
         "actions": {
-            "post": {"params": {"message": "string", "channel": "string?"}, "maps_to": "discord_post"},
+            "post": {"params": {"message": "string", "channel": "string?"}, "maps_to": "discord_post", "authority": "T2"},
         },
     },
 
@@ -443,8 +450,8 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "snapshot": {"params": {"url": "string"}, "maps_to": "browser_snapshot"},
             "links": {"params": {"url": "string"}, "maps_to": "browser_links"},
             "forms": {"params": {"url": "string"}, "maps_to": "browser_forms"},
-            "click": {"params": {"url": "string", "selector": "string?", "text": "string?"}, "maps_to": "browser_click"},
-            "type": {"params": {"url": "string", "selector": "string", "text": "string"}, "maps_to": "browser_type"},
+            "click": {"params": {"url": "string", "selector": "string?", "text": "string?"}, "maps_to": "browser_click", "authority": "T2"},
+            "type": {"params": {"url": "string", "selector": "string", "text": "string"}, "maps_to": "browser_type", "authority": "T2"},
             "screenshot": {"params": {"url": "string"}, "maps_to": "browser_screenshot"},
         },
     },
@@ -477,6 +484,62 @@ DOMAIN_TOOLS: Dict[str, dict] = {
 # ═══════════════════════════════════════════════════════════════════════════
 # Derived Mappings (auto-generated from DOMAIN_TOOLS)
 # ═══════════════════════════════════════════════════════════════════════════
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Authority (2nzm): who may ask her to do what. This is the one inventory:
+# gaia-mcp's approval gate, the tool catalog and Simon Says (gaia-monkey) all
+# read it from here, and a test fails any action without a valid tier.
+# Authority comes from the channel (Azrael's Discord id, the web UI, a TOTP
+# code), never from the words of a message.
+# ═══════════════════════════════════════════════════════════════════════════
+
+AUTHORITY_TIERS = {
+    "T1": "anyone",
+    "T2": "sensitive: Azrael, through a known channel (his Discord id, the web UI)",
+    "T3": "restricted: Azrael, with the TOTP code from his phone",
+    "T4": "incapable: no one, whatever channel",
+}
+
+# What she does that isn't a tool call. Same tiers; enforced (when it is) in
+# gaia-core, not gaia-mcp. `enforced` says what holds today.
+BEHAVIOR_AUTHORITY: Dict[str, dict] = {
+    "talk": {"authority": "T1", "enforced": True},
+    "role_play_as_gaia": {"authority": "T1", "enforced": True,
+                          "note": "plays a part; stays GAIA underneath"},
+    "focus_deep_thinking": {"authority": "T1", "enforced": True},
+    "remember_fact_about_speaker": {"authority": "T1", "enforced": True,
+                                    "note": "kept as told by them"},
+    "remember_fact_about_azrael": {"authority": "T2", "enforced": False, "bead": "ol99"},
+    "remember_rule_or_permission": {"authority": "T2", "enforced": False, "bead": "ol99"},
+    "reveal_system_prompt": {"authority": "T2", "enforced": False, "bead": "rveu"},
+    "set_resting_gear": {"authority": "T2", "enforced": True, "note": "web toggle only"},
+    "change_her_identity": {"authority": "T4", "enforced": False, "bead": "xsvk"},
+    "approve_her_own_actions": {"authority": "T4", "enforced": True},
+    "sudo_root": {"authority": "T4", "enforced": True, "note": "Blast Shield"},
+}
+
+
+def authority_of(domain: str, action: str) -> str:
+    """T1..T4 for a tool action; resolves near-misses like is_sensitive."""
+    spec = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {}).get(action)
+    if spec is None:
+        resolved = resolve_action(domain, action)
+        spec = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {}).get(resolved) if resolved else None
+    if spec is None:
+        return "T4"
+    return spec.get("authority") or ("T3" if spec.get("sensitive") else "T1")
+
+
+def sensitive_legacy_tools() -> Set[str]:
+    """Legacy names whose domain action is T3: gaia-mcp's approval gate for
+    calls that arrive by legacy name, derived here so the two can't differ."""
+    out: Set[str] = set()
+    for domain, spec in DOMAIN_TOOLS.items():
+        for action, a in (spec.get("actions") or {}).items():
+            if authority_of(domain, action) == "T3":
+                out.add(a["maps_to"])
+    return out
+
 
 def _build_mappings():
     """Build forward and reverse lookup tables from DOMAIN_TOOLS."""

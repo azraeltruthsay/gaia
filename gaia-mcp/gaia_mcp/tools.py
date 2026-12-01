@@ -98,11 +98,12 @@ from gaia_common.utils.domain_tools import (
 TOOLS.update(fabric_schemas)
 
 # Tools that require explicit human approval before execution
-SENSITIVE_TOOLS = {
-    "ai_write", "write_file", "run_shell", "memory_rebuild_index",
-    "promotion_create_request", "kanka_create_entity", "kanka_update_entity",
-    "notebooklm_create_note", "notebooklm_add_text_source", "audio_listen_start"
-}
+# 2nzm: derived from the authority tiers in gaia_common's DOMAIN_TOOLS, so a
+# call by legacy name is gated exactly like its domain action. The hand list
+# had drifted: web_trust_domain and adapter_activate went through ungated by
+# legacy name. ai_write has no domain action.
+from gaia_common.utils.domain_tools import sensitive_legacy_tools as _sensitive_legacy_tools
+SENSITIVE_TOOLS = _sensitive_legacy_tools() | {"ai_write"}
 
 def list_tools() -> list:
     """List available domain tools (13 public-facing interfaces).
