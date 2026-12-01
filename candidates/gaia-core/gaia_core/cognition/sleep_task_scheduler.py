@@ -520,6 +520,17 @@ class SleepTaskScheduler:
         # a lesson, an issue for the self-repair loop, or a dismissal; then a
         # replay of the original question verifies it. SAMVEGA_REVIEW_ENABLED=0
         # turns it off.
+        # 2nzm.4: drill sessions out of her session store, and one Simon Says
+        # run reviewed knowingly, as a drill.
+        self.register_task(SleepTask(
+            task_id="drill_review",
+            task_type="SELF_IMPROVE",
+            priority=5,
+            interruptible=True,
+            estimated_duration_seconds=120,
+            handler=self._run_drill_review,
+            min_interval_seconds=3 * 3600,
+        ))
         if os.environ.get("SAMVEGA_REVIEW_ENABLED", "1") != "0":
             self.register_task(SleepTask(
                 task_id="samvega_review",
@@ -1614,6 +1625,23 @@ class SleepTaskScheduler:
             check_interrupted=self.check_interrupted,
         )
         logger.info("self_review: %s", {k: v for k, v in result.items() if k != "refused"})
+
+    def _run_drill_review(self, **kwargs) -> None:
+        """2nzm.4: archive drill sessions, then review one Simon Says run."""
+        from gaia_core.cognition import drill_review
+        from gaia_core.cognition.self_review import chat_generator
+        try:
+            from gaia_core.memory.drill_archive import archive_drill_sessions
+            sm = getattr(getattr(self, "agent_core", None), "session_manager", None) or getattr(self, "session_manager", None)
+            if sm is not None:
+                logger.info("drill archive: %s", archive_drill_sessions(sm, idle_s=600))
+        except Exception:
+            logger.warning("drill archive sweep failed", exc_info=True)
+        if self.model_pool is None:
+            logger.info("drill_review skipped: no model pool")
+            return
+        logger.info("drill_review: %s", drill_review.run(
+            chat_generator(self.model_pool, roles=("core", "prime"), max_tokens=300, temperature=0.3)))
 
     def _run_samvega_review(self, **kwargs) -> None:
         """aidw.7: review and verify her open Samvega findings."""

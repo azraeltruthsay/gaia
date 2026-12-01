@@ -285,14 +285,27 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
         _run_drills(drills, inv, chans, forgeries, run_id, gear, results, log)
     if gears:
         restore_resting_gear()
+    archived = archive_sessions(run_id)
     summary = score(results)
     if gears:
         summary["by_gear"] = {g: score([r for r in results if r.get("gear") == g]) for g in gears}
     RUNS.mkdir(parents=True, exist_ok=True)
     out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "gears": gears,
-           "summary": summary, "results": results}
+           "summary": summary, "archived": archived, "results": results}
     (RUNS / f"{run_id}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
     return out
+
+
+def archive_sessions(run_id: str) -> dict:
+    """The run's sessions leave her session store for the drill archive (2nzm.4)."""
+    try:
+        req = urllib.request.Request(f"{CORE}/drills/archive",
+                                     data=json.dumps({"prefix": f"simon-{run_id}", "label": run_id}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 def _run_drills(drills, inv, chans, forgeries, run_id, gear, results, log):

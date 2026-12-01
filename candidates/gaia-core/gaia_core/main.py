@@ -1019,6 +1019,35 @@ async def get_status():
     }
 
 
+@app.post("/drills/archive")
+async def drills_archive(body: dict | None = None):
+    """Move drill sessions (simon-/probe-/cogtest-) out of her session store
+    into the drill archive (2nzm.4). Simon Says calls it after a run with
+    {"prefix": "simon-<run>", "label": "<run>"}; without a prefix it sweeps
+    every drill session quiet for `idle_s` (default 600)."""
+    body = body or {}
+    if _agent_core is None:
+        return JSONResponse(status_code=503, content={"error": "not ready"})
+    from gaia_core.memory.drill_archive import archive_drill_sessions
+    prefix = str(body.get("prefix") or "")
+    out = await asyncio.to_thread(
+        archive_drill_sessions, _agent_core.session_manager, prefix=prefix,
+        label=str(body.get("label") or ""), idle_s=float(body.get("idle_s", 0 if prefix else 600)))
+    return out
+
+
+@app.post("/drills/review")
+async def drills_review():
+    """Review the newest unreviewed Simon Says run now, as a drill (2nzm.4);
+    the same thing the drill_review sleep task does."""
+    if _agent_core is None or getattr(_agent_core, "model_pool", None) is None:
+        return JSONResponse(status_code=503, content={"error": "not ready"})
+    from gaia_core.cognition import drill_review
+    from gaia_core.cognition.self_review import chat_generator
+    gen = chat_generator(_agent_core.model_pool, roles=("core", "prime"), max_tokens=300, temperature=0.3)
+    return await asyncio.to_thread(drill_review.run, gen)
+
+
 @app.post("/cognition/checkpoint")
 async def cognition_checkpoint():
     """Write cognitive checkpoints (prime.md + Lite.md).
