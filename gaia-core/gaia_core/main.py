@@ -2334,6 +2334,10 @@ async def process_packet(packet_data: Dict[str, Any]):
                             _appr_msg = (f"That needs your approval first: `{_label}` {json.dumps(_shown)}. "
                                          f"Reply with your current 6-digit authenticator code "
                                          f"to approve, or say cancel.")
+                            # gaia-mcp's own account of what it changes (adopting tiers, 2nzm.6)
+                            if isinstance(rpc_result.get("proposal"), str) and rpc_result["proposal"].strip() \
+                                    and tc.tool_action == "adopt_authority":
+                                _appr_msg += "\n" + rpc_result["proposal"].strip()[:1500]
                             response_pieces.append(_appr_msg)
                             yield json.dumps({"type": "token", "value": _appr_msg}) + "\n"
                             try:

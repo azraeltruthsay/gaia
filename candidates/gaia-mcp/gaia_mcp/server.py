@@ -78,10 +78,15 @@ async def _shutdown():
     await _close_notebooklm_client()
 
 
+# 2nzm.6: the approved tiers are enforced from the first call on
+from . import authority_pin  # noqa: E402
+authority_pin.apply()
+
+
 @app.get("/health")
 async def health_check():
     """Health check endpoint for container orchestration."""
-    return {"status": "healthy", "service": "gaia-mcp"}
+    return {"status": "healthy", "service": "gaia-mcp", "authority": authority_pin.state()}
 
 
 def create_app() -> FastAPI:
@@ -217,8 +222,12 @@ async def request_approval_endpoint(request: Request):
 
         # 1. Create a pending action
         allow_pending = bool(body.get("allow_pending", False))
+        # Adopting tiers: Azrael sees what he's approving (2nzm.6)
+        _adopting = method == "authority_adopt" or (
+            method == "manage" and isinstance(params, dict) and params.get("action") == "adopt_authority")
+        proposal = authority_pin.changes_text() if _adopting else None
         action_id, created_at, expiry = approval_store.create_pending(
-            method, params, allow_pending=allow_pending, ttl_seconds=body.get("ttl_seconds")
+            method, params, proposal=proposal, allow_pending=allow_pending, ttl_seconds=body.get("ttl_seconds")
         )
 
         # 2. Log for the user
@@ -230,6 +239,7 @@ async def request_approval_endpoint(request: Request):
             "action_id": action_id,
             "created_at": created_at,
             "expiry": expiry,
+            **({"proposal": proposal} if proposal else {}),
             "message": f"Approval required for '{method}'. Reply with your authenticator code via /approve_action."
         }
     except Exception as e:

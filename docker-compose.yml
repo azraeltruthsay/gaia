@@ -754,6 +754,8 @@ services:
 
     secrets:
       - gaia_mcp_totp_secret
+      # 2nzm.6: signs the pinned authority tiers; gaia-mcp only
+      - gaia_mcp_pin_key
 
   # ═══════════════════════════════════════════════════════════════════════════
   # gaia-audio: The Ears & Mouth - Full-duplex STT/TTS sensory service
@@ -1234,6 +1236,11 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/discord_bot_token
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
+  gaia_mcp_pin_key:
+    # 2nzm.6: HMAC key for /shared/authority/pinned.json. Mounted in gaia-mcp
+    # only, so nothing else can sign a pin; /run/secrets is Blast-Shielded
+    # from her shell and file tools.
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key
   gaia_mcp_totp_secret:
     # GAIA_Project-96xm: real TOTP replacing ApprovalStore's reversed-string
     # challenge. Read by gaia-mcp (ApprovalStore) and gaia-core

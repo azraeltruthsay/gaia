@@ -1,9 +1,20 @@
 """Shared fixtures for gaia-mcp tests."""
 
-import pyotp
-import pytest
-from gaia_common.utils.totp import TotpVerifier
-from gaia_mcp.approval import ApprovalStore
+import os
+import tempfile
+
+# 2nzm.6: importing the server applies the authority pin; tests pin into
+# scratch with a scratch key, never /shared/authority or the real key.
+_PIN_DIR = tempfile.mkdtemp(prefix="pin-")
+os.environ.setdefault("AUTHORITY_PIN_PATH", os.path.join(_PIN_DIR, "pinned.json"))
+with open(os.path.join(_PIN_DIR, "key"), "w") as _f:
+    _f.write("test-key")
+os.environ.setdefault("GAIA_MCP_PIN_KEY_FILE", os.path.join(_PIN_DIR, "key"))
+
+import pyotp  # noqa: E402
+import pytest  # noqa: E402
+from gaia_common.utils.totp import TotpVerifier  # noqa: E402
+from gaia_mcp.approval import ApprovalStore  # noqa: E402
 
 
 @pytest.fixture

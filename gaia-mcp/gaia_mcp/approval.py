@@ -188,6 +188,7 @@ class ApprovalStore:
 
         blocked_paths = [
             "/etc", "/boot", "/.ssh", "/run/secrets",
+            "/shared/authority",   # 2nzm.6: the pinned tiers are gaia-mcp's own
             "/proc", "/sys", "/dev", "/root",
             "/sys/fs/cgroup", "/dev/shm", "/var/spool",
         ]

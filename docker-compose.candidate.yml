@@ -252,6 +252,7 @@ services:
 
     secrets:
       - gaia_mcp_totp_secret
+      - gaia_mcp_pin_key
 
     command: ["python", "-m", "uvicorn", "gaia_mcp.main:app", "--host", "0.0.0.0", "--port", "8765"]
 
@@ -488,6 +489,8 @@ secrets:
   # (docker-compose.yml) -- one human approver either way, so one secret.
   gaia_mcp_totp_secret:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_totp_secret
+  gaia_mcp_pin_key:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key
 
 networks:
   default:

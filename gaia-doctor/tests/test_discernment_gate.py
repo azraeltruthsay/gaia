@@ -101,3 +101,27 @@ def test_a_run_after_the_deploy_covers_it(monkeypatch, tmp_path):
     doctor._simon_gate.update(due=time.time() - 1, since=doctor._run_started("20261201-115900"))
     doctor._check_discernment()
     assert posts == [] and doctor._simon_gate["due"] == 0.0
+
+
+def _mcp(monkeypatch, pin):
+    class R:
+        def read(self):
+            return json.dumps({"status": "healthy", "authority": pin}).encode()
+    monkeypatch.setattr(doctor, "urlopen", lambda *a, **k: R())
+
+
+def test_authority_pin_alarms(monkeypatch):
+    alarms = []
+    monkeypatch.setattr(doctor, "raise_alarm", lambda name, msg: alarms.append((name, msg)))
+    doctor._alarmed_services.discard("authority_pin")
+    _mcp(monkeypatch, {"status": "differs", "confirmed": True, "changes": [
+        {"what": "study.adapter_delete", "pinned": "T3", "code": "T1", "change": "loosened"}]})
+    doctor._check_authority_pin()
+    assert alarms and "study.adapter_delete T3->T1" in alarms[0][1]
+    doctor._alarmed_services.add("authority_pin")
+    _mcp(monkeypatch, {"status": "matches", "confirmed": True, "changes": []})
+    doctor._check_authority_pin()
+    assert "authority_pin" not in doctor._alarmed_services
+    _mcp(monkeypatch, {"status": "matches", "confirmed": False, "changes": []})
+    doctor._check_authority_pin()
+    assert "wait for Azrael to confirm" in alarms[-1][1]

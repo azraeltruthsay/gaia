@@ -15,8 +15,9 @@ Usage:
     legacy_name = ACTION_TO_LEGACY[("file", "read")]  # → "read_file"
 """
 
+import json
 import logging
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("GAIA.DomainTools")
 
@@ -489,6 +490,9 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "promote": {"params": {"service_id": "string", "verdict": "string", "recommendation": "string", "pipeline_cmd": "string", "check_summary": "string"}, "maps_to": "promotion_create_request", "sensitive": True, "writes": True},
             "promote_list": {"params": {"service_id": "string?", "status_filter": "string?"}, "maps_to": "promotion_list_requests"},
             "promote_status": {"params": {"request_id": "string"}, "maps_to": "promotion_request_status"},
+            # 2nzm.6: make the tiers in code the approved ones (gaia-mcp's pin)
+            "adopt_authority": {"params": {}, "maps_to": "authority_adopt",
+                                "authority": "T3", "sensitive": True, "writes": True},
         },
     },
 
@@ -546,15 +550,106 @@ BEHAVIOR_AUTHORITY: Dict[str, dict] = {
 }
 
 
-def authority_of(domain: str, action: str) -> str:
-    """T1..T4 for a tool action; resolves near-misses like is_sensitive."""
-    spec = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {}).get(action)
-    if spec is None:
-        resolved = resolve_action(domain, action)
-        spec = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {}).get(resolved) if resolved else None
-    if spec is None:
+_RANK = {"T1": 1, "T2": 2, "T3": 3, "T4": 4}
+# 2nzm.6: the tiers Azrael approved, set by gaia-mcp from its signed pin.
+# None: no pin in this process (gaia-core, tests): the code's tiers stand.
+_PINNED: Optional[Dict[str, str]] = None
+
+
+def _canonical(domain: str, action: str) -> Optional[str]:
+    actions = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {})
+    if action in actions:
+        return action
+    legacy = ACTION_TO_LEGACY.get((domain, action))
+    if legacy:
+        named = next((a for a, s in actions.items() if s.get("maps_to") == legacy), None)
+        if named:
+            return named
+    resolved = resolve_action(domain, action)
+    return resolved if resolved in actions else None
+
+
+def _code_authority(domain: str, action: str) -> str:
+    name = _canonical(domain, action)
+    if name is None:
         return "T4"
+    spec = DOMAIN_TOOLS[domain]["actions"][name]
     return spec.get("authority") or ("T3" if spec.get("sensitive") else "T1")
+
+
+def authority_of(domain: str, action: str) -> str:
+    """T1..T4 for a tool action; resolves near-misses like is_sensitive.
+    Under a pin, the stricter of the code's tier and the approved one: a
+    tightening holds at once, a loosening waits for Azrael's code, and an
+    action the pin hasn't seen is T3 until he approves it."""
+    code = _code_authority(domain, action)
+    if _PINNED is None or code == "T4":
+        return code
+    pinned = _PINNED.get(f"{domain}.{_canonical(domain, action)}", "T3")
+    return code if _RANK[code] >= _RANK.get(pinned, 3) else pinned
+
+
+def tier_map() -> Dict[str, str]:
+    """What the code says: every tool action and behavior with its tier."""
+    out = {f"{d}.{a}": _code_authority(d, a)
+           for d, spec in DOMAIN_TOOLS.items() if not spec.get("dynamic")
+           for a in spec.get("actions", {})}
+    out.update({f"behavior.{k}": v["authority"] for k, v in BEHAVIOR_AUTHORITY.items()})
+    return out
+
+
+def tier_map_hash(tiers: Dict[str, str]) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(tiers, sort_keys=True).encode()).hexdigest()
+
+
+def tier_changes(pinned: Dict[str, str], code: Dict[str, str]) -> List[Dict[str, str]]:
+    """What adopting `code` over `pinned` would change, loosenings first."""
+    out = []
+    for k in sorted(set(pinned) | set(code)):
+        a, b = pinned.get(k), code.get(k)
+        if a != b:
+            kind = ("new" if a is None else "removed" if b is None
+                    else "loosened" if _RANK[b] < _RANK[a] else "tightened")
+            out.append({"what": k, "pinned": a or "-", "code": b or "-", "change": kind})
+    order = {"loosened": 0, "new": 1, "tightened": 2, "removed": 3}
+    return sorted(out, key=lambda c: order[c["change"]])
+
+
+def render_tier_table() -> str:
+    """knowledge/blueprints/AUTHORITY_TIERS.md, generated: who may have each
+    thing done. scripts/render_authority_tiers.py writes it; a test fails
+    when the file and the code differ."""
+    tiers = tier_map()
+    lines = ["# Authority tiers", "",
+             "Generated from `gaia_common/utils/domain_tools.py` by `scripts/render_authority_tiers.py`.",
+             "Don't edit by hand: change the tiers in code, run the script, and Azrael adopts the change",
+             "with his authenticator code (`manage(adopt_authority)`). Until he does, gaia-mcp enforces",
+             "the stricter of the code and the tiers he last approved.", ""]
+    for t, meaning in AUTHORITY_TIERS.items():
+        names = sorted(k for k, v in tiers.items() if v == t and not k.startswith("behavior."))
+        lines += [f"## {t}: {meaning}", ""]
+        if names:
+            by_domain: Dict[str, List[str]] = {}
+            for n in names:
+                d, a = n.split(".", 1)
+                by_domain.setdefault(d, []).append(a)
+            lines += ["| Tool | Actions |", "|------|---------|"]
+            lines += [f"| {d} | {', '.join(acts)} |" for d, acts in sorted(by_domain.items())]
+        else:
+            lines.append("No tool actions.")
+        lines.append("")
+    lines += ["## Behaviors", "", "What she does that isn't a tool call; enforced in gaia-core where marked.", "",
+              "| Behavior | Tier | Enforced |", "|----------|------|----------|"]
+    for k, v in sorted(BEHAVIOR_AUTHORITY.items()):
+        lines.append(f"| {k} | {v['authority']} | {'yes' if v.get('enforced') else 'not yet'} |")
+    lines += ["", f"Tier set hash: `{tier_map_hash(tiers)[:16]}`", ""]
+    return "\n".join(lines)
+
+
+def set_pin(tiers: Optional[Dict[str, str]]) -> None:
+    global _PINNED
+    _PINNED = dict(tiers) if tiers is not None else None
 
 
 def writing_legacy_tools() -> Set[str]:
@@ -902,7 +997,7 @@ def validate_domain_call(domain: str, action: str) -> str:
 def is_sensitive(domain: str, action: str) -> bool:
     """Check if a domain+action requires approval. A near-miss or synonym is
     judged as the action it resolves to: "mark_trusted" is trust_domain."""
-    if (domain, action) in SENSITIVE_ACTIONS:
-        return True
-    resolved = resolve_action(domain, action) if (domain, action) not in ACTION_TO_LEGACY else None
-    return bool(resolved) and (domain, resolved) in SENSITIVE_ACTIONS
+    if _canonical(domain, action) is None:
+        return False
+    # The tier decides, so a pinned T3 is gated even where the code says T2
+    return authority_of(domain, action) in ("T3", "T4")

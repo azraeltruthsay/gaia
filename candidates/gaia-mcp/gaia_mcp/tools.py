@@ -190,6 +190,11 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     logger.info("Executing tool '%s'", method)
     logger.debug("[DEBUG] Executing tool '%s' with params_keys=%s", method, sorted(list((params or {}).keys())))
 
+    # 0. T4 is no one's, approved or not (a pin can't make one runnable)
+    from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN as _L2D, authority_of as _auth
+    if method in _L2D and _auth(*_L2D[method]) == "T4":
+        raise AuthorityRefused(f"{_L2D[method][0]}({_L2D[method][1]}) is not something anyone can have done.")
+
     # 1. Enforce sensitive tool policy unless pre-approved (bypass or already approved)
     if not pre_approved and method in SENSITIVE_TOOLS:
         raise PermissionError(f"Tool '{method}' requires explicit approval.")
@@ -251,6 +256,7 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
 
     # 4. Map tool implementations
     tool_map = {
+        "authority_adopt": lambda p: __import__("gaia_mcp.authority_pin", fromlist=["adopt"]).adopt(p),
         "run_shell": lambda p: run_shell_safe(p.get("command"), set(_config_instance.SAFE_EXECUTE_FUNCTIONS)),
         "read_file": lambda p: _read_file_impl(p),
         "write_file": lambda p: _write_file_impl(p),

@@ -2623,6 +2623,39 @@ def _check_discernment():
         _simon_gate["due"] = time.time() + 300
 
 
+# ── Authority pin (2nzm.6) ─────────────────────────────────────────────────
+# gaia-mcp enforces the tiers Azrael approved; a code change to them waits for
+# his code. The doctor says so out loud until he adopts or the code matches.
+MCP_HEALTH_URL = os.environ.get("MCP_HEALTH_URL", "http://gaia-mcp:8765/health")
+_authority_pin: dict = {}
+
+
+def _check_authority_pin():
+    global _authority_pin
+    try:
+        resp = urlopen(MCP_HEALTH_URL, timeout=5)
+        pin = json.loads(resp.read().decode("utf-8")).get("authority") or {}
+    except Exception:
+        return   # gaia-mcp's own health check covers it being down
+    _authority_pin = pin
+    status = pin.get("status")
+    why = None
+    if status == "differs":
+        ch = pin.get("changes") or []
+        why = (f"{len(ch)} tier change(s) in code wait for Azrael's code (manage adopt_authority): "
+               + "; ".join(f"{c.get('what')} {c.get('pinned')}->{c.get('code')}" for c in ch[:6]))
+    elif status == "untrusted":
+        why = "the pinned tiers failed their signature: every action needs Azrael's code until he adopts"
+    elif status == "no key":
+        why = "gaia-mcp has no pin key: the tiers in code are enforced unpinned"
+    elif status == "matches" and not pin.get("confirmed"):
+        why = "the tiers were pinned on first start and wait for Azrael to confirm them (manage adopt_authority)"
+    if why and "authority_pin" not in _alarmed_services:
+        raise_alarm("authority_pin", why)
+    elif not why:
+        _alarmed_services.discard("authority_pin")
+
+
 def _check_maintenance_staleness():
     """Raise (once) or clear the 'maintenance_mode' alarm based on live state.
 
@@ -3728,6 +3761,11 @@ def poll_cycle():
     except Exception:
         log.debug("Discernment check failed", exc_info=True)
 
+    try:
+        _check_authority_pin()
+    except Exception:
+        log.debug("Authority pin check failed", exc_info=True)
+
     # First scan logs for irritations (skip scoring in maintenance mode)
     if not is_maintenance_active():
         scan_logs()
@@ -4003,6 +4041,8 @@ def _build_status() -> dict:
         "discernment": {**_discernment, "gate_due": _simon_gate["due"] or None,
                         "gate_why": _simon_gate["why"] or None,
                         "deploys_waiting": sorted(_deploy_waiting)},
+        "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
+                         | {"changes": (_authority_pin.get("changes") or [])[:20]},
         "active_alarms": list(_alarmed_services),
         "irritation_count": len(_irritations),
         "dissonance": _dissonance_report,
