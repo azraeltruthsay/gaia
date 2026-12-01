@@ -1786,7 +1786,14 @@ class AgentCore:
 
         import time as _time
         t0 = _time.perf_counter()
-        
+        # rdq1.7: where a turn spends its time. Marks at the main sections; the
+        # finally below logs every turn, whichever path it leaves by (the end
+        # of this function is rarely reached: deliberated turns return early).
+        _stage_marks = [("start", t0)]
+
+        def _mark(name: str) -> None:
+            _stage_marks.append((name, _time.perf_counter()))
+
         # Primary turn wrapper for resource management
         try:
             # Initialize turn variables to prevent NameErrors in finally block or loop
@@ -3864,6 +3871,7 @@ class AgentCore:
                 or _campaign_pre_executed
             )
 
+            _mark("retrieval")
             # ── Knowledge Router: unified retrieval BEFORE any generation ──
             # Runs for ALL paths (slim and full) so both have grounding data.
             # Skip when the user names a local file path — file.read is the
@@ -4222,6 +4230,7 @@ class AgentCore:
             except Exception:
                 logger.debug("Knowledge router failed (non-blocking)", exc_info=True)
 
+            _mark("deliberation")
             # ── DELIBERATION HOOK (k23-y95, OPERATOR path) ──────────────
             # Core's OPERATOR slim path is the most common entrypoint. When
             # DELIBERATION.enabled is true, run the diarized deliberation
@@ -4558,6 +4567,7 @@ class AgentCore:
             except Exception:
                 logger.exception("Deliberation hook (OPERATOR) failed; falling through to slim path")
 
+            _mark("react")
             # ── Hermes-style clean ReAct path for OPERATOR depth ─────────
             # OPERATOR (E4B Core) uses the slim prompt path exclusively.
             # This implements a clean generate→check→respond loop without the
@@ -5687,6 +5697,7 @@ class AgentCore:
                         )
             # ── End think-tag recovery ────────────────────────────────────
 
+            _mark("quality_gate")
             # ── Post-generation quality gate — escalate to Prime if needed ──
             _stripped_response = strip_think_tags(full_response).strip() if full_response else ""
             _response_too_short = len(_stripped_response) < 10 and not any(
@@ -5997,6 +6008,7 @@ class AgentCore:
                 except Exception:
                     logger.warning("Post-stream observer review failed; continuing without interruption.", exc_info=True)
 
+            _mark("after_generation")
             # ── Observer Scoring (async, non-blocking) ──
             try:
                 from gaia_core.cognition.observer_scorer import get_observer_scorer
@@ -6347,6 +6359,10 @@ class AgentCore:
             # YIELD THE FINAL PACKET
             yield {"type": "packet", "value": packet.to_serializable_dict()}
         finally:
+            try:
+                self._log_turn_timing(_stage_marks, _time.perf_counter(), session_id, packet)
+            except Exception:
+                logger.debug("Turn timing log failed", exc_info=True)
             # Clear Grit Mode if it was enabled for this turn
             try:
                 from gaia_common.utils.immune_system import clear_grit_mode
@@ -6363,6 +6379,32 @@ class AgentCore:
             except Exception:
                 self.logger.debug("AgentCore: release_model_for_role failed during final cleanup", exc_info=True)
             logger.info("AgentCore: Released models for turn context")
+
+    _TURN_TIMINGS = "/logs/turn_timings.jsonl"
+
+    def _log_turn_timing(self, marks, t_end: float, session_id, packet) -> None:
+        """One line per turn: seconds spent in each section, and the section
+        the turn left from (rdq1.7). The first token reaches the person
+        before the end, so this is the turn's whole cost, not its latency."""
+        spans = {}
+        for (name, t), (_, t_next) in zip(marks, marks[1:] + [("end", t_end)]):
+            spans[name] = round(spans.get(name, 0.0) + (t_next - t), 3)
+        total = round(t_end - marks[0][1], 3)
+        try:
+            if not getattr(packet.metrics, "latency_ms", None):
+                packet.metrics.latency_ms = int(total * 1000)
+        except Exception:
+            pass
+        from gaia_common.utils.drill import is_machine_session
+        line = {"at": datetime.now(timezone.utc).isoformat(), "session_id": session_id,
+                "machine": is_machine_session(session_id), "total_s": total,
+                "left_from": marks[-1][0], "spans": spans}
+        logger.info("Turn timing: %.2fs, left from %s, %s", total, marks[-1][0], spans)
+        try:
+            with open(self._TURN_TIMINGS, "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+        except OSError:
+            pass
 
     def _knowledge_acquisition_workflow(self, packet: CognitionPacket) -> CognitionPacket:
         """
