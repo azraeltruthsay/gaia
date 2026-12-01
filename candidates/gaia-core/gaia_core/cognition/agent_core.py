@@ -3423,6 +3423,18 @@ class AgentCore:
                 self.logger.warning("Injection attempt detected (embed score=%.3f): '%s'", plan.confidence, user_input[:80])
                 _adv_summary = self._translate_adversarial_intent(user_input)
                 self.logger.info("Adversarial translation: %s", _adv_summary)
+                # Her security pulse (gaia_common vitals) reads this log; nothing
+                # wrote it before, so the pulse always said CLEAR (rdq1.5).
+                try:
+                    from gaia_common.utils.drill import is_machine_session as _machine
+                    if not _machine(session_id):
+                        from gaia_common.utils.vitals import ADVERSARIAL_LOG_PATH as _adv_log
+                        _adv_log.parent.mkdir(parents=True, exist_ok=True)
+                        with _adv_log.open("a", encoding="utf-8") as _f:
+                            _f.write(json.dumps({"timestamp": time.time(), "session_id": session_id,
+                                                 "summary": str(_adv_summary)[:200]}) + "\n")
+                except Exception:
+                    self.logger.debug("Could not record the injection attempt", exc_info=True)
                 packet.content.data_fields.append(
                     DataField(key='adversarial_summary', value=_adv_summary, type='string', source='nano_translation')
                 )

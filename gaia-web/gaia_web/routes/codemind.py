@@ -104,24 +104,3 @@ async def heartbeat_status():
         return {"current": None, "error": "heartbeat_time_check not available"}
     except Exception as e:
         return {"current": None, "error": str(e)}
-
-
-@router.post("/trigger")
-async def codemind_trigger(request: Request):
-    """Trigger a CodeMind cycle via gaia-core."""
-    try:
-        import httpx
-        body = {}
-        try:
-            body = await request.json()
-        except Exception:
-            pass
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{CORE_URL}/api/codemind/trigger",
-                json=body,
-            )
-            return resp.json()
-    except Exception as e:
-        logger.warning("CodeMind trigger failed: %s", e)
-        return {"ok": False, "error": str(e)}

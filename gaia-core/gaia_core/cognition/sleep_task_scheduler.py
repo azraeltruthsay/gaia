@@ -1580,19 +1580,14 @@ class SleepTaskScheduler:
         """
         try:
             from gaia_core.cognition.skill_llm_body import run_skill_creator_cycle
-            import os
-            # Best-effort reload trigger — the MCP container exposes
-            # skill reload via its admin endpoint; failure here is OK,
-            # gateway will reload on its next natural restart anyway.
-            reload_url = os.environ.get(
-                "SKILL_RELOAD_URL",
-                "http://gaia-mcp:8765/admin/skills/reload",
-            )
+            # gaia-mcp's skill gateway notices new skill files itself (it
+            # rescans at most once a minute); the old reload POST went to a
+            # route gaia-mcp never served (rdq1.5).
             result = run_skill_creator_cycle(
                 threshold=3,
                 window_hours=7 * 24,
                 use_llm=True,
-                reload_url=reload_url,
+                reload_url=None,
             )
             if result.get("drafted", 0) > 0:
                 logger.info(

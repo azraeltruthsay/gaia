@@ -2204,23 +2204,28 @@ def _cfr_review_conversation(params: dict) -> dict:
         core_url = os.environ.get("GAIA_CORE_ENDPOINT", "http://gaia-core:6415")
 
         # If no session_id, get the most recent active session
+        # gaia-core serves /api/sessions (newest first); the old /session/list
+        # and /session/{id}/history paths 404'd every time (rdq1.5). Sessions
+        # no person is in (drills, probes) are skipped.
         if not session_id:
-            req = Request(f"{core_url}/session/list", method="GET")
+            from gaia_common.utils.drill import is_machine_session
+            req = Request(f"{core_url}/api/sessions", method="GET")
             with urlopen(req, timeout=10) as resp:
-                sessions = _json.loads(resp.read())
-                if isinstance(sessions, list) and sessions:
-                    session_id = sessions[0].get("session_id", "")
-                elif isinstance(sessions, dict):
-                    # Might be a dict of session_id → data
-                    session_id = next(iter(sessions), "")
+                listing = _json.loads(resp.read())
+            for s in listing.get("sessions", []) if isinstance(listing, dict) else []:
+                sid = s.get("session_id", "")
+                if sid and not is_machine_session(sid):
+                    session_id = sid
+                    break
 
         if not session_id:
             return {"ok": False, "error": "No active session found"}
 
         # Fetch history for this session
-        req = Request(f"{core_url}/session/{session_id}/history", method="GET")
+        from urllib.parse import quote
+        req = Request(f"{core_url}/api/sessions/{quote(session_id, safe='')}/history", method="GET")
         with urlopen(req, timeout=10) as resp:
-            history = _json.loads(resp.read())
+            history = _json.loads(resp.read()).get("messages", [])
 
         if not history:
             return {"ok": False, "error": f"No history for session {session_id}"}

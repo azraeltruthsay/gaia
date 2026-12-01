@@ -479,75 +479,28 @@ class StudyModeManager:
             else:
                 logger.warning("nvidia-smi failed: %s", result.stderr.strip())
         except FileNotFoundError:
-            logger.warning("nvidia-smi not found — requesting handoff anyway")
+            logger.warning("nvidia-smi not found; cannot confirm free VRAM")
         except Exception as e:
-            logger.warning("VRAM check failed: %s — requesting handoff anyway", e)
+            logger.warning("VRAM check failed: %s", e)
 
-        # Request orchestrator to clear GPU
-        orchestrator_url = "http://gaia-orchestrator:6410"
-        logger.info("Requesting GPU handoff from orchestrator")
-
-        try:
-            import httpx
-
-            async with httpx.AsyncClient(timeout=90.0) as client:
-                resp = await client.post(
-                    f"{orchestrator_url}/gpu/handoff",
-                    json={"target": "study", "reason": "qlora_training"},
-                )
-                if resp.status_code == 200:
-                    logger.info("GPU handoff to study completed successfully")
-                    return True
-                else:
-                    logger.warning(
-                        "GPU handoff request returned %s: %s",
-                        resp.status_code, resp.text[:200]
-                    )
-                    return False
-
-        except Exception as e:
-            logger.warning(
-                "Could not reach orchestrator for GPU handoff: %s "
-                "(manual intervention may be needed — stop gaia-prime/gaia-audio)",
-                e
-            )
-            return False
+        # Freeing the GPU is the gearbox's job (POST /consciousness/training,
+        # which the caller does before asking for training). Study used to ask
+        # the orchestrator for /gpu/handoff, a route that no longer exists
+        # (rdq1.5): the request always 404'd and training went ahead anyway.
+        logger.warning("Less than %.0f GiB of VRAM free: training may not fit", min_free_gb)
+        return False
 
     async def _release_gpu(self) -> None:
-        """
-        Release GPU resources after training and signal orchestrator to
-        restore normal services (gaia-prime, gaia-audio).
+        """Make sure no training subprocess is left holding the GPU.
 
-        With subprocess isolation, the parent process never has a CUDA
-        context. When the training subprocess exits, the OS reclaims ALL
-        GPU memory automatically. We just need to signal the orchestrator.
+        The parent never has a CUDA context; when the subprocess exits the
+        OS reclaims its memory. The orchestrator's poll loop restores the
+        gear on its own, so there is nothing to signal (the old /gpu/handoff
+        call 404'd every time, rdq1.5).
         """
-        # Kill any lingering training subprocess
         self.kill_training_subprocess()
         gc.collect()
         logger.info("GPU release: subprocess dead, VRAM reclaimed by OS")
-
-        # Signal orchestrator to reclaim GPU for inference
-        orchestrator_url = "http://gaia-orchestrator:6410"
-        try:
-            import httpx
-
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.post(
-                    f"{orchestrator_url}/gpu/handoff",
-                    json={"target": "core", "reason": "training_complete"},
-                )
-                if resp.status_code == 200:
-                    logger.info("GPU reclaim by core/prime completed")
-                else:
-                    logger.warning("GPU reclaim request returned %s", resp.status_code)
-
-        except Exception as e:
-            logger.warning(
-                "Could not reach orchestrator for GPU reclaim: %s "
-                "(gaia-prime/gaia-audio may need manual restart)",
-                e
-            )
 
     async def _run_qlora_training(
         self,
@@ -585,12 +538,15 @@ class StudyModeManager:
                 return await self._run_real_qlora_training(
                     samples, config, adapter_dir, base_model_path
                 )
-            except Exception as e:
-                logger.warning(f"Real training failed, falling back to simulation: {e}")
             finally:
                 await self._release_gpu()
 
-        # Fallback: Simulation mode for testing
+        # Simulation only when real training is switched off (tests). A real
+        # run that fails must fail: the fallback used to write an empty
+        # placeholder adapter and report success with a made-up loss, and every
+        # sleep-time persona run since 2026-11-11 did exactly that (rdq1.3).
+        if use_real_training:
+            raise RuntimeError("No base model configured for real training")
         return await self._run_simulated_training(samples, config, adapter_dir)
 
     async def _run_real_qlora_training(

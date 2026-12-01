@@ -342,7 +342,8 @@ def build(prod: dict, cand: dict | None) -> dict:
                 if tgt is None and u["host"] in ("localhost", "127.0.0.1"):
                     continue
                 if tgt and u["path"] not in ("", "/"):
-                    calls.append({"from": owner, "to": tgt, "path": norm(u["path"]), "where": u["where"]})
+                    calls.append({"from": owner, "to": tgt, "path": norm(u["path"]), "where": u["where"],
+                                  "port": u["port"]})
             consts = dict(s.consts)
             for f in s.fcalls:
                 url = consts.get(f["name"])
@@ -352,7 +353,8 @@ def build(prod: dict, cand: dict | None) -> dict:
                 tgt = resolve(m.group(1).lower(), int(m.group(2))) if m else None
                 if tgt:
                     base = m.group(3) or ""
-                    calls.append({"from": owner, "to": tgt, "path": norm(base + f["path"]), "where": f["where"]})
+                    calls.append({"from": owner, "to": tgt, "path": norm(base + f["path"]), "where": f["where"],
+                                  "port": int(m.group(2))})
     seen = set()
     uniq = []
     for c in calls:
@@ -363,7 +365,16 @@ def build(prod: dict, cand: dict | None) -> dict:
     for c in uniq:
         t = inv["services"].get(c["to"])
         rs = {norm(r["path"]) for r in t["routes"]} if t else set()
-        c["exists"] = route_matches(c["path"], rs) if rs else None
+        # A port other than the service's own is another listener in that
+        # container (gaia-core's embedded engine on 8092): its routes aren't
+        # the service's, so whether they exist is not known here.
+        port = c.pop("port", None)
+        own = t.get("_port") if t else None
+        if port and own and port not in (own, own + 1):
+            c["exists"] = None
+            c["listener"] = port
+        else:
+            c["exists"] = route_matches(c["path"], rs) if rs else None
     inv["calls"] = sorted(uniq, key=lambda c: (c["from"], c["to"], c["path"]))
 
     # mcp tools

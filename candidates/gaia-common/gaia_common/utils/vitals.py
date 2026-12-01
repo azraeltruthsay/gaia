@@ -25,7 +25,6 @@ import json
 import logging
 import math
 import os
-import psutil
 import re
 import time
 from collections import Counter
@@ -98,6 +97,25 @@ SOVEREIGN_STATUSES = [
 
 
 # ── GaiaVitals ─────────────────────────────────────────────────────────
+
+def _cpu_mem_percent():
+    """CPU and memory use in percent. psutil isn't in every image (gaia-mcp
+    lacks it, which made this whole module fail there), so /proc is the
+    fallback: load average over cores, and MemAvailable of MemTotal."""
+    try:
+        import psutil
+        return round(psutil.cpu_percent(interval=0.1), 1), round(psutil.virtual_memory().percent, 1)
+    except ImportError:
+        pass
+    cpu = round(min(100.0, os.getloadavg()[0] / (os.cpu_count() or 1) * 100), 1)
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            mem[k] = int(v.split()[0])
+    used = 100.0 * (1 - mem["MemAvailable"] / mem["MemTotal"])
+    return cpu, round(used, 1)
+
 
 class GaiaVitals:
     """Unified sovereign health monitor.
@@ -384,7 +402,6 @@ class GaiaVitals:
         """
         result: Dict[str, Any] = {
             "status": "HEALTHY",
-            "loop_counter": 0,
             "cpr_tier": 0,
             "healing_lock": False,
             "cpu_percent": None,
@@ -405,41 +422,16 @@ class GaiaVitals:
         except Exception:
             pass
 
-        # System resources (from psutil — available in all containers)
+        # System resources (psutil where installed, else /proc: gaia-mcp has no psutil)
         try:
-            result["cpu_percent"] = round(psutil.cpu_percent(interval=0.1), 1)
-            result["memory_percent"] = round(
-                psutil.virtual_memory().percent, 1
-            )
+            result["cpu_percent"], result["memory_percent"] = _cpu_mem_percent()
         except Exception:
             pass
 
-        # Query sentinel state via gaia-core diagnostics
-        try:
-            req = Request(
-                f"{CORE_ENDPOINT}/api/diagnostics/sentinel",
-                headers={"Accept": "application/json"},
-            )
-            with urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode())
-
-            loop_counter = data.get("loop_counter", 0)
-            tier_1_fired = data.get("tier_1_fired", False)
-            tier_2_fired = data.get("tier_2_fired", False)
-
-            result["loop_counter"] = loop_counter
-
-            if tier_2_fired:
-                result["cpr_tier"] = 2
-                result["status"] = "RECOVERING"
-            elif tier_1_fired:
-                result["cpr_tier"] = 1
-                result["status"] = "RECOVERING"
-            elif loop_counter > 10:
-                result["status"] = "ELEVATED"
-        except Exception as e:
-            logger.debug("Sentinel endpoint unavailable: %s", e)
-            result["reason"] = str(e)
+        # No loop counter is read: gaia-core has no live sentinel (the
+        # EthicalSentinel runs only in gaia_rescue), and the
+        # /api/diagnostics/sentinel route it was read from never existed
+        # (rdq1.5). The healing lock above is the loop breaker that's real.
 
         # Resource pressure can override to STRESSED
         cpu = result.get("cpu_percent") or 0
@@ -457,34 +449,9 @@ class GaiaVitals:
 
         Best-of: adversarial awareness summaries from force field.
         """
-        # Try gaia-core security diagnostics endpoint
-        try:
-            req = Request(
-                f"{CORE_ENDPOINT}/api/diagnostics/security",
-                headers={"Accept": "application/json"},
-            )
-            with urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode())
-
-            recent = data.get("recent_adversarial_events", [])
-            total = data.get("total_blocked", 0)
-
-            if len(recent) >= 3:
-                status = "UNDER_ATTACK"
-            elif recent:
-                status = "ALERTED"
-            else:
-                status = "CLEAR"
-
-            return {
-                "status": status,
-                "recent_events": recent[:5],
-                "total_blocked": total,
-            }
-        except Exception:
-            pass
-
-        # Fallback: read adversarial event log from shared volume
+        # gaia-core appends each injection attempt it detects to this log
+        # (agent_core; people's sessions only). The /api/diagnostics/security
+        # route this used to try first never existed (rdq1.5).
         try:
             if not ADVERSARIAL_LOG_PATH.exists():
                 return {"status": "CLEAR", "recent_events": [], "total_blocked": 0}
@@ -499,6 +466,7 @@ class GaiaVitals:
                         except json.JSONDecodeError:
                             continue
 
+            total = len(recent)
             recent = recent[-10:]
             now = time.time()
             recent_5min = [
@@ -517,7 +485,7 @@ class GaiaVitals:
                 "recent_events": [
                     e.get("summary", "unknown") for e in recent[-5:]
                 ],
-                "total_blocked": len(recent),
+                "total_blocked": total,
             }
         except Exception as e:
             return {"status": "UNKNOWN", "reason": str(e)}

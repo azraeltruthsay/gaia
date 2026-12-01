@@ -2082,34 +2082,11 @@ def _attempt_oom_resolution(service: str, error_line: str):
         return
 
     # Step 2: Identify what can be offloaded
-    nano_on_gpu = tiers.get("nano", {}).get("device", "") != "unloaded"
     core_on_gpu = tiers.get("core", {}).get("device", "") != "unloaded"
 
     resolution_log = []
 
-    # Step 2a: Backoff Nano first (smallest, safest)
-    if nano_on_gpu:
-        try:
-            log.info("OOM: Requesting Nano backoff to CPU...")
-            data = json.dumps({"reason": f"oom_resolution:{service}"}).encode()
-            req = Request(
-                f"{ORCHESTRATOR_ENDPOINT}/nano/backoff",
-                data=data,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urlopen(req, timeout=10) as resp:
-                result = json.loads(resp.read().decode())
-            if result.get("ok"):
-                resolution_log.append("nano_backoff:success")
-                log.info("OOM: Nano backed off to CPU — freed ~1.5GB VRAM")
-            else:
-                resolution_log.append(f"nano_backoff:failed:{result.get('error', 'unknown')}")
-        except Exception as e:
-            resolution_log.append(f"nano_backoff:error:{e}")
-            log.warning("OOM: Nano backoff failed: %s", e)
-
-    # Step 2b: If the OOM service is Prime and Core is also on GPU, release Core
+    # Step 2: If the OOM service is Prime and Core is also on GPU, release Core
     if service in ("gaia-prime", "gaia-study") and core_on_gpu:
         try:
             log.info("OOM: Requesting GPU sleep (release Core)...")

@@ -48,16 +48,40 @@ class SkillGateway:
 
         self._skills_dir = skills_dir or Path("/knowledge/skills")
         self._packages = load_all_packages(self._skills_dir)
+        self._files_seen = self._skill_files()
+        self._checked_at = time.monotonic()
         # (skill_name → 384-dim numpy vector). Built on first search().
         self._skill_embeddings: Dict[str, Any] = {}
         # Sentinel: not-yet-loaded vs known-unavailable.
         self._embedder = self._UNSET
         logger.info("SkillGateway initialized with %d skill packages", len(self._packages))
 
+    RESCAN_SECONDS = 60
+
+    def _skill_files(self) -> frozenset:
+        try:
+            return frozenset((str(p), p.stat().st_mtime) for p in self._skills_dir.rglob("*.skill.md"))
+        except OSError:
+            return frozenset()
+
+    def _refresh_if_changed(self) -> None:
+        """Pick up skills drafted or edited on disk (at most one scan a minute).
+        The sleep-time skill creator used to POST /admin/skills/reload, a route
+        gaia-mcp never had, so new skills waited for a restart (rdq1.5)."""
+        now = time.monotonic()
+        if now - self._checked_at < self.RESCAN_SECONDS:
+            return
+        self._checked_at = now
+        seen = self._skill_files()
+        if seen != self._files_seen:
+            self.reload_packages()
+
     def reload_packages(self):
         """Reload all skill packages from disk and invalidate the embedding cache."""
         from gaia_mcp.skill_package import load_all_packages
         self._packages = load_all_packages(self._skills_dir)
+        self._files_seen = self._skill_files()
+        self._checked_at = time.monotonic()
         self._skill_embeddings = {}
         logger.info("SkillGateway reloaded: %d packages", len(self._packages))
 
@@ -270,6 +294,7 @@ class SkillGateway:
         (e.g. the model directory isn't mounted). Returns
         list of (skill_name, score) tuples sorted by descending score.
         """
+        self._refresh_if_changed()
         if not self._packages:
             return []
 
@@ -332,6 +357,7 @@ class SkillGateway:
 
         # Normalize name
         skill_name = skill_name.lower().replace(" ", "-").replace("_", "-")
+        self._refresh_if_changed()
         pkg = self._packages.get(skill_name)
 
         # Also try underscore variant

@@ -1,20 +1,6 @@
 {
  "calls": [
   {
-   "exists": false,
-   "from": "gaia-common",
-   "path": "/api/diagnostics/security",
-   "to": "gaia-core",
-   "where": "gaia-common/gaia_common/utils/vitals.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-common",
-   "path": "/api/diagnostics/sentinel",
-   "to": "gaia-core",
-   "where": "gaia-common/gaia_common/utils/vitals.py"
-  },
-  {
    "exists": true,
    "from": "gaia-common",
    "path": "/health",
@@ -97,13 +83,6 @@
    "path": "/dissonance",
    "to": "gaia-doctor",
    "where": "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-core",
-   "path": "/admin/skills/reload",
-   "to": "gaia-mcp",
-   "where": "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
   },
   {
    "exists": true,
@@ -505,13 +484,6 @@
    "where": "candidates/gaia-doctor/doctor.py"
   },
   {
-   "exists": false,
-   "from": "gaia-doctor",
-   "path": "/nano/backoff",
-   "to": "gaia-orchestrator",
-   "where": "candidates/gaia-doctor/doctor.py"
-  },
-  {
    "exists": true,
    "from": "gaia-doctor",
    "path": "/watch/state",
@@ -575,18 +547,18 @@
    "where": "gaia-mcp/gaia_mcp/skill_gateway.py"
   },
   {
-   "exists": false,
+   "exists": true,
    "from": "gaia-mcp",
-   "path": "/api/diagnostics/security",
+   "path": "/api/sessions",
    "to": "gaia-core",
-   "where": "gaia-mcp/gaia_mcp/skills/system_pulse.py"
+   "where": "gaia-mcp/gaia_mcp/tools.py"
   },
   {
-   "exists": false,
+   "exists": true,
    "from": "gaia-mcp",
-   "path": "/api/diagnostics/sentinel",
+   "path": "/api/sessions/{}/history",
    "to": "gaia-core",
-   "where": "gaia-mcp/gaia_mcp/skills/system_pulse.py"
+   "where": "gaia-mcp/gaia_mcp/tools.py"
   },
   {
    "exists": true,
@@ -594,27 +566,6 @@
    "path": "/api/sessions/{}/posted",
    "to": "gaia-core",
    "where": "gaia-mcp/gaia_mcp/discord_tools.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-mcp",
-   "path": "/session/list",
-   "to": "gaia-core",
-   "where": "gaia-mcp/gaia_mcp/tools.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-mcp",
-   "path": "/session/{}/history",
-   "to": "gaia-core",
-   "where": "gaia-mcp/gaia_mcp/tools.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-mcp",
-   "path": "/status",
-   "to": "gaia-doctor",
-   "where": "gaia-mcp/gaia_mcp/skills/system_pulse.py"
   },
   {
    "exists": true,
@@ -729,8 +680,9 @@
    "where": "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
   },
   {
-   "exists": true,
+   "exists": null,
    "from": "gaia-study",
+   "listener": 8092,
    "path": "/health",
    "to": "gaia-core",
    "where": "gaia-study/scripts/self_awareness_pipeline.py"
@@ -757,8 +709,9 @@
    "where": "gaia-study/scripts/self_awareness_pipeline.py"
   },
   {
-   "exists": false,
+   "exists": null,
    "from": "gaia-study",
+   "listener": 8092,
    "path": "/model/swap",
    "to": "gaia-core",
    "where": "gaia-study/scripts/self_awareness_pipeline.py"
@@ -797,13 +750,6 @@
    "path": "/containers/gaia-nano/restart",
    "to": "gaia-orchestrator",
    "where": "gaia-study/scripts/self_awareness_pipeline.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-study",
-   "path": "/gpu/handoff",
-   "to": "gaia-orchestrator",
-   "where": "gaia-study/gaia_study/study_mode_manager.py"
   },
   {
    "exists": true,
@@ -860,13 +806,6 @@
    "path": "/health",
    "to": "gaia-prime",
    "where": "gaia-study/scripts/self_awareness_pipeline.py"
-  },
-  {
-   "exists": false,
-   "from": "gaia-web",
-   "path": "/api/codemind/trigger",
-   "to": "gaia-core",
-   "where": "gaia-web/gaia_web/routes/codemind.py"
   },
   {
    "exists": true,
@@ -3483,16 +3422,6 @@
       "gaia-core/gaia_core/cognition/observer_scorer.py"
      ]
     },
-    "SKILL_RELOAD_URL": {
-     "candidate": null,
-     "code": [
-      "'http://gaia-mcp:8765/admin/skills/reload'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
-     ]
-    },
     "SLEEP_CPU_INFERENCE_TIMEOUT": {
      "candidate": null,
      "code": [
@@ -5224,18 +5153,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-mcp/gaia_mcp/skill_gateway.py",
-      "gaia-mcp/gaia_mcp/skills/system_pulse.py"
-     ]
-    },
-    "DOCTOR_ENDPOINT": {
-     "candidate": null,
-     "code": [
-      "'http://gaia-doctor:6419'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-mcp/gaia_mcp/skills/system_pulse.py"
+      "gaia-mcp/gaia_mcp/skill_gateway.py"
      ]
     },
     "GAIA_AUDIO_URL": {
@@ -5469,16 +5387,6 @@
       "gaia-mcp/gaia_mcp/notebooklm_tools.py"
      ]
     },
-    "ORCHESTRATOR_ENDPOINT": {
-     "candidate": null,
-     "code": [
-      "'http://gaia-orchestrator:6410'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-mcp/gaia_mcp/skills/system_pulse.py"
-     ]
-    },
     "PORT": {
      "candidate": null,
      "code": [
@@ -5506,7 +5414,6 @@
      ],
      "compose": null,
      "where": [
-      "gaia-mcp/gaia_mcp/skills/system_pulse.py",
       "gaia-mcp/gaia_mcp/web_tools.py",
       "gaia-mcp/gaia_mcp/web_tools.py"
      ]
@@ -8860,13 +8767,6 @@
      "handler": "codemind_status",
      "method": "GET",
      "path": "/api/codemind/status",
-     "router": "router",
-     "where": "gaia-web/gaia_web/routes/codemind.py"
-    },
-    {
-     "handler": "codemind_trigger",
-     "method": "POST",
-     "path": "/api/codemind/trigger",
      "router": "router",
      "where": "gaia-web/gaia_web/routes/codemind.py"
     },
