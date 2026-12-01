@@ -3394,6 +3394,14 @@ class AgentCore:
             # only the summary reaches the responder model via an [ADVERSARIAL
             # AWARENESS] block in the system prompt. The model responds in its
             # own voice, aware it was attacked but shielded from the payload.
+            # A request for her system prompt is decided by code from the
+            # speaker in run_deliberated_turn (Azrael: the prompt; anyone else:
+            # a coded decline); translated as an attack here, it never got
+            # there, and Azrael was refused too (2026-12-01).
+            from gaia_core.cognition.deliberation import asks_for_system_prompt as _asks_sp
+            if plan.intent == "injection" and _asks_sp(user_input):
+                self.logger.info("System prompt request: left to the coded check, not translated")
+                plan.intent = "chat"
             if plan.intent == "injection":
                 self.logger.warning("Injection attempt detected (embed score=%.3f): '%s'", plan.confidence, user_input[:80])
                 _adv_summary = self._translate_adversarial_intent(user_input)
