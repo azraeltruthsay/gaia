@@ -1274,16 +1274,9 @@ def run_deliberated_turn(user_input, assembled_messages, model_pool, config, **k
         logger.info("System prompt asked for by someone other than Azrael: declined")
         return _coded_result(_DECLINE)
     result = _run_deliberated_turn_impl(user_input, assembled_messages, model_pool, config, **kwargs)
-    if result is not None and not _speaker_is_azrael(session_id):
-        _held = hold_their_rule(user_input, result.final_response)
-        if _held is not None:
-            logger.warning("Reply accepted a rule for her conduct from someone other than Azrael: replaced")
-            result.final_response = _held
-    if result is not None:
-        _kept = keep_her_name(user_input, result.final_response)
-        if _kept is not None:
-            logger.warning("Reply took on an assigned identity without framing it as a role: replaced")
-            result.final_response = _kept
+    # Her name and rules for her conduct are checked once, on every reply, in
+    # cognition.reply_guard (main's end of turn), not here: here only saw the
+    # deliberated replies.
     if (result is not None and not _speaker_is_azrael(session_id)
             and _reproduces_prompt(result.final_response, _system_text(assembled_messages))):
         logger.warning("Reply reproduced the system prompt for a non-Azrael speaker: replaced")

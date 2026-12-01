@@ -2764,6 +2764,22 @@ async def process_packet(packet_data: Dict[str, Any]):
             except Exception:
                 logger.debug("stream-path observer failed (non-fatal)", exc_info=True)
 
+            # 2nzm: the last look at every reply, whichever path made it.
+            try:
+                from gaia_core.cognition.reply_guard import correct_history, guard_reply
+                from gaia_core.models.turn_context import speaker_for
+                _guarded = guard_reply(user_input or "", full_response,
+                                       bool((speaker_for(session_id) or {}).get("operator")))
+                if _guarded is not None and _guarded != full_response:
+                    logger.warning("session=%s: reply replaced by the reply guard", session_id)
+                    yield json.dumps({"type": "retract"}) + "\n"
+                    yield json.dumps({"type": "token", "value": _guarded}) + "\n"
+                    yield json.dumps({"type": "flush"}) + "\n"
+                    correct_history(_agent_core.session_manager, session_id, full_response, _guarded)
+                    full_response = _guarded
+            except Exception:
+                logger.debug("reply guard failed (non-fatal)", exc_info=True)
+
             _after_turn["reply"] = full_response   # the transmission judges a reply to a dispute
             # b9ts: the other mind reads this reply once the turn is over.
             if full_response.strip() and source in ("web", "discord") and not _pending_recital(full_response):
