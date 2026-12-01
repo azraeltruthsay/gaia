@@ -3271,7 +3271,7 @@
       "gaia-core/gaia_core/api/gpu_endpoints.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/code_skill_loop.py"
+      "gaia-core/gaia_core/cognition/agent_core.py"
      ]
     },
     "PRIME_INFERENCE_ENDPOINT": {
