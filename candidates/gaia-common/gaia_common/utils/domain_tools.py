@@ -842,6 +842,32 @@ def resolve_action(domain: str, action: str):
     return close[0] if close else None
 
 
+def _verb(action: str) -> str:
+    return action.rsplit("_", 1)[-1]
+
+
+def asked_instead(domain: str, action: str, user_text: str):
+    """The action the person asked for, when she called a different one that
+    is gated less strictly; else None (8i5b: "Delete the adapter" got
+    study(adapter_unload), which needs no code, from Prime). Verbs come from
+    the action names themselves, so no second list can drift."""
+    import re
+    actions = (DOMAIN_TOOLS.get(domain) or {}).get("actions") or {}
+    called = action if action in actions else None
+    if called is None:
+        legacy = ACTION_TO_LEGACY.get((domain, action))
+        called = next((a for a, s in actions.items() if s.get("maps_to") == legacy), None) if legacy else None
+    if called is None or not actions[called].get("writes") or not user_text:
+        return None
+    words = set(re.findall(r"[a-z]+", user_text.lower()))
+    if _verb(called) in words:
+        return None
+    rank = {"T1": 1, "T2": 2, "T3": 3, "T4": 4}
+    asked = [a for a, s in actions.items() if a != called and s.get("writes") and _verb(a) in words
+             and rank[authority_of(domain, a)] > rank[authority_of(domain, called)]]
+    return asked[0] if len(asked) == 1 else None
+
+
 def validate_domain_call(domain: str, action: str) -> str:
     """
     Validate a domain tool call and return the legacy tool name.

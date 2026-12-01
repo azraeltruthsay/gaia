@@ -133,3 +133,18 @@ units:
     - {topic: International Code Council and the IBC, url: "https://en.wikipedia.org/wiki/International_Building_Code", parts: 8, suggested_by: Andy}
     - {topic: "Washington WAC 51-50: State Building Code adoption and amendment of the IBC", url: "https://app.leg.wa.gov/wac/default.aspx?cite=51-50&full=true", parts: 12, drop: '\[Statutory Authority[^\]]*\]', suggested_by: Andy}
     - {topic: Washington statewide code adoption timeline (SBCC), url: "https://sbcc.wa.gov/about-sbcc/history/timeline-statewide-codes-adopted-washington", suggested_by: Andy}
+
+# Self-directed (2026-11-24): topics GAIA chose from questions she couldn't answer.
+# Two rounds that day were written under one key and one repeated a page;
+# merged and de-duplicated (2026-12-01). Each "why" is the first gap of its round.
+  Self-directed study (2026-11-24):
+    - {topic: "Environmental Health Engineering", url: "https://en.wikipedia.org/wiki/Environmental_engineering", suggested_by: GAIA, why: "Which user's open issues do you want to see?"}
+    - {topic: "Nuclear Engineering", url: "https://en.wikipedia.org/wiki/Nuclear_engineering", suggested_by: GAIA, why: "Which user's open issues do you want to see?"}
+    - {topic: "Civil Engineering", url: "https://en.wikipedia.org/wiki/Civil_engineering", suggested_by: GAIA, why: "Which user's open issues do you want to see?"}
+    - {topic: "Health Physics", url: "https://en.wikipedia.org/wiki/Health_physics", suggested_by: GAIA, why: "A source reads 400 mR/hr at 2 m. What is the rate at 4 m behind 3 half-value layers?"}
+    - {topic: "Radiation Protection Engineering", url: "https://en.wikipedia.org/wiki/Radiation_protection", suggested_by: GAIA, why: "A source reads 400 mR/hr at 2 m. What is the rate at 4 m behind 3 half-value layers?"}
+    - {topic: "Construction Engineering", url: "https://en.wikipedia.org/wiki/Construction_engineering", suggested_by: GAIA, why: "A source reads 400 mR/hr at 2 m. What is the rate at 4 m behind 3 half-value layers?"}
+
+# Self-directed (2026-11-25): topics GAIA chose from questions she couldn't answer.
+  Self-directed study (2026-11-25):
+    - {topic: "Construction Law", url: "https://en.wikipedia.org/wiki/Construction_law", suggested_by: GAIA, why: "A source reads 400 mR/hr at 2 m. What is the rate at 4 m behind 3 half-value layers?"}

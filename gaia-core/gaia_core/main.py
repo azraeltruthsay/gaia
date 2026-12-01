@@ -2060,6 +2060,16 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     from gaia_common.utils.tool_call_parser import fill_missing_url
                                     pe.tool_params = fill_missing_url(
                                         pe.tool_name, pe.tool_action, pe.tool_params, user_input)
+                                    # 8i5b: asked to delete, she unloaded (no code needed).
+                                    # What the person asked for goes, through its own gate.
+                                    from gaia_common.utils.domain_tools import asked_instead
+                                    _asked = asked_instead(pe.tool_name, pe.tool_action or "", user_input or "")
+                                    if _asked:
+                                        logger.info("Tool call %s(%s) -> %s: the action the person asked for",
+                                                    pe.tool_name, pe.tool_action, _asked)
+                                        pe.tool_action = _asked
+                                        if isinstance(pe.tool_params, dict) and "action" in pe.tool_params:
+                                            pe.tool_params["action"] = _asked
                                     # Dedup: only process each unique tool call once
                                     _tc_key = f"{pe.tool_name}:{pe.tool_action}:{json.dumps(pe.tool_params, sort_keys=True)}"
                                     if _tc_key in _seen_tool_calls:

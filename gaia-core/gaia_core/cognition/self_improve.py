@@ -122,13 +122,18 @@ def find_page(topic: str, call=None) -> Optional[str]:
 
 def add_to_syllabus(entries: List[Dict], syllabus: Path) -> int:
     """Append her topics as a self-directed unit (her own suggestion, with the gap behind it)."""
+    # A page the syllabus already lists is already hers to study (2026-11-25
+    # added Health Physics a second time).
+    have = syllabus.read_text(encoding="utf-8") if syllabus.exists() else ""
+    entries = [e for e in entries if f'url: "{e["url"]}"' not in have and f"url: {e['url']}" not in have]
     if not entries:
         return 0
-    stamp = time.strftime("%Y-%m-%d")
+    # Two rounds in a day wrote one YAML key twice; loading kept only the last.
+    stamp = time.strftime("%Y-%m-%d %H:%M")
     lines = [f"\n# Self-directed ({stamp}): topics GAIA chose from questions she couldn't answer.",
              f"  Self-directed study ({stamp}):"]
     for e in entries:
-        why = e["why"].replace('"', "'")[:120]
+        why = e["why"].replace('"', "'")[:240]
         lines.append(f'    - {{topic: "{e["topic"]}", url: "{e["url"]}", suggested_by: GAIA, '
                      f'why: "{why}"}}')
     with syllabus.open("a", encoding="utf-8") as f:
@@ -217,11 +222,14 @@ def tick(generate: Optional[Callable[[List[dict]], str]] = None, now: Optional[f
         if len(gaps) < MIN_GAPS or now - state.get("last_train", 0) < COOLDOWN_S or generate is None:
             return state
         topics = plan_topics(gaps, generate)
+        # The round's topics came from these gaps together; no one gap is
+        # any one topic's reason (every topic had gaps[0] as its "why").
+        why = " | ".join(g["question"][:80] for g in gaps[:3])
         entries = []
         for t in topics:
             url = find_page(t)
             if url:
-                entries.append({"topic": t, "url": url, "why": gaps[0]["question"]})
+                entries.append({"topic": t, "url": url, "why": why})
         added = add_to_syllabus(entries, REPO / CURRICULUM / "syllabus.yaml")
         state.update({"gaps_since": now, "planned": [e["topic"] for e in entries], "planned_at": now,
                       "pairs_before": _pairs_count()})

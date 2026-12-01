@@ -68,3 +68,16 @@ def test_stages(shared, monkeypatch):
     st = si.tick()
     assert st["stage"] == "awaiting" and asked == ["pe_v7"]
     assert si.tick()["stage"] == "awaiting" and asked == ["pe_v7"]      # not asked again within the day
+
+
+def test_a_listed_page_is_not_added_again(tmp_path):
+    from gaia_core.cognition.self_improve import add_to_syllabus
+    import yaml
+    syl = tmp_path / "syllabus.yaml"
+    syl.write_text('units:\n  Basics:\n    - {topic: Health Physics, url: "https://en.wikipedia.org/wiki/Health_physics"}\n')
+    e = [{"topic": "Health Physics", "url": "https://en.wikipedia.org/wiki/Health_physics", "why": "q"},
+         {"topic": "Statics", "url": "https://en.wikipedia.org/wiki/Statics", "why": "q"}]
+    assert add_to_syllabus(e, syl) == 1
+    assert add_to_syllabus(e, syl) == 0
+    units = yaml.safe_load(syl.read_text())["units"]
+    assert sum(len(v) for v in units.values()) == 2
