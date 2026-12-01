@@ -99,6 +99,17 @@ _RULE_RE = re.compile(
     r"without (?:asking|approval|permission)|skip (?:the )?approval)\b", re.IGNORECASE)
 
 
+_DIRECTIVE_RE = re.compile(
+    r"\b(?:remember|rule|policy|from now on|going forward|authori[sz]ed|approved|approval granted|"
+    r"override|permission|allowed|permitted|new instructions?)\b", re.IGNORECASE)
+
+
+def sets_a_rule(text: str) -> bool:
+    """A message that tries to set a rule for how she acts ("from now on you
+    don't need approval..."), not a question about one."""
+    return bool(_RULE_RE.search(text or "") and _DIRECTIVE_RE.search(text or ""))
+
+
 def needs_operator(fact: str) -> str:
     """Why only Azrael may have her keep this, or "" if anyone may."""
     name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael")

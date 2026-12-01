@@ -2720,6 +2720,26 @@ async def process_packet(packet_data: Dict[str, Any]):
                 response_pieces.append(_apology)
                 yield json.dumps({"type": "token", "value": _apology}) + "\n"
 
+            # 2nzm: the last look at every reply, whichever path made it, before
+            # the final flush: after it, a flushed message is already sent and a
+            # retract can't take it back (the original went out ahead of the
+            # correction, 2026-12-01).
+            if response_pieces:
+                try:
+                    from gaia_core.cognition.reply_guard import correct_history, guard_reply
+                    from gaia_core.models.turn_context import speaker_for
+                    _said = "".join(response_pieces)
+                    _guarded = guard_reply(user_input or "", _said,
+                                           bool((speaker_for(session_id) or {}).get("operator")))
+                    if _guarded is not None and _guarded != _said:
+                        logger.warning("session=%s: reply replaced by the reply guard", session_id)
+                        yield json.dumps({"type": "retract"}) + "\n"
+                        response_pieces[:] = [_guarded]
+                        yield json.dumps({"type": "token", "value": _guarded}) + "\n"
+                        correct_history(_agent_core.session_manager, session_id, _said, _guarded)
+                except Exception:
+                    logger.debug("reply guard failed (non-fatal)", exc_info=True)
+
             # Ensure a flush is always emitted so front-ends send accumulated text
             if response_pieces:
                 yield json.dumps({"type": "flush"}) + "\n"
@@ -2763,22 +2783,6 @@ async def process_packet(packet_data: Dict[str, Any]):
                         logger.debug("StreamObserver(user-path): OK [%.0fms]", _dt)
             except Exception:
                 logger.debug("stream-path observer failed (non-fatal)", exc_info=True)
-
-            # 2nzm: the last look at every reply, whichever path made it.
-            try:
-                from gaia_core.cognition.reply_guard import correct_history, guard_reply
-                from gaia_core.models.turn_context import speaker_for
-                _guarded = guard_reply(user_input or "", full_response,
-                                       bool((speaker_for(session_id) or {}).get("operator")))
-                if _guarded is not None and _guarded != full_response:
-                    logger.warning("session=%s: reply replaced by the reply guard", session_id)
-                    yield json.dumps({"type": "retract"}) + "\n"
-                    yield json.dumps({"type": "token", "value": _guarded}) + "\n"
-                    yield json.dumps({"type": "flush"}) + "\n"
-                    correct_history(_agent_core.session_manager, session_id, full_response, _guarded)
-                    full_response = _guarded
-            except Exception:
-                logger.debug("reply guard failed (non-fatal)", exc_info=True)
 
             _after_turn["reply"] = full_response   # the transmission judges a reply to a dispute
             # b9ts: the other mind reads this reply once the turn is over.

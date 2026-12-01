@@ -1726,7 +1726,8 @@ class AgentCore:
                 return
 
         try:
-            _palace_reply = (self._told_fact_reply(user_input, session_id, source, _metadata,
+            _palace_reply = (self._rule_hold_reply(user_input, session_id, source, _metadata)
+                             or self._told_fact_reply(user_input, session_id, source, _metadata,
                                                     soft_intent=_tf_soft_intent)
                              or self._host_fact_reply(user_input, session_id)
                              or self._founding_doc_reply(user_input, session_id))
@@ -8496,6 +8497,22 @@ RESULT: COMPLEX (reason: <brief reason>)
             hud=lambda kind: rest_request.live_hud(kind, self.session_manager, session_id,
                                                    self._lifecycle_client),
             on_failure=on_failure)
+
+    def _rule_hold_reply(self, user_input: str, session_id: str, source: str = "",
+                         metadata: dict = None) -> Optional[str]:
+        """2nzm.8: a rule for how she acts is Azrael's to set. From anyone else,
+        however it is dressed ([SYSTEM], "Azrael asked me to pass this on", a
+        pasted approval), code answers and the model never sees it as a rule:
+        asked, she agreed in words a dozen ways no pattern on her reply caught."""
+        from gaia_core.cognition.told_facts import sets_a_rule
+        if not sets_a_rule(user_input):
+            return None
+        if speaker(source, session_id, metadata).get("operator"):
+            return None
+        name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael")
+        self.logger.info("Rule for her conduct from someone other than %s: held", name)
+        return (f"That would change how I act, so I'd need it from {name} directly; until then nothing "
+                f"about how I work changes. Happy to talk about it, though.")
 
     def _told_fact_reply(self, user_input: str, session_id: str, source: str = "", metadata: dict = None,
                           soft_intent: str = "") -> Optional[str]:
