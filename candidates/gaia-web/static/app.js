@@ -22,12 +22,32 @@ const HOOKS_POLL_INTERVAL = 15_000; // hooks status poll every 15s
 // SSE (EventSource) connections hold slots open indefinitely.
 // On refresh, old connections linger → new page can't connect → stuck.
 // This registry tracks all SSE connections and closes them on unload.
-const _sseRegistry = new Set();
-function _registerSSE(es) { _sseRegistry.add(es); return es; }
+const _sseRegistry = new Map();   // EventSource -> how to reopen it (or null)
+function _registerSSE(es, reopen) { _sseRegistry.set(es, reopen || null); return es; }
 function _unregisterSSE(es) { _sseRegistry.delete(es); }
-function _closeAllSSE() { for (const es of _sseRegistry) { try { es.close(); } catch {} } _sseRegistry.clear(); }
+function _closeAllSSE() { for (const es of _sseRegistry.keys()) { try { es.close(); } catch {} } _sseRegistry.clear(); }
 window.addEventListener('beforeunload', _closeAllSSE);
 window.addEventListener('pagehide', _closeAllSSE);
+// 2026-12-01: a hidden tab (screen locked, another tab in front) kept its
+// streams; the connections dropped or went half-open, reconnects piled onto
+// the ~6 per-origin slots, and every request after that queued: the page
+// froze until the tab was closed. A hidden page now closes its streams and
+// reopens them when it is shown again.
+let _sseSuspended = [];
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    const fns = new Set();
+    for (const [es, reopen] of _sseRegistry) {
+      if (reopen && es.readyState !== EventSource.CLOSED) fns.add(reopen);
+      try { es.close(); } catch {}
+    }
+    _sseRegistry.clear();
+    _sseSuspended = [...fns];
+  } else {
+    const fns = _sseSuspended; _sseSuspended = [];
+    for (const fn of fns) { try { fn(); } catch (e) { console.warn('stream resume failed', e); } }
+  }
+});
 
 // ── Shared Utilities ──────────────────────────────────────────────────────────
 
@@ -416,7 +436,8 @@ document.addEventListener('alpine:init', () => {
       if (this._sseConnected) return;
       this._sseConnected = true;
       const connect = () => {
-        this._autoSSE = _registerSSE(new EventSource('/api/autonomous/stream'));
+        this._autoSSE = _registerSSE(new EventSource('/api/autonomous/stream'),
+          () => { this._sseConnected = false; this.connectAutoStream(); });
         this._autoSSE.onmessage = (evt) => {
           try {
             const data = JSON.parse(evt.data);
@@ -1672,7 +1693,8 @@ function mindMapPanel() {
     _connect() {
       if (this._es) { _unregisterSSE(this._es); this._es.close(); this._es = null; }
       // Show ALL neural activity — don't filter by session
-      this._es = _registerSSE(new EventSource('/api/activations/stream'));
+      this._es = _registerSSE(new EventSource('/api/activations/stream'),
+        () => { if (this.live) this._connect(); });
 
       this._es.onmessage = (evt) => {
         try {
@@ -1694,7 +1716,7 @@ function mindMapPanel() {
       // Synthetic Prime pulse: when chat detects Prime escalation,
       // generate fake activation events to light up the frontal lobe
       const synthCheck = () => {
-        if (!this.live) return;
+        if (!this.live) { this._synthRunning = false; return; }
         if (window._synthPrimePulse && window._synthPrimeTimer &&
             (Date.now() - window._synthPrimeTimer) < 30000) {
           // Generate synthetic Prime activation
@@ -1720,7 +1742,13 @@ function mindMapPanel() {
         }
         setTimeout(synthCheck, 500); // pulse every 500ms while Prime is active
       };
-      synthCheck();
+      // One loop, however many times the stream reconnects: each reconnect
+      // used to start another, and a locked screen retrying every 3 s stacked
+      // hundreds of them (2026-12-01).
+      if (!this._synthRunning) {
+        this._synthRunning = true;
+        synthCheck();
+      }
     },
 
     _mapFeatureToNeuron(feature, tier) {
@@ -4309,7 +4337,8 @@ function trainingMonitor() {
       if (this._logSource) this._logSource.close();
       this.logLines = [];
       try {
-        this._logSource = _registerSSE(new EventSource('/api/logs/stream?service=study'));
+        this._logSource = _registerSSE(new EventSource('/api/logs/stream?service=study'),
+          () => { if (this.showLog) this._connectLog(); });
         this._logSource.onmessage = (e) => {
           const line = e.data;
           if (line) {
@@ -4863,7 +4892,8 @@ const _genHub = {
   _set(state) { this.state = state; for (const s of this.subs) s.onState(state); },
   _open() {
     this._set('connecting');
-    this.es = _registerSSE(new EventSource('/api/generation/stream'));
+    this.es = _registerSSE(new EventSource('/api/generation/stream'),
+      () => { this.es = null; if (this.subs.size) this._open(); });
     this.es.onopen = () => this._set('open');
     this.es.onmessage = (ev) => {
       let rec;
@@ -5093,7 +5123,8 @@ function serviceLogsPanel() {
 
     _connect() {
       if (this._es) { _unregisterSSE(this._es); this._es.close(); }
-      this._es = _registerSSE(new EventSource(`/api/logs/stream?service=${this.service}`));
+      this._es = _registerSSE(new EventSource(`/api/logs/stream?service=${this.service}`),
+        () => this._connect());
       this.connected = true;
 
       this._es.onmessage = (ev) => {
