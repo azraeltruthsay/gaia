@@ -405,7 +405,7 @@ def _detect_forbidden_phrases(text: str) -> List[str]:
     return hits
 
 
-def _detect_confabulation(text: str) -> List[str]:
+def _detect_confabulation(text: str, known_text: str = "") -> List[str]:
     """Detect suspected confabulation in the final response.
 
     Three flag classes:
@@ -437,7 +437,11 @@ def _detect_confabulation(text: str) -> List[str]:
 
     # 2. Acronym burst — uncommon all-caps tokens in close proximity
     acronyms = [m.group(1) for m in _ACRONYM_RE.finditer(text)]
-    uncommon = [a for a in acronyms if a not in _KNOWN_ACRONYMS]
+    # 2026-11-30: an acronym she was given (her live state, the conversation,
+    # a document) isn't invented. "AMD" and "VL" came from her own Machine and
+    # Minds lines and flagged a grounded plan as low-confidence.
+    _given = set(_ACRONYM_RE.findall(known_text)) if known_text else set()
+    uncommon = [a for a in acronyms if a not in _KNOWN_ACRONYMS and a not in _given]
     if len(uncommon) >= 3:
         # Trim to first 6 for the flag payload
         flags.append(f"acronym_burst:{','.join(uncommon[:6])}")
@@ -751,7 +755,8 @@ def deliberate(
         final_response, _scaffold_text(messages[0].get("content", ""), _instructions), user_input)
     voice_evidence = _detect_voice_evidence(thinking)
     forbidden_hits = _detect_forbidden_phrases(final_response)
-    confabulation_flags = _detect_confabulation(final_response)
+    confabulation_flags = _detect_confabulation(
+        final_response, "\n".join(str(m.get("content") or "") for m in messages) + "\n" + (user_input or ""))
 
     entry_id: Optional[str] = None
     if persist and (thinking or final_response):
