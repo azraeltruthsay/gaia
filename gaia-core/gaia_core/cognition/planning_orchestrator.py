@@ -189,19 +189,13 @@ def run_planning_pipeline(
             ):
                 yield event
 
-            # Create a pending TOTP-gated approval (GAIA_Project-96xm)
-            try:
-                from gaia_common.utils.approval_challenge import create_challenge, format_challenge_prompt
-                challenge = create_challenge(
-                    action="execute_plan",
-                    context=f"{len(all_changes)} file(s) to write to candidates/",
-                )
-                yield {"type": "token", "value": "\n" + format_challenge_prompt(challenge) + "\n\n"}
-                yield {"type": "flush"}
-            except Exception as _chal_err:
-                logger.warning("Approval challenge failed: %s", _chal_err)
-                yield {"type": "token", "value": "\n*Plan ready — approval system unavailable.*\n\n"}
-                yield {"type": "flush"}
+            # ccqf (2026-12-01): this asked for Azrael's authenticator code, but
+            # nothing ever checked it or ran the plan: the code went nowhere,
+            # and gaia-core held the TOTP secret for it. Nothing is written
+            # here; a write goes through gaia-mcp's own gate when it's made.
+            yield {"type": "token", "value": "\n*Plan ready. Nothing has been written; each write goes "
+                                             "through approval when it's made.*\n\n"}
+            yield {"type": "flush"}
 
             # Store changes in sketchpad for later execution
             sketchpad.append(Sketchpad(

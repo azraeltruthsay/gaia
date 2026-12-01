@@ -7,7 +7,7 @@ authenticator app's current code instead of a server-generated string
 reversed by hand (the old method had no real security: anyone who could
 read the approval channel could also reverse a 5-letter string).
 
-Run once, on the host, before (re)starting gaia-mcp / gaia-core with the
+Run once, on the host, before (re)starting gaia-mcp with the
 TOTP-gated ApprovalStore. Writes the secret to the Docker-secret source
 file docker-compose.yml's and docker-compose.candidate.yml's
 `gaia_mcp_totp_secret` entries both point at
@@ -17,7 +17,7 @@ prints the provisioning URI to scan into an authenticator app.
 This is a SEPARATE, independent secret from gaia-ops-broker's own TOTP
 enrollment -- that one gates Claude Code's host privilege, a different
 actor and a different blast radius; this one gates GAIA's own sensitive
-tool calls (ApprovalStore, approval_challenge.py). Per-host project
+tool calls (gaia-mcp's ApprovalStore; gaia-core no longer reads it, ccqf). Per-host project
 decision: keep them decoupled rather than share one authenticator entry.
 
 Stdlib only -- deliberately no pyotp/gaia_common dependency, since this
@@ -73,9 +73,9 @@ def main() -> int:
     print(f"  {uri}")
     print(f"  Manual key: {secret}")
     print()
-    print("Restart gaia-mcp and gaia-core (and their -candidate containers, if")
+    print("Restart gaia-mcp (and its -candidate container, if")
     print("in use) to pick it up:")
-    print("  docker compose up -d --force-recreate gaia-mcp gaia-core")
+    print("  docker compose up -d --force-recreate gaia-mcp")
     return 0
 
 

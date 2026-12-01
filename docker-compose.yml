@@ -428,7 +428,8 @@ services:
 
     secrets:
       - groq_api_key
-      - gaia_mcp_totp_secret
+      # ccqf: no gaia_mcp_totp_secret. Only gaia-mcp checks Azrael's code; code
+      # the doctor deploys into gaia-core can't read the approver's secret.
 
   # ═══════════════════════════════════════════════════════════════════════════
   # gaia-web: The Face - UI and API gateway
@@ -1243,8 +1244,7 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key
   gaia_mcp_totp_secret:
     # GAIA_Project-96xm: real TOTP replacing ApprovalStore's reversed-string
-    # challenge. Read by gaia-mcp (ApprovalStore) and gaia-core
-    # (approval_challenge.py, used by planning_orchestrator/attachment_plan) --
-    # same secret, since both protect GAIA's own sensitive actions. Enroll
+    # challenge. Read by gaia-mcp only (ccqf, 2026-12-01: gaia-core's copy
+    # served approval_challenge.py, which nothing ever verified). Enroll
     # with scripts/enroll_mcp_totp.py before first use.
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_totp_secret
