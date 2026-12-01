@@ -617,13 +617,6 @@
    "where": "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
   },
   {
-   "exists": true,
-   "from": "gaia-orchestrator",
-   "path": "/model/load",
-   "to": "gaia-prime",
-   "where": "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
-  },
-  {
    "exists": null,
    "from": "gaia-study",
    "listener": 8092,
@@ -6019,7 +6012,6 @@
     "CORE_MODEL_PATH": {
      "candidate": null,
      "code": [
-      "'/models/Qwen3.5-2B-GAIA-Core-v3'",
       "'/models/core'",
       "cfg.model_path('core', 'merged') or '/models/core'"
      ],
@@ -6027,8 +6019,7 @@
      "where": [
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py",
       "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
+      "gaia-orchestrator/gaia_orchestrator/tier_router.py"
      ]
     },
     "CORE_SAFETENSORS_PATH": {
@@ -6058,8 +6049,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py",
-      "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
+      "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py"
      ]
     },
     "MODELS_DIR": {
@@ -6070,87 +6060,6 @@
      "compose": "/models",
      "where": [
       "gaia-orchestrator/gaia_orchestrator/main.py"
-     ]
-    },
-    "NANO_CONTAINER_NAME": {
-     "candidate": null,
-     "code": [
-      "'gaia-nano'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/gpu_manager.py"
-     ]
-    },
-    "NANO_CPU_ADAPTER": {
-     "candidate": null,
-     "code": [
-      "''"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
-     ]
-    },
-    "NANO_DEVICE": {
-     "candidate": null,
-     "code": [
-      "'cuda'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py"
-     ]
-    },
-    "NANO_GGUF_PATH": {
-     "candidate": null,
-     "code": [
-      "cfg['cpu_models'].get('nano', '/models/nano.gguf')"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
-     ]
-    },
-    "NANO_INFERENCE_ENDPOINT": {
-     "candidate": null,
-     "code": [
-      "'http://gaia-core:8092'",
-      "cfg.get_inference_endpoint('nano') or 'http://gaia-core:8092'",
-      "cfg['inference_endpoints'].get('nano', 'http://gaia-core:8092')"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py",
-      "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py"
-     ]
-    },
-    "NANO_MODEL_PATH": {
-     "candidate": null,
-     "code": [
-      "'/models/Qwen3.5-0.8B-Abliterated-merged'",
-      "'/models/nano'",
-      "cfg.model_path('nano', 'merged') or '/models/nano'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/tier_router.py",
-      "gaia-orchestrator/gaia_orchestrator/watch_manager.py"
-     ]
-    },
-    "NANO_SAFETENSORS_PATH": {
-     "candidate": null,
-     "code": [
-      "cfg['gpu_models'].get('nano', '/models/nano')"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
      ]
     },
     "ORCHESTRATOR_CORE_URL": {
@@ -6232,7 +6141,6 @@
     "PRIME_MODEL_PATH": {
      "candidate": null,
      "code": [
-      "'/models/Huihui-Qwen3-8B-GAIA-Prime-adaptive-GPTQ'",
       "'/models/prime'",
       "cfg.model_path('prime', 'merged') or '/models/prime'",
       "cfg['gpu_models'].get('prime', '/models/prime')"

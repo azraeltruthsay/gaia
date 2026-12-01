@@ -90,7 +90,6 @@ None found.
 | gaia-monkey | `/health` | yes | gaia-monkey/gaia_monkey/chaos_engine.py |
 | gaia-orchestrator | `/health` | yes | gaia-orchestrator/gaia_orchestrator/gpu_manager.py |
 | gaia-orchestrator | `/health` | yes | gaia-orchestrator/gaia_orchestrator/watch_manager.py |
-| gaia-orchestrator | `/model/load` | yes | gaia-orchestrator/gaia_orchestrator/watch_manager.py |
 | gaia-study | `/health` | yes | gaia-study/scripts/self_awareness_pipeline.py |
 
 ## Environment

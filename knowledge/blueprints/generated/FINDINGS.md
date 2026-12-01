@@ -37,11 +37,9 @@ None.
 - gaia-core `NANO_ENDPOINT`: `'http://localhost:8092'` / `None`
 - gaia-core `PRIME_ENDPOINT`: `'http://gaia-prime-candidate:7777'` / `'http://gaia-prime:7777'` / `None`
 - gaia-orchestrator `CORE_INFERENCE_ENDPOINT`: `'http://gaia-core:8092'` / `cfg.get_inference_endpoint('core') or 'http://gaia` / `cfg['inference_endpoints'].get('core', 'http://gai`
-- gaia-orchestrator `CORE_MODEL_PATH`: `'/models/Qwen3.5-2B-GAIA-Core-v3'` / `'/models/core'` / `cfg.model_path('core', 'merged') or '/models/core'`
-- gaia-orchestrator `NANO_INFERENCE_ENDPOINT`: `'http://gaia-core:8092'` / `cfg.get_inference_endpoint('nano') or 'http://gaia` / `cfg['inference_endpoints'].get('nano', 'http://gai`
-- gaia-orchestrator `NANO_MODEL_PATH`: `'/models/Qwen3.5-0.8B-Abliterated-merged'` / `'/models/nano'` / `cfg.model_path('nano', 'merged') or '/models/nano'`
+- gaia-orchestrator `CORE_MODEL_PATH`: `'/models/core'` / `cfg.model_path('core', 'merged') or '/models/core'`
 - gaia-orchestrator `PRIME_INFERENCE_ENDPOINT`: `'http://gaia-prime:7777'` / `cfg.get_inference_endpoint('prime') or 'http://gai` / `cfg['inference_endpoints'].get('prime', 'http://ga`
-- gaia-orchestrator `PRIME_MODEL_PATH`: `'/models/Huihui-Qwen3-8B-GAIA-Prime-adaptive-GPTQ'` / `'/models/prime'` / `cfg.model_path('prime', 'merged') or '/models/prim` / `cfg['gpu_models'].get('prime', '/models/prime')`
+- gaia-orchestrator `PRIME_MODEL_PATH`: `'/models/prime'` / `cfg.model_path('prime', 'merged') or '/models/prim` / `cfg['gpu_models'].get('prime', '/models/prime')`
 - gaia-study `CORE_CPU_ENDPOINT`: `'http://gaia-core:6415'` / `'http://localhost:8092'`
 - gaia-study `UNSLOTH_COMPILE_LOCATION`: `'unsloth_compiled_cache'` / `UNSLOTH_COMPILE_LOCATION`
 - gaia-web `CORE_ENDPOINT`: `'http://gaia-core-candidate:6415'` / `'http://gaia-core:6415'`
