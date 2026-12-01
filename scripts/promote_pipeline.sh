@@ -702,73 +702,37 @@ fi
 # Stage 3.5: Blueprint Wiring Validation
 # ═══════════════════════════════════════════════════════════════════════════
 
-stage_header 3 "Blueprint Wiring Validation"
+stage_header 3 "Service Inventory (generated)"
 
-COMPILE_REGISTRY="$SCRIPTS_DIR/compile_registry.py"
-VALIDATE_WIRING="$SCRIPTS_DIR/validate_wiring.py"
-VALIDATE_PATHS="$SCRIPTS_DIR/validate_paths.py"
-
+# rdq1 (2026-12-01): the service descriptions are generated from the code and
+# compose (scripts/generate_inventory.py); the blueprint-YAML registry this
+# stage compiled is archived. Here: calls from one service to a route another
+# doesn't serve. Non-blocking, like the old wiring check.
+INVENTORY_SCRIPT="$SCRIPTS_DIR/generate_inventory.py"
 if [ "$SKIP_WIRING" = true ]; then
-    stage_skip "Wiring Validation"
+    stage_skip "Service Inventory"
+elif [ ! -f "$INVENTORY_SCRIPT" ]; then
+    stage_skip "Service Inventory (script not found)"
 else
-    if [ ! -f "$COMPILE_REGISTRY" ] || [ ! -f "$VALIDATE_WIRING" ]; then
-        stage_skip "Wiring Validation (scripts not found)"
+    set +e
+    missing=$(cd "$GAIA_ROOT" && python3 "$INVENTORY_SCRIPT" >/dev/null && python3 - <<'PYEOF'
+import json
+inv = json.load(open("knowledge/blueprints/generated/inventory.json"))
+for c in inv["calls"]:
+    if c.get("exists") is False:
+        print(f"  {c['from']} -> {c['to']} {c['path']} ({c['where']})")
+PYEOF
+)
+    inv_exit=$?
+    set -e
+    if [ $inv_exit -ne 0 ]; then
+        stage_warn "Service Inventory" "generate_inventory.py failed — non-blocking"
+    elif [ -n "$missing" ]; then
+        echo "$missing"
+        echo "$missing" >> "$LOG_FILE"
+        stage_warn "Service Inventory" "Calls to routes that don't exist — review recommended"
     else
-        WIRING_REGISTRY="/tmp/promote_wiring_registry.json"
-        log "  Compiling blueprint registry..."
-
-        set +e
-        compile_output=$(python3 "$COMPILE_REGISTRY" \
-            --blueprints-root "$GAIA_ROOT/knowledge/blueprints" \
-            --output "$WIRING_REGISTRY" 2>&1)
-        compile_exit=$?
-        set -e
-
-        echo "$compile_output"
-
-        if [ $compile_exit -ne 0 ]; then
-            stage_warn "Wiring Validation" "Registry compilation failed — non-blocking"
-        else
-            log "  Validating service wiring..."
-            set +e
-            wiring_output=$(python3 "$VALIDATE_WIRING" --registry "$WIRING_REGISTRY" 2>&1)
-            wiring_exit=$?
-            set -e
-
-            echo "$wiring_output"
-            echo "$wiring_output" | sed 's/\x1b\[[0-9;]*m//g' >> "$LOG_FILE"
-
-            if [ $wiring_exit -eq 0 ]; then
-                stage_pass "Wiring Validation"
-            elif [ $wiring_exit -eq 1 ]; then
-                stage_warn "Wiring Validation" "Orphaned outbound connections detected — review recommended"
-            else
-                stage_warn "Wiring Validation" "Wiring validation failed — non-blocking"
-            fi
-
-            # Copy to shared dir if accessible
-            if [ -d "/shared/registry" ] || mkdir -p "/shared/registry" 2>/dev/null; then
-                cp "$WIRING_REGISTRY" "/shared/registry/service_registry.json" 2>/dev/null || true
-            fi
-
-            # Live path validation (requires services to be running)
-            if [ -f "$VALIDATE_PATHS" ]; then
-                log "  Validating live path interconnectivity..."
-                set +e
-                paths_output=$(python3 "$VALIDATE_PATHS" --registry "$WIRING_REGISTRY" 2>&1)
-                paths_exit=$?
-                set -e
-
-                echo "$paths_output"
-                echo "$paths_output" | sed 's/\x1b\[[0-9;]*m//g' >> "$LOG_FILE"
-
-                if [ $paths_exit -eq 0 ]; then
-                    log "  ${GREEN}All paths verified${RESET}"
-                elif [ $paths_exit -eq 1 ]; then
-                    stage_warn "Wiring Validation" "Path mismatches detected — review recommended"
-                fi
-            fi
-        fi
+        stage_pass "Service Inventory"
     fi
 fi
 
@@ -1176,8 +1140,10 @@ if [ "$DRY_RUN" = true ]; then
 else
     cd "$GAIA_ROOT"
 
-    # Stage promotion-related files
-    git add -A knowledge/Dev_Notebook/"${DATE}_promotion_journal.md" 2>/dev/null || true
+    # Stage promotion-related files; the generated inventory follows the
+    # promoted code (rdq1)
+    python3 "$SCRIPTS_DIR/generate_inventory.py" >/dev/null 2>&1 || log "  ${YELLOW}⚠${RESET} generate_inventory.py failed"
+    git add -A knowledge/Dev_Notebook/"${DATE}_promotion_journal.md" knowledge/blueprints/generated 2>/dev/null || true
 
     # Check if there's anything to commit
     if git diff --cached --quiet 2>/dev/null; then

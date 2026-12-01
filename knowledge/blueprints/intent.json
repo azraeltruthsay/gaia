@@ -1,0 +1,69 @@
+{
+ "_about": "What code can't say about each service: its role and purpose. Everything else a service is (routes, calls, ports, env, volumes, secrets, health) is generated from the code and compose into generated/ by scripts/generate_inventory.py. This file is hand-kept on purpose; keep it to role and purpose (rdq1, 2026-12-01).",
+ "services": {
+  "dozzle": {
+   "role": "The X-Ray",
+   "purpose": "real-time Docker log viewer"
+  },
+  "elasticsearch": {
+   "role": "Log store",
+   "purpose": "indexes service logs for Kibana (ELK)"
+  },
+  "filebeat": {
+   "role": "Log shipper",
+   "purpose": "tails container logs into Logstash (ELK)"
+  },
+  "gaia-audio": {
+   "role": "The Ears & Mouth",
+   "purpose": "STT, TTS"
+  },
+  "gaia-core": {
+   "role": "The Brain",
+   "purpose": "cognitive loop, LLM routing, reasoning + embedded Core GPU inference"
+  },
+  "gaia-doctor": {
+   "role": "The Immune System",
+   "purpose": "persistent HA watchdog (stdlib only)"
+  },
+  "gaia-mcp": {
+   "role": "The Hands",
+   "purpose": "sandboxed tool execution (JSON-RPC 2.0)"
+  },
+  "gaia-monkey": {
+   "role": "The Chaos Agent",
+   "purpose": "adversarial testing, serenity tracking"
+  },
+  "gaia-orchestrator": {
+   "role": "The Coordinator",
+   "purpose": "GPU lifecycle gearbox, consciousness matrix, handoff"
+  },
+  "gaia-prime": {
+   "role": "The Voice",
+   "purpose": "GAIA Engine inference (CPU/GGUF default, GPU when FOCUSING, LoRA-enabled)"
+  },
+  "gaia-study": {
+   "role": "The Subconscious",
+   "purpose": "QLoRA subprocess training, vector indexing"
+  },
+  "gaia-translate": {
+   "role": "The Tongue",
+   "purpose": "multi-language translation (LibreTranslate)"
+  },
+  "gaia-web": {
+   "role": "The Face",
+   "purpose": "dashboard, API gateway, Discord bridge"
+  },
+  "gaia-wiki": {
+   "role": "The Library",
+   "purpose": "MkDocs developer documentation"
+  },
+  "kibana": {
+   "role": "Log viewer",
+   "purpose": "searches and charts service logs (ELK)"
+  },
+  "logstash": {
+   "role": "Log pipeline",
+   "purpose": "ships service logs into Elasticsearch (ELK)"
+  }
+ }
+}

@@ -385,8 +385,9 @@ RECITABLE_DOCUMENTS: Dict[str, Dict[str, Any]] = {
     },
     "core_blueprint": {
         "keywords": ["core blueprint", "gaia core blueprint", "your blueprint", "your core blueprint"],
-        "path": "knowledge/blueprints/GAIA_CORE.md",
-        "title": "The GAIA Core Blueprint",
+        # rdq1: GAIA_CORE.md (a stale hand-kept copy) is archived
+        "path": "knowledge/blueprints/COGNITIVE_ARCHITECTURE.md",
+        "title": "The GAIA Cognitive Architecture",
     },
 }
 

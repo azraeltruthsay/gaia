@@ -9,11 +9,12 @@ You operate in collaboration with the Advisor (Gemini). Gemini performs global c
 
 ## 🛡️ 2. Contract-Grounded Execution Protocol (CGEP)
 To protect against Advisor errors or environment drift, you MUST validate all proposed changes against the system's static specifications before writing code:
-- **Rule:** Read the listed **Authoritative Specifications** (service contracts and blueprints) in the Context Brief before starting implementation.
-  - Contracts are in `contracts/services/<service>.yaml`.
-  - Blueprints are in `knowledge/blueprints/GAIA_<SERVICE>.md` (or similar).
-- **Validation Gate:** Cross-reference the Advisor's proposed routes, ports, environment variables, payload schemas, and volumes against the YAML contract.
-- **Resolution:** If a discrepancy exists, **the contract is the absolute source of truth**. Correct the Advisor's plan locally to match the contract spec before writing code.
+- **Rule:** Read the listed **Authoritative Specifications** in the Context Brief before starting implementation.
+  - Each service's routes, calls, ports, environment, volumes, secrets and health check are in `knowledge/blueprints/generated/<service>.md` (and `inventory.json`), generated from the code and compose by `scripts/generate_inventory.py`. Run it first if the code changed.
+  - Design narratives are in `knowledge/blueprints/*.md`; role and purpose per service in `knowledge/blueprints/intent.json`. Payload schemas are in `contracts/schemas/`.
+  - The old hand-kept contracts (`contracts/services/`, `GAIA_<SERVICE>.md`) drifted and are archived (2026-12-01); don't use them.
+- **Validation Gate:** Cross-reference the Advisor's proposed routes, ports, environment variables, payload schemas, and volumes against the generated pages.
+- **Resolution:** If a discrepancy exists, **the code is the source of truth**, and the generated pages show what it says. Correct the Advisor's plan locally to match before writing code.
 
 ---
 

@@ -52,8 +52,8 @@ class TestRegistration:
         ids = {t.task_id for t in scheduler._tasks}
         expected_subset = {
             "auto_as_built_update", "conversation_curation", "samvega_introspection",
-            "blueprint_validation", "code_evolution", "promotion_readiness",
-            "initiative_cycle", "code_review", "knowledge_research",
+            "blueprint_validation", "code_evolution",
+            "initiative_cycle", "knowledge_research",
             "wiki_doc_regen", "adversarial_resilience_drill",
         }
         assert expected_subset.issubset(ids)
@@ -372,176 +372,13 @@ class TestBlueprintValidation:
         task = next(t for t in scheduler._tasks if t.task_id == "blueprint_validation")
         assert task.priority == 3
 
-    def test_extract_enums(self, tmp_path):
-        """Extract enum members from a source file."""
-        source = tmp_path / "states.py"
-        source.write_text(
-            "from enum import Enum\n\n"
-            "class GaiaState(str, Enum):\n"
-            "    ACTIVE = 'active'\n"
-            "    DROWSY = 'drowsy'\n"
-            "    ASLEEP = 'asleep'\n"
-        )
-        facts = SleepTaskScheduler._extract_facts(
-            ["states.py"], [tmp_path],
-        )
-        assert "GaiaState.ACTIVE" in facts["enums"]
-        assert "GaiaState.DROWSY" in facts["enums"]
-        assert "GaiaState.ASLEEP" in facts["enums"]
-
-    def test_extract_endpoints(self, tmp_path):
-        """Extract router endpoints from a source file."""
-        source = tmp_path / "endpoints.py"
-        source.write_text(
-            'from fastapi import APIRouter\n'
-            'router = APIRouter(prefix="/sleep")\n\n'
-            '@router.post("/wake")\n'
-            'async def wake(): pass\n\n'
-            '@router.get("/status")\n'
-            'async def status(): pass\n'
-        )
-        facts = SleepTaskScheduler._extract_facts(
-            ["endpoints.py"], [tmp_path],
-        )
-        assert "POST /wake" in facts["endpoints"]
-        assert "GET /status" in facts["endpoints"]
-
-    def test_extract_constants(self, tmp_path):
-        """Extract top-level UPPER_CASE constants."""
-        source = tmp_path / "consts.py"
-        source.write_text(
-            'CANNED_DREAMING = "I am studying"\n'
-            'CANNED_DISTRACTED = "I am busy"\n'
-            'some_var = 123\n'
-        )
-        facts = SleepTaskScheduler._extract_facts(
-            ["consts.py"], [tmp_path],
-        )
-        assert "CANNED_DREAMING" in facts["constants"]
-        assert "CANNED_DISTRACTED" in facts["constants"]
-        # lowercase should NOT be extracted
-        assert "some_var" not in facts["constants"]
-
-    def test_detects_stale_enum(self, tmp_path):
-        """A blueprint missing a known enum value should be flagged."""
-        # Source has ACTIVE, DROWSY, ASLEEP
-        source = tmp_path / "states.py"
-        source.write_text(
-            "from enum import Enum\n\n"
-            "class GaiaState(str, Enum):\n"
-            "    ACTIVE = 'active'\n"
-            "    DROWSY = 'drowsy'\n"
-            "    ASLEEP = 'asleep'\n"
-        )
-        # Blueprint only mentions ACTIVE — missing DROWSY and ASLEEP
-        bp_text = "# Blueprint\nGaiaState has ACTIVE state.\n"
-
-        facts = SleepTaskScheduler._extract_facts(["states.py"], [tmp_path])
-        missing = SleepTaskScheduler._check_facts(facts, bp_text)
-
-        assert any("DROWSY" in m for m in missing)
-        assert any("ASLEEP" in m for m in missing)
-        assert not any("ACTIVE" in m for m in missing)
-
-    def test_append_update_notes(self, tmp_path):
-        """_append_update_notes should add a timestamped section."""
-        bp_path = tmp_path / "TEST_BP.md"
-        bp_path.write_text("# Test Blueprint\n\nSome content.\n")
-
-        SleepTaskScheduler._append_update_notes(
-            bp_path,
-            bp_path.read_text(),
-            ["enum:GaiaState.MISSING", "constant:NEW_CONST"],
-        )
-
-        updated = bp_path.read_text()
-        assert "## Recent Implementation Updates" in updated
-        assert "`enum:GaiaState.MISSING`" in updated
-        assert "`constant:NEW_CONST`" in updated
-        assert "blueprint_validation sleep task" in updated
-
-    def test_no_false_positives_when_current(self, tmp_path):
-        """A blueprint mentioning all facts should produce no mismatches."""
-        source = tmp_path / "states.py"
-        source.write_text(
-            "from enum import Enum\n\n"
-            "class GaiaState(str, Enum):\n"
-            "    ACTIVE = 'active'\n"
-        )
-        bp_text = "# Blueprint\nThe GaiaState enum includes ACTIVE.\n"
-
-        facts = SleepTaskScheduler._extract_facts(["states.py"], [tmp_path])
-        missing = SleepTaskScheduler._check_facts(facts, bp_text)
-
-        assert missing == []
+    def test_retired_tasks_are_gone(self, scheduler):
+        """rdq1: promotion_readiness and code_review checked hand-kept
+        blueprints; blueprints are generated now."""
+        ids = {t.task_id for t in scheduler._tasks}
+        assert not ids & {"promotion_readiness", "code_review"}
 
 
-# ------------------------------------------------------------------
-# Wiki Doc Regen
-# ------------------------------------------------------------------
-
-
-SAMPLE_BLUEPRINT_YAML = """\
-id: test-svc
-version: "0.1"
-role: "The Tester"
-service_status: live
-
-runtime:
-  port: 9999
-  base_image: python:3.11-slim
-  gpu: false
-  startup_cmd: "python -m test_svc"
-  health_check: "curl -f http://localhost:9999"
-  dockerfile: test-svc/Dockerfile
-
-interfaces:
-  - id: hello
-    direction: inbound
-    description: "A greeting endpoint."
-    status: active
-    transport:
-      type: http_rest
-      path: /hello
-      method: GET
-
-  - id: notify_peer
-    direction: outbound
-    description: "Notify a peer service."
-    status: active
-    transport:
-      type: http_rest
-      path: /notify
-      method: POST
-      target_service: peer-svc
-
-dependencies:
-  services:
-    - id: peer-svc
-      role: notification
-      required: false
-      fallback: null
-  volumes:
-    - name: data-vol
-      access: rw
-      purpose: "Persistent data"
-      mount_path: /data
-  external_apis: []
-
-failure_modes:
-  - condition: "Peer unavailable"
-    response: "Notification skipped gracefully"
-    severity: degraded
-    auto_recovers: true
-
-intent:
-  purpose: "A test service for unit testing wiki doc regen."
-  design_decisions:
-    - "Keep it simple"
-    - "No GPU required"
-  open_questions:
-    - "Is this enough?"
-"""
 
 
 class TestWikiDocRegen:
@@ -555,212 +392,32 @@ class TestWikiDocRegen:
         assert task.task_type == "DOC_GENERATION"
         assert task.interruptible is True
 
-    def test_render_service_wiki_page_sections(self):
-        """Rendered page should contain all expected section headers."""
-        import yaml
-
-        data = yaml.safe_load(SAMPLE_BLUEPRINT_YAML)
-        page = SleepTaskScheduler._render_service_wiki_page("test-svc", data)
-
-        assert "# test-svc" in page
-        assert "**Role:** The Tester" in page
-        assert "## Purpose" in page
-        assert "## Design Decisions" in page
-        assert "## Runtime" in page
-        assert "## Inbound Endpoints" in page
-        assert "## Outbound Connections" in page
-        assert "## Service Dependencies" in page
-        assert "## Volume Mounts" in page
-        assert "## Failure Modes" in page
-        assert "Auto-generated from" in page
-
-    def test_render_service_wiki_page_endpoint_data(self):
-        """Endpoint tables should contain actual data from the blueprint."""
-        import yaml
-
-        data = yaml.safe_load(SAMPLE_BLUEPRINT_YAML)
-        page = SleepTaskScheduler._render_service_wiki_page("test-svc", data)
-
-        # Inbound
-        assert "`/hello`" in page
-        assert "GET" in page
-        assert "A greeting endpoint." in page
-
-        # Outbound
-        assert "notify_peer" in page
-        assert "http_rest" in page
-
-    def test_render_service_wiki_page_failure_admonitions(self):
-        """Failure modes should render as MkDocs admonitions."""
-        import yaml
-
-        data = yaml.safe_load(SAMPLE_BLUEPRINT_YAML)
-        page = SleepTaskScheduler._render_service_wiki_page("test-svc", data)
-
-        assert '!!! warning "Peer unavailable"' in page
-        assert "**Severity:** degraded" in page
-
-    def test_render_wiki_index(self):
-        """Index page should have a table with service links."""
-        rows = [
-            {"service_id": "svc-a", "role": "Role A", "port": 1111, "gpu": False, "status": "live"},
-            {"service_id": "svc-b", "role": "Role B", "port": 2222, "gpu": True, "status": "candidate"},
-        ]
-        index = SleepTaskScheduler._render_wiki_index(rows)
-
-        assert "# Auto-Generated Service Map" in index
-        assert "[svc-a](svc-a.md)" in index
-        assert "[svc-b](svc-b.md)" in index
-        assert "Role A" in index
-        assert "Role B" in index
-
-    def test_index_row_from_data(self):
-        """_index_row_from_data extracts the correct fields."""
-        import yaml
-
-        data = yaml.safe_load(SAMPLE_BLUEPRINT_YAML)
-        row = SleepTaskScheduler._index_row_from_data("test-svc", data)
-
-        assert row["service_id"] == "test-svc"
-        assert row["role"] == "The Tester"
-        assert row["port"] == 9999
-        assert row["gpu"] is False
-        assert row["status"] == "live"
-
-    def test_atomic_write_no_residue(self, tmp_path):
-        """_atomic_write should leave no .tmp file on success."""
-        target = tmp_path / "output.md"
-        SleepTaskScheduler._atomic_write(target, "hello world")
-
-        assert target.read_text() == "hello world"
-        assert not (tmp_path / "output.tmp").exists()
-
     def test_atomic_write_content_correct(self, tmp_path):
-        """Written content should match input exactly."""
-        target = tmp_path / "test.md"
-        content = "# Header\n\nSome **bold** content.\n"
-        SleepTaskScheduler._atomic_write(target, content)
-        assert target.read_text(encoding="utf-8") == content
+        target = tmp_path / "x.md"
+        SleepTaskScheduler._atomic_write(target, "hello")
+        assert target.read_text() == "hello"
+        assert not (tmp_path / "x.tmp").exists()
 
-    def test_malformed_yaml_skipped(self, tmp_path):
-        """Malformed YAML files should be skipped without crashing."""
-        bp_dir = tmp_path / "blueprints"
-        bp_dir.mkdir()
-        out_dir = tmp_path / "wiki_auto"
-        out_dir.mkdir()
-
-        bad_file = bp_dir / "broken.yaml"
-        bad_file.write_text("{{{{invalid yaml: [[[")
-
-        # Patch paths and run handler
+    def test_publishes_generated_pages(self, tmp_path):
+        """rdq1: the wiki shows the generated pages; README becomes the index;
+        pages of services that are gone are removed; unchanged ones are kept."""
+        gen = tmp_path / "blueprints" / "generated"
+        gen.mkdir(parents=True)
+        (gen / "gaia-core.md").write_text("# gaia-core\n")
+        (gen / "README.md").write_text("# index\n")
+        out = tmp_path / "wiki_auto"
+        out.mkdir()
+        (out / "gaia-nano.md").write_text("old")
         scheduler = SleepTaskScheduler.__new__(SleepTaskScheduler)
-        scheduler.config = FakeConfig()
-        scheduler.model_pool = None
-        scheduler.agent_core = None
-        scheduler._timeline = None
-        scheduler._tasks = []
-
-        with patch.object(
-            SleepTaskScheduler, "_BLUEPRINTS_DIR", str(bp_dir)
-        ), patch.object(
-            SleepTaskScheduler, "_WIKI_AUTO_DIR", str(out_dir)
-        ), patch.object(
-            SleepTaskScheduler, "_REGEN_MANIFEST", str(out_dir / "_manifest.json")
-        ):
-            # Should not raise
+        with patch.object(SleepTaskScheduler, "_BLUEPRINTS_DIR", str(tmp_path / "blueprints")), \
+             patch.object(SleepTaskScheduler, "_WIKI_AUTO_DIR", str(out)):
             scheduler._run_wiki_doc_regen()
-
-        # No output file for the broken blueprint
-        assert not (out_dir / "broken.md").exists()
-
-    def test_full_regen_cycle(self, tmp_path):
-        """End-to-end: YAML blueprint → markdown page + index."""
-
-        bp_dir = tmp_path / "blueprints"
-        bp_dir.mkdir()
-        out_dir = tmp_path / "wiki_auto"
-        out_dir.mkdir()
-
-        # Write a valid blueprint
-        (bp_dir / "test-svc.yaml").write_text(SAMPLE_BLUEPRINT_YAML)
-
-        scheduler = SleepTaskScheduler.__new__(SleepTaskScheduler)
-        scheduler.config = FakeConfig()
-        scheduler.model_pool = None
-        scheduler.agent_core = None
-        scheduler._timeline = None
-        scheduler._tasks = []
-
-        with patch.object(
-            SleepTaskScheduler, "_BLUEPRINTS_DIR", str(bp_dir)
-        ), patch.object(
-            SleepTaskScheduler, "_WIKI_AUTO_DIR", str(out_dir)
-        ), patch.object(
-            SleepTaskScheduler, "_REGEN_MANIFEST", str(out_dir / "_manifest.json")
-        ):
+            assert (out / "gaia-core.md").read_text() == "# gaia-core\n"
+            assert (out / "index.md").read_text() == "# index\n"
+            assert not (out / "gaia-nano.md").exists()
+            before = (out / "gaia-core.md").stat().st_mtime_ns
             scheduler._run_wiki_doc_regen()
-
-        # Service page generated
-        svc_page = out_dir / "test-svc.md"
-        assert svc_page.exists()
-        content = svc_page.read_text()
-        assert "# test-svc" in content
-
-        # Index page generated
-        index_page = out_dir / "index.md"
-        assert index_page.exists()
-        assert "test-svc" in index_page.read_text()
-
-        # Manifest written
-        manifest_path = out_dir / "_manifest.json"
-        assert manifest_path.exists()
-
-    def test_incremental_skip(self, tmp_path):
-        """Second run with unchanged blueprints should skip regeneration."""
-
-        bp_dir = tmp_path / "blueprints"
-        bp_dir.mkdir()
-        out_dir = tmp_path / "wiki_auto"
-        out_dir.mkdir()
-
-        bp_file = bp_dir / "test-svc.yaml"
-        bp_file.write_text(SAMPLE_BLUEPRINT_YAML)
-
-        scheduler = SleepTaskScheduler.__new__(SleepTaskScheduler)
-        scheduler.config = FakeConfig()
-        scheduler.model_pool = None
-        scheduler.agent_core = None
-        scheduler._timeline = None
-        scheduler._tasks = []
-
-        patches = [
-            patch.object(SleepTaskScheduler, "_BLUEPRINTS_DIR", str(bp_dir)),
-            patch.object(SleepTaskScheduler, "_WIKI_AUTO_DIR", str(out_dir)),
-            patch.object(SleepTaskScheduler, "_REGEN_MANIFEST", str(out_dir / "_manifest.json")),
-        ]
-        for p in patches:
-            p.start()
-
-        try:
-            # First run — generates files
-            scheduler._run_wiki_doc_regen()
-            first_content = (out_dir / "test-svc.md").read_text()
-
-            # Second run — should skip (same mtime)
-            scheduler._run_wiki_doc_regen()
-            second_content = (out_dir / "test-svc.md").read_text()
-
-            # Content unchanged (timestamp embedded, but file not rewritten)
-            assert first_content == second_content
-        finally:
-            for p in patches:
-                p.stop()
-
-
-# ------------------------------------------------------------------
-# P2 hot-task starvation fix (GAIA_Project-o9dh)
-# ------------------------------------------------------------------
-
+            assert (out / "gaia-core.md").stat().st_mtime_ns == before
 
 class TestP2StarvationFix:
     """samvega_introspection/samvega_kv_fold/tier5_training (P2) had no
@@ -809,9 +466,7 @@ class TestP2StarvationFix:
     def test_codemind_cycle_specifically_can_win(self, scheduler):
         """9ar0's new capability_gap skill-drafting path lives in
         codemind_cycle (P4) — must be reachable. Cool every other task
-        (including its P4 sibling code_review, which wins the priority
-        tie by registration order when both are equally eligible) so
-        codemind_cycle is the only one left eligible."""
+        so codemind_cycle is the only one left eligible."""
         now = datetime.now(timezone.utc)
         for task in scheduler._tasks:
             if task.task_id != "codemind_cycle":

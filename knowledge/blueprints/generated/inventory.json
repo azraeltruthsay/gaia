@@ -1225,6 +1225,8 @@
    "ports": [
     8080
    ],
+   "purpose": "real-time Docker log viewer",
+   "role": "The X-Ray",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -1249,6 +1251,8 @@
    "ports": [
     9200
    ],
+   "purpose": "indexes service logs for Kibana (ELK)",
+   "role": "Log store",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -1274,6 +1278,8 @@
    "image": "docker.elastic.co/beats/filebeat:8.17.0",
    "libraries": [],
    "ports": [],
+   "purpose": "tails container logs into Logstash (ELK)",
+   "role": "Log shipper",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -1400,6 +1406,8 @@
    "ports": [
     8080
    ],
+   "purpose": "STT, TTS",
+   "role": "The Ears & Mouth",
    "routes": [
     {
      "handler": "analyze_audio",
@@ -3634,6 +3642,8 @@
    "ports": [
     6415
    ],
+   "purpose": "cognitive loop, LLM routing, reasoning + embedded Core GPU inference",
+   "role": "The Brain",
    "routes": [
     {
      "handler": "root",
@@ -4944,6 +4954,8 @@
    "ports": [
     6419
    ],
+   "purpose": "persistent HA watchdog (stdlib only)",
+   "role": "The Immune System",
    "routes": [
     {
      "handler": "do_GET",
@@ -5529,6 +5541,8 @@
    "ports": [
     8765
    ],
+   "purpose": "sandboxed tool execution (JSON-RPC 2.0)",
+   "role": "The Hands",
    "routes": [
     {
      "handler": "read_root",
@@ -5796,6 +5810,8 @@
    "ports": [
     6420
    ],
+   "purpose": "adversarial testing, serenity tracking",
+   "role": "The Chaos Agent",
    "routes": [
     {
      "handler": "chaos_code",
@@ -6385,6 +6401,8 @@
    "ports": [
     6410
    ],
+   "purpose": "GPU lifecycle gearbox, consciousness matrix, handoff",
+   "role": "The Coordinator",
    "routes": [
     {
      "handler": "root",
@@ -7054,6 +7072,8 @@
    "ports": [
     7777
    ],
+   "purpose": "GAIA Engine inference (CPU/GGUF default, GPU when FOCUSING, LoRA-enabled)",
+   "role": "The Voice",
    "routes": [
     {
      "handler": "do_POST",
@@ -7939,6 +7959,8 @@
    "ports": [
     8766
    ],
+   "purpose": "QLoRA subprocess training, vector indexing",
+   "role": "The Subconscious",
    "routes": [
     {
      "handler": "adapter_list",
@@ -8310,6 +8332,8 @@
    "ports": [
     5000
    ],
+   "purpose": "multi-language translation (LibreTranslate)",
+   "role": "The Tongue",
    "routes": [],
    "secrets": [],
    "volumes": []
@@ -8776,6 +8800,8 @@
    "ports": [
     6414
    ],
+   "purpose": "dashboard, API gateway, Discord bridge",
+   "role": "The Face",
    "routes": [
     {
      "handler": "root",
@@ -9930,6 +9956,8 @@
    "image": "localhost:5000/gaia-wiki:local",
    "libraries": [],
    "ports": [],
+   "purpose": "MkDocs developer documentation",
+   "role": "The Library",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -9981,6 +10009,8 @@
    "ports": [
     5601
    ],
+   "purpose": "searches and charts service logs (ELK)",
+   "role": "Log viewer",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -10005,6 +10035,8 @@
    "ports": [
     5044
    ],
+   "purpose": "ships service logs into Elasticsearch (ELK)",
+   "role": "Log pipeline",
    "routes": [],
    "secrets": [],
    "volumes": [

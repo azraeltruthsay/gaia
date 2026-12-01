@@ -123,9 +123,9 @@ Missing:
 
 1. Restart-manifest contract/schema (`contracts/schemas/`)
 2. gaia-doctor: supervised restart-with-rollback endpoint + deadman timer
-   (`contracts/services/gaia-doctor.yaml`)
+   (gaia-doctor; routes in `generated/gaia-doctor.md`)
 3. gaia-orchestrator: upstream-handoff endpoint for gaia-web
-   (`contracts/services/gaia-orchestrator.yaml`)
+   (gaia-orchestrator; routes in `generated/gaia-orchestrator.md`)
 4. Last-known-good rotation (container/image/SHA bookkeeping)
 
 ## Prerequisite: Candidate Parity (`r67d`)

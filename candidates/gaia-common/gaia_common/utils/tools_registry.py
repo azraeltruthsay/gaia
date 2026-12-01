@@ -831,13 +831,11 @@ TOOLS = {
     },
     # --- Promotion & Blueprint Tools (candidate only) ---
     "generate_blueprint": {
-        "description": "Generate a candidate blueprint YAML for a service from source code analysis. Extracts endpoints, dependencies, failure modes, and runtime config. Use this when a service needs a blueprint for the first time.",
+        "description": "Read a service's blueprint: its role and purpose and the page generated from its code and compose (routes, calls to other services, ports, environment, volumes, secrets, health check).",
         "params": {
             "type": "object",
             "properties": {
-                "service_id": {"type": "string", "description": "Service identifier (e.g. 'gaia-audio')."},
-                "source_dir": {"type": "string", "description": "Path to the service's Python source directory. Auto-detected if omitted."},
-                "role_hint": {"type": "string", "description": "Optional human-readable role (e.g. 'The Ears & Mouth')."}
+                "service_id": {"type": "string", "description": "Service identifier (e.g. 'gaia-audio')."}
             },
             "required": ["service_id"]
         }

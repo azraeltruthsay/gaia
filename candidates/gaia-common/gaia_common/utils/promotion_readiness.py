@@ -228,31 +228,22 @@ def _check_candidate_dir(service_id: str, root: Path) -> ReadinessCheck:
 
 
 def _check_blueprint_exists(service_id: str, root: Path) -> ReadinessCheck:
-    """Check that a blueprint exists (candidate or live)."""
-    candidate_bp = root / "knowledge" / "blueprints" / "candidates" / f"{service_id}.yaml"
-    live_bp = root / "knowledge" / "blueprints" / f"{service_id}.yaml"
-
-    if candidate_bp.exists():
-        return ReadinessCheck(
-            name="blueprint_exists",
-            status="pass",
-            detail=f"Candidate blueprint found at {candidate_bp.name}",
-            blocking=False,
-        )
-    elif live_bp.exists():
-        return ReadinessCheck(
-            name="blueprint_exists",
-            status="pass",
-            detail=f"Live blueprint found at {live_bp.name}",
-            blocking=False,
-        )
-    else:
-        return ReadinessCheck(
-            name="blueprint_exists",
-            status="warn",
-            detail="No blueprint found. Generate one with blueprint_generator before promotion.",
-            blocking=False,
-        )
+    """The service is in the generated inventory (rdq1: blueprints are
+    generated from the code and compose; there are no hand-kept YAMLs)."""
+    try:
+        from gaia_common.utils.blueprint_io import load_blueprint
+        bp = load_blueprint(service_id)
+    except Exception as exc:
+        return ReadinessCheck(name="blueprint_exists", status="warn",
+                              detail=f"Could not read the generated inventory: {exc}", blocking=False)
+    if bp is not None:
+        return ReadinessCheck(name="blueprint_exists", status="pass",
+                              detail="In the generated inventory", blocking=False)
+    return ReadinessCheck(
+        name="blueprint_exists", status="warn",
+        detail="Not in the generated inventory: add the service to compose and run "
+               "scripts/generate_inventory.py.",
+        blocking=False)
 
 
 def _check_blueprint_validates(service_id: str) -> ReadinessCheck:

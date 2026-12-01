@@ -6,7 +6,7 @@ gaia-engine is a **standalone library** (not a containerized service). It is GAI
 
 - **Local path**: `/gaia/GAIA_Project/gaia-engine/`
 - **Remote repo**: `github.com/azraeltruthsay/gaia-engine` (separate from the monorepo)
-- **Contract**: `/gaia/GAIA_Project/contracts/services/gaia-engine.yaml`
+- **HTTP routes**: generated into `/gaia/GAIA_Project/knowledge/blueprints/generated/gaia-prime.md` (the engine serves Prime's API); run `scripts/generate_inventory.py` after changing them
 
 ## File Structure
 
@@ -67,7 +67,7 @@ gaia-engine/gaia_engine/
    ```
 5. **If the public API surface changed**, update these in the monorepo:
    - **Backward-compat shim**: `/gaia/GAIA_Project/gaia-common/gaia_common/engine/__init__.py`
-   - **Contract YAML**: `/gaia/GAIA_Project/contracts/services/gaia-engine.yaml`
+   - **Generated inventory**: run `python3 scripts/generate_inventory.py` (Prime's routes come from the engine)
    - Commit those changes in the monorepo separately
 
 ## Important Rules

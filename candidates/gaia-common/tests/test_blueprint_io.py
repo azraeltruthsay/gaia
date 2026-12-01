@@ -84,170 +84,71 @@ def bp_root(tmp_path, monkeypatch):
     return tmp_path
 
 
-# ── Load / Save round-trip ──────────────────────────────────────────────────
+# ── Generated blueprints (rdq1) ─────────────────────────────────────────────
+
+INVENTORY = {
+    "services": {
+        "svc-a": {"role": "The Caller", "purpose": "calls b", "image": "a:1", "_port": 7000,
+                  "code": ["svc-a"], "volumes": [{"target": "/shared", "source": "gaia-shared", "mode": "rw"}],
+                  "routes": [{"method": "get", "path": "/health", "handler": "health"}]},
+        "svc-b": {"role": "", "purpose": "", "image": "", "_port": 7001, "code": [], "volumes": [],
+                  "routes": [{"method": "post", "path": "/items/{item_id}", "handler": "put_item"},
+                             {"method": "get", "path": "/health", "handler": "health"}]},
+    },
+    "calls": [
+        {"from": "svc-a", "to": "svc-b", "path": "/items/{}", "where": "svc-a/x.py", "exists": True},
+        {"from": "svc-a", "to": "svc-b", "path": "/gone", "where": "svc-a/x.py", "exists": False},
+    ],
+    "health": {"svc-a": {"url": "http://svc-a:7000/health", "candidate": False}},
+}
 
 
-class TestLoadSave:
-    def test_save_and_load_candidate(self, bp_root):
-        bp = _minimal_blueprint()
-        path = save_blueprint(bp, candidate=True)
-        assert path.exists()
-        assert "candidates" in str(path)
-
-        loaded = load_blueprint("gaia-test", candidate=True)
-        assert loaded is not None
-        assert loaded.id == "gaia-test"
-        assert loaded.version == "0.1"
-
-    def test_save_generates_markdown(self, bp_root):
-        bp = _minimal_blueprint()
-        save_blueprint(bp, candidate=True)
-        md_path = bp_root / "candidates" / "gaia-test.md"
-        assert md_path.exists()
-        content = md_path.read_text()
-        assert "gaia-test" in content
-        assert "Test Service" in content
-
-    def test_load_nonexistent_returns_none(self, bp_root):
-        result = load_blueprint("nonexistent", candidate=True)
-        assert result is None
-
-    def test_load_corrupt_raises(self, bp_root):
-        bad_path = bp_root / "candidates" / "bad.yaml"
-        bad_path.write_text("id: 123\nnot_a_field: true\n")
-        with pytest.raises(ValueError, match="failed validation"):
-            load_blueprint("bad", candidate=True)
-
-    def test_round_trip_preserves_interfaces(self, bp_root):
-        bp = _minimal_blueprint(interfaces=[
-            _http_interface("h", InterfaceDirection.INBOUND, "/health", "GET"),
-            _http_interface("pp", InterfaceDirection.INBOUND, "/process_packet", "POST"),
-        ])
-        save_blueprint(bp, candidate=True)
-        loaded = load_blueprint("gaia-test", candidate=True)
-        assert len(loaded.interfaces) == 2
-        assert loaded.interfaces[0].id == "h"
-
-    def test_save_live_requires_live_status(self, bp_root):
-        bp = _minimal_blueprint()  # status=CANDIDATE
-        with pytest.raises(ValueError, match="non-LIVE"):
-            save_blueprint(bp, candidate=False)
-
-    def test_save_live_downgrades_if_candidate_dir(self, bp_root):
-        bp = _minimal_blueprint(meta=_minimal_meta(status=BlueprintStatus.LIVE))
-        save_blueprint(bp, candidate=True)
-        loaded = load_blueprint("gaia-test", candidate=True)
-        # Should have been downgraded to CANDIDATE
-        assert loaded.meta.status == BlueprintStatus.CANDIDATE
+@pytest.fixture
+def generated(bp_root):
+    import json
+    (bp_root / "generated").mkdir()
+    (bp_root / "generated" / "inventory.json").write_text(json.dumps(INVENTORY))
+    return bp_root
 
 
-class TestLoadAll:
-    def test_load_all_live(self, bp_root):
-        bp1 = _minimal_blueprint(id="svc-a", meta=_minimal_meta(status=BlueprintStatus.LIVE))
-        bp2 = _minimal_blueprint(id="svc-b", meta=_minimal_meta(status=BlueprintStatus.LIVE))
-        save_blueprint(bp1, candidate=False)
-        save_blueprint(bp2, candidate=False)
-        all_live = load_all_live_blueprints()
-        assert "svc-a" in all_live
-        assert "svc-b" in all_live
+class TestGeneratedBlueprints:
+    def test_built_from_inventory(self, generated):
+        bp = load_blueprint("svc-a")
+        assert bp.role == "The Caller" and bp.intent.purpose == "calls b"
+        assert bp.runtime.port == 7000 and bp.runtime.health_check == "http://svc-a:7000/health"
+        assert [d.id for d in bp.dependencies.services] == ["svc-b"]
+        assert bp.dependencies.volumes[0].access == VolumeAccess.RW
+        assert bp.meta.status == BlueprintStatus.LIVE and not bp.meta.genesis
 
-    def test_load_all_candidates(self, bp_root):
-        bp = _minimal_blueprint(id="svc-c")
-        save_blueprint(bp, candidate=True)
-        all_cand = load_all_candidate_blueprints()
-        assert "svc-c" in all_cand
+    def test_role_defaults_to_the_id(self, generated):
+        assert load_blueprint("svc-b").role == "svc-b"
 
-    def test_load_all_candidates_empty_dir(self, bp_root):
-        result = load_all_candidate_blueprints()
-        assert result == {}
+    def test_unknown_service_is_none(self, generated):
+        assert load_blueprint("nope") is None
 
+    def test_no_inventory_is_empty(self, bp_root):
+        assert load_blueprint("svc-a") is None
+        assert load_all_live_blueprints() == {}
 
-# ── Validate ─────────────────────────────────────────────────────────────────
+    def test_call_to_missing_route_is_deprecated(self, generated):
+        out = {i.id: i for i in load_blueprint("svc-a").outbound_interfaces()}
+        assert out["out:svc-b /gone"].status.value == "deprecated"
 
+    def test_path_params_match_into_an_edge(self, generated):
+        topo = derive_graph_topology(load_all_live_blueprints())
+        assert any(e.from_service == "svc-a" and e.to_service == "svc-b"
+                   and e.interface_id_to == "in:POST /items/{item_id}" for e in topo.edges)
 
-class TestValidate:
-    def test_valid_candidate(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint(
-            interfaces=[_http_interface("h", InterfaceDirection.INBOUND, "/health")],
-            intent=Intent(purpose="Test service"),
-        )
-        save_blueprint(bp, candidate=True)
-        result = validate_candidate_blueprint("gaia-test")
-        assert result.passed
+    def test_one_description_no_candidates(self, generated):
+        assert load_all_candidate_blueprints() == {}
+        assert load_blueprint("svc-a", candidate=True).id == "svc-a"
 
-    def test_missing_candidate(self, bp_root):
-        result = validate_candidate_blueprint("missing")
-        assert not result.passed
-        assert any("No candidate" in e for e in result.errors)
-
-    def test_no_interfaces_warns(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint(interfaces=[])
-        save_blueprint(bp, candidate=True)
-        result = validate_candidate_blueprint("gaia-test")
-        assert result.passed  # warning, not error
-        assert any("island" in w for w in result.warnings)
-
-    def test_missing_intent_warns(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint()
-        save_blueprint(bp, candidate=True)
-        result = validate_candidate_blueprint("gaia-test")
-        assert any("intent" in w.lower() for w in result.warnings)
-
-    def test_id_mismatch_errors(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint(id="wrong-id")
-        # Save under a different filename
-        path = bp_root / "candidates" / "gaia-test.yaml"
-        with path.open("w") as f:
-            yaml.dump(bp.model_dump(mode="json"), f, default_flow_style=False)
-        result = validate_candidate_blueprint("gaia-test")
-        assert not result.passed
-        assert any("does not match" in e for e in result.errors)
-
-
-# ── Promote ──────────────────────────────────────────────────────────────────
-
-
-class TestPromote:
-    def test_bootstrap_promote(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint(
-            interfaces=[_http_interface("h", InterfaceDirection.INBOUND, "/health")],
-            intent=Intent(purpose="Test"),
-        )
-        save_blueprint(bp, candidate=True)
-
-        promoted = promote_blueprint("gaia-test", bootstrap=True)
-        assert promoted.meta.status == BlueprintStatus.LIVE
-        assert promoted.meta.promoted_at is not None
-
-        # Verify live file exists
-        live = load_blueprint("gaia-test", candidate=False)
-        assert live is not None
-        assert live.meta.status == BlueprintStatus.LIVE
-
-    def test_bootstrap_no_candidate_raises(self, bp_root):
-        with pytest.raises(FileNotFoundError, match="No candidate"):
-            promote_blueprint("missing", bootstrap=True)
-
-    def test_bootstrap_invalid_candidate_raises(self, bp_root, monkeypatch):
-        monkeypatch.setenv("GAIA_ROOT", str(bp_root.parent))
-        bp = _minimal_blueprint(id="wrong-id")
-        path = bp_root / "candidates" / "gaia-test.yaml"
-        with path.open("w") as f:
-            yaml.dump(bp.model_dump(mode="json"), f, default_flow_style=False)
-        with pytest.raises(ValueError, match="validation failed"):
-            promote_blueprint("gaia-test", bootstrap=True)
-
-    def test_promote_without_bootstrap_needs_live(self, bp_root):
-        with pytest.raises(FileNotFoundError, match="No live blueprint"):
-            promote_blueprint("gaia-test", bootstrap=False)
-
-
-# ── Divergence score ─────────────────────────────────────────────────────────
+    def test_writes_are_refused(self, generated):
+        from gaia_common.utils.blueprint_io import BlueprintsAreGenerated
+        with pytest.raises(BlueprintsAreGenerated):
+            save_blueprint(load_blueprint("svc-a"))
+        with pytest.raises(BlueprintsAreGenerated):
+            promote_blueprint("svc-a")
 
 
 class TestDivergenceScore:

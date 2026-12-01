@@ -3,21 +3,16 @@ gaia_common/utils/blueprint_io.py
 
 Load, save, validate, and derive topology from BlueprintModel instances.
 
-Writers:    gaia-study (discovery & reflection cycles)
-Readers:    gaia-web (graph API, markdown rendering), promote_candidate.sh
-Gate:       promotion pipeline calls validate_candidate_blueprint() before
-            allowing any candidate → live transition
-
-Directory layout (enforced by this module — never write outside these paths):
-  {BLUEPRINTS_ROOT}/                    ← live blueprints (graph renders from here)
-    {service_id}.yaml
-  {BLUEPRINTS_ROOT}/candidates/         ← candidate blueprints (graph ignores)
-    {service_id}.yaml
+Blueprints are built from the generated inventory (code + compose) and
+knowledge/blueprints/intent.json; nothing writes them at runtime (rdq1).
+Readers: gaia-web (graph API, markdown rendering), code review, CodeMind.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -26,7 +21,17 @@ import yaml
 from pydantic import ValidationError
 
 from gaia_common.models.blueprint import (
+    BlueprintMeta,
     BlueprintModel,
+    Dependencies,
+    GeneratedBy,
+    HttpRestInterface,
+    Intent,
+    Runtime,
+    ServiceDependency,
+    SourceFile,
+    VolumeAccess,
+    VolumeDependency,
     BlueprintStatus,
     ConfidenceLevel,
     GraphEdge,
@@ -40,8 +45,13 @@ from gaia_common.models.blueprint import (
 
 logger = logging.getLogger("GAIA.Blueprint.IO")
 
-# Default root — override via GAIA_BLUEPRINTS_ROOT env var in each service
-_DEFAULT_ROOT = Path("/shared/knowledge/blueprints")
+# Blueprints are generated (rdq1, 2026-12-01). Each BlueprintModel is built
+# from knowledge/blueprints/generated/inventory.json, which
+# scripts/generate_inventory.py writes from the code and compose, plus the
+# role and purpose in knowledge/blueprints/intent.json. The hand-kept
+# per-service YAMLs are archived; nothing writes blueprints at runtime.
+_DEFAULT_ROOT = Path("/knowledge/blueprints")
+_PARAM = re.compile(r"\{[^}]*\}")
 
 
 def _blueprints_root() -> Path:
@@ -50,185 +60,109 @@ def _blueprints_root() -> Path:
     return Path(root)
 
 
-def _live_path(service_id: str) -> Path:
-    return _blueprints_root() / f"{service_id}.yaml"
+def _inventory() -> Dict[str, Any]:
+    path = _blueprints_root() / "generated" / "inventory.json"
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        logger.warning("Blueprint inventory unreadable (%s): %s", path, e)
+        return {}
 
 
-def _candidate_path(service_id: str) -> Path:
-    return _blueprints_root() / "candidates" / f"{service_id}.yaml"
+def _norm(path: str) -> str:
+    return _PARAM.sub("{}", path or "/")
 
 
-def _markdown_path(service_id: str, candidate: bool = False) -> Path:
-    if candidate:
-        return _blueprints_root() / "candidates" / f"{service_id}.md"
-    return _blueprints_root() / f"{service_id}.md"
+def _build(service_id: str, inv: Dict[str, Any]) -> Optional[BlueprintModel]:
+    svc = (inv.get("services") or {}).get(service_id)
+    if svc is None:
+        return None
+    interfaces: List[Interface] = []
+    seen = set()
+    for r in svc.get("routes") or []:
+        method = (r.get("method") or "GET").upper()
+        iid = f"in:{method} {r['path']}"
+        if iid in seen:
+            continue
+        seen.add(iid)
+        interfaces.append(Interface(
+            id=iid, direction=InterfaceDirection.INBOUND,
+            transport=HttpRestInterface(path=_norm(r["path"]), method=method),
+            description=r.get("handler") or r["path"]))
+    deps: Dict[str, ServiceDependency] = {}
+    for c in inv.get("calls") or []:
+        if c.get("from") != service_id:
+            continue
+        iid = f"out:{c['to']} {c['path']}"
+        if iid in seen:
+            continue
+        seen.add(iid)
+        interfaces.append(Interface(
+            id=iid, direction=InterfaceDirection.OUTBOUND,
+            transport=HttpRestInterface(path=_norm(c["path"])),
+            description=f"{c['to']} {c['path']} ({c.get('where', '')})",
+            status=InterfaceStatus.DEPRECATED if c.get("exists") is False else InterfaceStatus.ACTIVE))
+        deps.setdefault(c["to"], ServiceDependency(id=c["to"], role="http"))
+    volumes = [VolumeDependency(name=str(v.get("source") or v.get("target")),
+                                access=VolumeAccess.RO if v.get("mode") == "ro" else VolumeAccess.RW,
+                                mount_path=v.get("target"))
+               for v in svc.get("volumes") or [] if v.get("target")]
+    health = ((inv.get("health") or {}).get(service_id) or {}).get("url")
+    return BlueprintModel(
+        id=service_id, version="generated", role=svc.get("role") or service_id,
+        runtime=Runtime(port=svc.get("_port"), base_image=svc.get("image") or None,
+                        health_check=health, compose_service=service_id),
+        interfaces=interfaces,
+        dependencies=Dependencies(services=list(deps.values()), volumes=volumes),
+        source_files=[SourceFile(path=p, role="other") for p in svc.get("code") or []],
+        intent=Intent(purpose=svc.get("purpose") or "", cognitive_role=svc.get("role") or None),
+        meta=BlueprintMeta(status=BlueprintStatus.LIVE, generated_by=GeneratedBy.DISCOVERY, genesis=False),
+    )
 
 
 # ── Load ──────────────────────────────────────────────────────────────────────
 
 
 def load_blueprint(service_id: str, candidate: bool = False) -> Optional[BlueprintModel]:
-    """
-    Load a blueprint from YAML. Returns None if not found.
-    Validates against BlueprintModel schema on load — corrupt files raise ValueError.
-    """
-    path = _candidate_path(service_id) if candidate else _live_path(service_id)
-    if not path.exists():
-        return None
-    try:
-        with path.open() as f:
-            data = yaml.safe_load(f)
-        return BlueprintModel.model_validate(data)
-    except (yaml.YAMLError, ValidationError) as e:
-        raise ValueError(f"Blueprint {path} failed validation: {e}") from e
+    """The generated blueprint for a service, or None if it isn't in the
+    inventory. There is one description now; ``candidate`` is ignored."""
+    return _build(service_id, _inventory())
 
 
 def load_all_live_blueprints() -> Dict[str, BlueprintModel]:
-    """Load all live blueprints. Skips malformed files with a warning."""
-    root = _blueprints_root()
-    blueprints: Dict[str, BlueprintModel] = {}
-    for yaml_path in root.glob("*.yaml"):
-        service_id = yaml_path.stem
+    inv = _inventory()
+    out: Dict[str, BlueprintModel] = {}
+    for sid in sorted((inv.get("services") or {})):
         try:
-            bp = load_blueprint(service_id, candidate=False)
-            if bp:
-                blueprints[service_id] = bp
-        except ValueError as e:
-            logger.warning("Skipping malformed blueprint %s: %s", service_id, e)
-    return blueprints
+            bp = _build(sid, inv)
+        except ValidationError as e:
+            logger.warning("Skipping blueprint %s: %s", sid, e)
+            continue
+        if bp:
+            out[sid] = bp
+    return out
 
 
 def load_all_candidate_blueprints() -> Dict[str, BlueprintModel]:
-    """Load all candidate blueprints. Skips malformed files with a warning."""
-    candidate_dir = _blueprints_root() / "candidates"
-    blueprints: Dict[str, BlueprintModel] = {}
-    if not candidate_dir.exists():
-        return blueprints
-    for yaml_path in candidate_dir.glob("*.yaml"):
-        service_id = yaml_path.stem
-        try:
-            bp = load_blueprint(service_id, candidate=True)
-            if bp:
-                blueprints[service_id] = bp
-        except ValueError as e:
-            logger.warning("Skipping malformed candidate blueprint %s: %s", service_id, e)
-    return blueprints
+    """No separate candidate blueprints: the code is the description."""
+    return {}
 
 
 # ── Save ──────────────────────────────────────────────────────────────────────
 
 
+class BlueprintsAreGenerated(RuntimeError):
+    pass
+
+
 def save_blueprint(blueprint: BlueprintModel, candidate: bool = True) -> Path:
-    """
-    Persist a blueprint to YAML and regenerate its markdown.
-
-    ENFORCED: study may only write candidate blueprints.
-    Promotion to live status is performed exclusively by promote_blueprint().
-    This preserves the invariant that the live graph always reflects
-    human-approved, pipeline-validated blueprints.
-    """
-    if not candidate and blueprint.meta.status != BlueprintStatus.LIVE:
-        raise ValueError(
-            "Cannot write a non-LIVE blueprint to the live directory. "
-            "Set candidate=True or use promote_blueprint()."
-        )
-    if candidate and blueprint.meta.status == BlueprintStatus.LIVE:
-        # Automatically downgrade status to candidate when saving to candidate dir
-        blueprint = blueprint.model_copy(
-            update={"meta": blueprint.meta.model_copy(update={"status": BlueprintStatus.CANDIDATE})}
-        )
-
-    path = _candidate_path(blueprint.id) if candidate else _live_path(blueprint.id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    with path.open("w") as f:
-        yaml.dump(
-            blueprint.model_dump(mode="json"),
-            f,
-            default_flow_style=False,
-            sort_keys=False,
-            allow_unicode=True,
-        )
-
-    # Always regenerate markdown alongside YAML
-    md_path = _markdown_path(blueprint.id, candidate=candidate)
-    md_path.write_text(render_markdown(blueprint))
-
-    logger.info(
-        "Blueprint saved: %s (candidate=%s, genesis=%s, generated_by=%s)",
-        blueprint.id, candidate, blueprint.meta.genesis, blueprint.meta.generated_by
-    )
-    return path
+    raise BlueprintsAreGenerated(
+        "Blueprints are generated by scripts/generate_inventory.py from the code and compose; "
+        "role and purpose live in knowledge/blueprints/intent.json. Change those, not a blueprint.")
 
 
 def promote_blueprint(service_id: str, *, bootstrap: bool = False) -> BlueprintModel:
-    """
-    Promote a candidate blueprint to live status.
-
-    Called by the promotion pipeline after code tests pass and discovery
-    has generated a live blueprint from the promoted code.
-
-    This is the only function that writes to the live blueprint directory.
-
-    When bootstrap=False (default): expects a live blueprint to already exist
-    (freshly generated by study's discovery process) and updates its status.
-
-    When bootstrap=True: copies the candidate blueprint directly to live.
-    This is the Phase 1 path for hand-authored seeds with no study discovery.
-    """
-    if bootstrap:
-        candidate = load_blueprint(service_id, candidate=True)
-        if candidate is None:
-            raise FileNotFoundError(
-                f"No candidate blueprint found for {service_id}. "
-                "Create a candidate seed before bootstrapping."
-            )
-        validation = validate_candidate_blueprint(service_id)
-        if not validation.passed:
-            raise ValueError(
-                f"Candidate blueprint validation failed: {validation.errors}"
-            )
-        promoted = candidate.model_copy(
-            update={
-                "meta": candidate.meta.model_copy(
-                    update={
-                        "status": BlueprintStatus.LIVE,
-                        "promoted_at": datetime.now(timezone.utc),
-                    }
-                )
-            }
-        )
-    else:
-        live = load_blueprint(service_id, candidate=False)
-        if live is None:
-            raise FileNotFoundError(
-                f"No live blueprint found for {service_id}. "
-                "Run discovery before promoting, or use bootstrap=True for seeds."
-            )
-        if live.meta.status == BlueprintStatus.LIVE:
-            logger.info("Blueprint %s already LIVE — refreshing promoted_at timestamp.", service_id)
-
-        promoted = live.model_copy(
-            update={
-                "meta": live.meta.model_copy(
-                    update={
-                        "status": BlueprintStatus.LIVE,
-                        "promoted_at": datetime.now(timezone.utc),
-                    }
-                )
-            }
-        )
-
-    path = _live_path(service_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as f:
-        yaml.dump(promoted.model_dump(mode="json"), f, default_flow_style=False, sort_keys=False)
-
-    md_path = _markdown_path(service_id, candidate=False)
-    md_path.write_text(render_markdown(promoted))
-
-    logger.info("Blueprint promoted to LIVE: %s (bootstrap=%s)", service_id, bootstrap)
-    return promoted
+    raise BlueprintsAreGenerated("Blueprints are generated; there is nothing to promote.")
 
 
 # ── Validate ─────────────────────────────────────────────────────────────────

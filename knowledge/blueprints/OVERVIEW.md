@@ -109,7 +109,7 @@ The GAIA Engine (`gaia_engine.GAIAEngine`) is a purpose-built inference library 
 
 **Location**: `gaia-engine/` (separate repo: `github.com/azraeltruthsay/gaia-engine`). Backward-compat shim at `gaia-common/gaia_common/engine/` delegates to `gaia_engine` package.
 **Entrypoint**: `from gaia_engine import GAIAEngine, serve` (or backward-compat: `from gaia_common.engine import GAIAEngine, serve`)
-**Contract**: `contracts/services/gaia-engine.yaml`
+**Routes**: generated into `knowledge/blueprints/generated/gaia-prime.md` (the engine serves Prime's API)
 **Server**: Built-in OpenAI-compatible HTTP server (`serve(model_path, port)`)
 **Standby mode**: gaia-prime starts with no model loaded; orchestrator triggers `POST /model/load` during FOCUSING state
 

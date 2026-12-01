@@ -1,54 +1,25 @@
 """Tests for blueprint API endpoints."""
 
-import textwrap
+import json
 
 import pytest
 
-_MINIMAL_BLUEPRINT_YAML = textwrap.dedent("""\
-    id: test-service
-    version: "0.1"
-    role: "Test Service"
-    service_status: live
-    runtime:
-      port: 9999
-      gpu: false
-    interfaces:
-      - id: health
-        direction: inbound
-        description: "Health check"
-        status: active
-        transport:
-          type: http_rest
-          path: /health
-          method: GET
-    dependencies:
-      services: []
-      volumes: []
-      external_apis: []
-    source_files: []
-    failure_modes: []
-    meta:
-      status: candidate
-      genesis: true
-      generated_by: manual_seed
-      blueprint_version: "0.1"
-      schema_version: "1.0"
-      confidence:
-        runtime: high
-        contract: high
-        dependencies: medium
-        failure_modes: medium
-        intent: low
-""")
+# rdq1: blueprints are built from the generated inventory + intent
+_INVENTORY = {
+    "services": {"test-service": {
+        "role": "Test Service", "purpose": "testing", "image": "", "_port": 9999,
+        "code": [], "volumes": [],
+        "routes": [{"method": "get", "path": "/health", "handler": "health"}]}},
+    "calls": [],
+    "health": {},
+}
 
 
 @pytest.fixture
 def tmp_blueprints(tmp_path, monkeypatch):
-    """Create a temp blueprints directory with a minimal valid YAML and set env var."""
-    candidates_dir = tmp_path / "candidates"
-    candidates_dir.mkdir()
-    (candidates_dir / "test-service.yaml").write_text(_MINIMAL_BLUEPRINT_YAML)
-
+    """A temp blueprints root with a generated inventory; point the env var at it."""
+    (tmp_path / "generated").mkdir()
+    (tmp_path / "generated" / "inventory.json").write_text(json.dumps(_INVENTORY))
     monkeypatch.setenv("GAIA_BLUEPRINTS_ROOT", str(tmp_path))
     yield tmp_path
 
@@ -61,7 +32,7 @@ def test_list_blueprints(client, tmp_blueprints):
     assert len(data) >= 1
     entry = next(e for e in data if e["id"] == "test-service")
     assert entry["role"] == "Test Service"
-    assert entry["genesis"] is True
+    assert entry["genesis"] is False
     assert "interface_count" in entry
 
 
@@ -88,7 +59,7 @@ def test_get_blueprint_detail(client, tmp_blueprints):
 
 
 def test_get_blueprint_detail_auto_fallback(client, tmp_blueprints):
-    """When candidate param is omitted, should fall back to candidate if no live."""
+    """With no candidate param, the generated blueprint is returned."""
     resp = client.get("/api/blueprints/test-service")
     assert resp.status_code == 200
     data = resp.json()

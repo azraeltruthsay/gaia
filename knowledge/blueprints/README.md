@@ -40,5 +40,7 @@ other files in this directory are per-service or per-feature blueprints.
 | `AFFECT_APPRAISAL_ENABLED` | 0→soak | feed the affect organ from real subsystems |
 | `THOUGHT_SEED_MAX_PENDING` | 2000 | seed-backlog cap (drain the landfill) |
 
-*Note: the other `*.md` here (GAIA_CORE, GAIA_PRIME, gaia-mcp, sleep cycle, etc.) are service/feature
-blueprints, not part of the cognitive-mind cluster.*
+*Note: the other `*.md` here (sleep cycle, self-restart, etc.) are feature blueprints, not part of the
+cognitive-mind cluster. Each service's routes, calls and runtime are generated into `generated/`
+(`scripts/generate_inventory.py`); role and purpose are in `intent.json`. The hand-kept per-service
+blueprints (GAIA_CORE, GAIA_PRIME, gaia-mcp, ...) are archived (2026-12-01).*

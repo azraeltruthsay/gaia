@@ -2406,52 +2406,33 @@ def _introspect_logs_impl(params: dict) -> dict:
 
 
 def _generate_blueprint_impl(params: Dict) -> Dict:
-    """Generate a candidate blueprint for a service from source analysis."""
-    service_id = params.get("service_id")
-    source_dir = params.get("source_dir")
-    role_hint = params.get("role_hint", "")
-
+    """A service's blueprint: the generated page (routes, calls, ports, env,
+    volumes, secrets, health) plus its role and purpose. Blueprints are
+    generated from the code and compose (rdq1, 2026-12-01); this used to
+    draft a new hand-kept YAML, which nothing read back."""
+    service_id = (params.get("service_id") or "").strip()
     if not service_id:
         raise ValueError("service_id is required")
-
-    # Auto-detect source_dir if not provided
-    if not source_dir:
-        pkg_name = service_id.replace("-", "_")
-        candidates = [
-            f"/gaia/GAIA_Project/candidates/{service_id}/{pkg_name}",
-            f"/gaia/GAIA_Project/{service_id}/{pkg_name}",
-        ]
-        source_dir = next((p for p in candidates if Path(p).exists()), None)
-        if not source_dir:
-            return {"ok": False, "error": f"Could not find source directory for {service_id}"}
-
+    from gaia_common.utils.blueprint_io import load_blueprint, _blueprints_root
+    bp = load_blueprint(service_id)
+    if bp is None:
+        return {"ok": False, "error": f"No service called {service_id} in the generated inventory"}
+    page = _blueprints_root() / "generated" / f"{service_id}.md"
     try:
-        from gaia_common.utils.blueprint_generator import generate_candidate_blueprint
-        from gaia_common.utils.blueprint_io import save_blueprint
-
-        bp = generate_candidate_blueprint(
-            service_id=service_id,
-            source_dir=source_dir,
-            role_hint=role_hint,
-        )
-        path = save_blueprint(bp, candidate=True)
-
-        return {
-            "ok": True,
-            "service_id": service_id,
-            "path": str(path),
-            "interfaces": len(bp.interfaces),
-            "inbound": len(bp.inbound_interfaces()),
-            "outbound": len(bp.outbound_interfaces()),
-            "dependencies": len(bp.dependencies.services),
-            "failure_modes": len(bp.failure_modes),
-            "source_files": len(bp.source_files),
-            "intent": bp.intent.purpose if bp.intent else None,
-        }
-    except Exception as e:
-        logger.error("Blueprint generation failed for %s: %s", service_id, e, exc_info=True)
-        return {"ok": False, "error": str(e)}
-
+        text = page.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    return {
+        "ok": True,
+        "service_id": service_id,
+        "role": bp.role,
+        "purpose": bp.intent.purpose if bp.intent else "",
+        "inbound": len(bp.inbound_interfaces()),
+        "outbound": len(bp.outbound_interfaces()),
+        "depends_on": [d.id for d in bp.dependencies.services],
+        "path": str(page),
+        "page": text[:12000],
+    }
 
 def _assess_promotion_impl(params: Dict) -> Dict:
     """Run promotion readiness assessment for a candidate service."""

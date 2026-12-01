@@ -232,22 +232,23 @@ def _assemble_codebase_context(user_request: str, config) -> str:
     total_chars = 0
     MAX_CONTEXT_CHARS = 8000  # Budget for context — contracts are already compact
 
-    # ── 1. Service contracts ──
-    # Find contracts directory — varies by mount configuration
+    # ── 1. Service pages ──
+    # The generated page per service (routes, calls, env; rdq1, 2026-12-01:
+    # the hand-kept contracts/services YAMLs are archived). It used to call
+    # .exists() on None when no contracts dir was found.
     contracts_dir = None
-    for p in [Path("/app/contracts/services"),
-              Path("/gaia/GAIA_Project/contracts/services"),
-              Path("contracts/services")]:
+    for p in [Path("/knowledge/blueprints/generated"),
+              Path("/gaia/GAIA_Project/knowledge/blueprints/generated")]:
         if p.exists():
             contracts_dir = p
             break
 
-    if contracts_dir.exists():
+    if contracts_dir is not None:
         # Find contracts matching the user request
         request_lower = user_request.lower()
         relevant_contracts = []
 
-        for yaml_file in sorted(contracts_dir.glob("*.yaml")):
+        for yaml_file in sorted(contracts_dir.glob("gaia-*.md")):
             service_name = yaml_file.stem
             # Match service names mentioned in request or related to common features
             keywords_for_service = {
@@ -270,7 +271,7 @@ def _assemble_codebase_context(user_request: str, config) -> str:
                 # Truncate large contracts
                 if len(content) > 800:
                     content = content[:800] + "\n... (truncated)"
-                context_parts.append(f"### Contract: {contract_path.stem}\n```yaml\n{content}\n```")
+                context_parts.append(f"### Service: {contract_path.stem}\n{content}")
                 total_chars += len(content)
             except Exception as e:
                 logger.debug("Failed to read contract %s: %s", contract_path, e)
@@ -362,8 +363,9 @@ def _find_relevant_source_files(user_request: str) -> List[str]:
         if svc_name in request_lower or svc_dir.name in request_lower:
             score += 10
 
-        # Contract keyword overlap — weaker signal, skip generic words
-        contract_path = base / "contracts" / "services" / f"{svc_dir.name}.yaml"
+        # Keyword overlap with the service's generated page (routes, calls,
+        # env; rdq1: the hand-kept contracts are archived) — weaker signal
+        contract_path = base / "knowledge" / "blueprints" / "generated" / f"{svc_dir.name}.md"
         if contract_path.exists():
             try:
                 contract_text = contract_path.read_text().lower()

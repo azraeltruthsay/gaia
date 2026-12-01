@@ -49,27 +49,14 @@ DOC_TARGETS = {
         "gaia-common/",
         "gaia-orchestrator/",
     ],
-    "contracts/CONNECTIVITY.md": [
-        "contracts/services/",
-        "gaia-core/gaia_core/api/",
-        "gaia-web/gaia_web/api/",
-    ],
     "CLAUDE.md": [
         "gaia-core/gaia_core/cognition/sleep_tasks/",
-        "contracts/services/",
     ],
 }
 
-# Contract YAML → source directory mapping
-CONTRACT_SOURCE_MAP = {
-    "contracts/services/gaia-core.yaml": "gaia-core/gaia_core/",
-    "contracts/services/gaia-web.yaml": "gaia-web/gaia_web/",
-    "contracts/services/gaia-mcp.yaml": "gaia-mcp/gaia_mcp/",
-    "contracts/services/gaia-engine.yaml": "gaia-engine/gaia_engine/",
-    "contracts/services/gaia-orchestrator.yaml": "gaia-orchestrator/gaia_orchestrator/",
-    "contracts/services/gaia-study.yaml": "gaia-study/gaia_study/",
-    "contracts/services/gaia-audio.yaml": "gaia-audio/gaia_audio/",
-}
+# Service contracts are generated now (scripts/generate_inventory.py; rdq1):
+# no hand-kept YAML to go stale.
+CONTRACT_SOURCE_MAP: Dict[str, str] = {}
 
 PROJECT_ROOT = Path("/gaia/GAIA_Project")
 
