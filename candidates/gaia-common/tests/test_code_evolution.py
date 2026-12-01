@@ -163,3 +163,14 @@ class TestGenerateSnapshot:
         content = Path(output).read_text()
         assert "# Code Evolution Snapshot" in content
         assert "Generated:" in content
+
+
+def test_runtime_data_isnt_code(tmp_path):
+    """rdq1.3: session vectors under data/ were counted as pending code changes."""
+    from gaia_common.utils.code_evolution import _collect_files
+    (tmp_path / "gaia_x").mkdir()
+    (tmp_path / "gaia_x" / "a.py").write_text("x = 1")
+    for d in ("data/shared/session_vectors", "logs", "scratch"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "s.json").write_text("{}")
+    assert list(_collect_files(tmp_path)) == ["gaia_x/a.py"]

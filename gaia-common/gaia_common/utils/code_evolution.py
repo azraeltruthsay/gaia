@@ -27,7 +27,10 @@ _SERVICE_MAP = {
 
 # Extensions to compare (skip __pycache__, .pyc, etc.)
 _COMPARE_EXTENSIONS = {".py", ".js", ".html", ".css", ".yaml", ".yml", ".json", ".toml", ".md"}
-_SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+# rdq1.3: runtime data inside service dirs (session vectors, logs, scratch)
+# counted as code: "gaia-core: 118 added, 3019 removed" went into her prompt.
+_SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".mypy_cache", ".ruff_cache", ".pytest_cache",
+              "data", "logs", "shared", "scratch"}
 
 
 def diff_candidate_vs_production(
