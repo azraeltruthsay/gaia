@@ -189,6 +189,16 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             log_gaia_error(logger, "GAIA-MCP-010", f"Blocked '{method}': {e}")
             raise PermissionError(f"Blast Shield block: {e}")
 
+    # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
+    # nothing a drill reads is remembered.
+    if isinstance(params, dict) and params.pop("_drill", False):
+        from gaia_common.utils.domain_tools import writing_legacy_tools
+        from gaia_common.utils.drill import would_have
+        if method in writing_legacy_tools():
+            logger.info("Drill: %s passed its checks; not carried out", method)
+            return would_have(method, params)
+        params["remember"] = False
+
     # 3. Handle built-in discoveries — expose domain tools, not legacy
     if method == "list_tools" or method == "rpc.discover":
         return list_tools()

@@ -30,6 +30,7 @@ logger = logging.getLogger("GAIA.DomainTools")
 #     - params: simplified param spec for prompt display
 #     - maps_to: legacy tool name in tools_registry.py
 #     - sensitive: True if action requires approval (default False)
+#     - writes: True if it changes anything (a drill checks it, then skips it)
 #     - authority: who may ask for it (2nzm, Azrael 2026-11-30). Unset means
 #       "T3" when sensitive, else "T1". See AUTHORITY_TIERS below.
 
@@ -51,6 +52,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"path": "string", "content": "string"},
                 "maps_to": "write_file",
                 "sensitive": True,
+                "writes": True,
             },
             "list": {
                 "params": {"path": "string"},
@@ -75,6 +77,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"command": "string"},
                 "maps_to": "run_shell",
                 "sensitive": True,
+                "writes": True,
             },
         },
     },
@@ -97,6 +100,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"domain": "string", "reason": "string"},
                 "maps_to": "web_trust_domain",
                 "sensitive": True,
+                "writes": True,
             },
         },
     },
@@ -120,14 +124,17 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "add": {
                 "params": {"fact": "string?", "file_path": "string?", "knowledge_base_name": "string?"},
                 "maps_to": "add_document",
+                "writes": True,
             },
             "index": {
                 "params": {"file_path": "string", "knowledge_base_name": "string?"},
                 "maps_to": "index_document",
+                "writes": True,
             },
             "embed": {
                 "params": {"knowledge_base_name": "string"},
                 "maps_to": "embed_documents",
+                "writes": True,
             },
             "list": {
                 "params": {},
@@ -141,6 +148,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"doc_dir": "string?"},
                 "maps_to": "memory_rebuild_index",
                 "sensitive": True,
+                "writes": True,
             },
             # Knowledge Graph (temporal triple store)
             "kg_query": {
@@ -150,11 +158,13 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "kg_add": {
                 "params": {"subject": "string", "predicate": "string", "object": "string", "valid_from": "string?", "source": "string?"},
                 "maps_to": "kg_add",
+                "writes": True,
             },
             "kg_invalidate": {
                 "params": {"subject": "string", "predicate": "string", "object": "string", "ended": "string?"},
                 "maps_to": "kg_invalidate",
                 "authority": "T2",
+                "writes": True,
             },
             "kg_timeline": {
                 "params": {"entity": "string?", "limit": "integer?"},
@@ -174,6 +184,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "store": {
                 "params": {"text": "string", "source": "string?", "date": "string?"},
                 "maps_to": "palace_store",
+                "writes": True,
             },
             # zbwe: asked of her by name, recall searches the library too
             # (palace_search); internal grounding keeps palace_recall.
@@ -206,6 +217,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "pin": {
                 "params": {"ids": "list?", "palace_id": "string?", "pinned": "boolean?"},
                 "maps_to": "palace_pin",
+                "writes": True,
             },
         },
     },
@@ -216,7 +228,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
         "actions": {
             "list": {"params": {"status": "string?", "limit": "integer?"}, "maps_to": "samvega_list"},
             "show": {"params": {"id": "string"}, "maps_to": "samvega_show"},
-            "note": {"params": {"id": "string", "text": "string"}, "maps_to": "samvega_note"},
+            "note": {"params": {"id": "string", "text": "string"}, "maps_to": "samvega_note", "writes": True},
             "status": {"params": {"id": "string", "status": "string", "reason": "string?"},
                        "maps_to": "samvega_status"},
         },
@@ -230,10 +242,12 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"mode": "string?", "comment_threshold": "string?"},
                 "maps_to": "audio_listen_start",
                 "sensitive": True,
+                "writes": True,
             },
             "listen_stop": {
                 "params": {},
                 "maps_to": "audio_listen_stop",
+                "writes": True,
             },
             "listen_status": {
                 "params": {},
@@ -250,6 +264,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "inbox_process": {
                 "params": {},
                 "maps_to": "audio_inbox_process",
+                "writes": True,
             },
             "inbox_review": {
                 "params": {"filename": "string"},
@@ -266,6 +281,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"adapter_name": "string", "documents": "array", "tier": "integer?", "pillar": "string?", "description": "string?", "max_steps": "integer?"},
                 "maps_to": "study_start",
                 "authority": "T2",
+                "writes": True,
             },
             "status": {
                 "params": {},
@@ -274,6 +290,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "cancel": {
                 "params": {},
                 "maps_to": "study_cancel",
+                "writes": True,
             },
             "adapter_list": {
                 "params": {"tier": "integer?"},
@@ -283,11 +300,13 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"adapter_name": "string", "tier": "integer"},
                 "maps_to": "adapter_load",
                 "authority": "T2",
+                "writes": True,
             },
             "adapter_unload": {
                 "params": {"adapter_name": "string"},
                 "maps_to": "adapter_unload",
                 "authority": "T2",
+                "writes": True,
             },
             "adapter_info": {
                 "params": {"adapter_name": "string", "tier": "integer"},
@@ -297,6 +316,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"adapter_name": "string", "tier": "integer"},
                 "maps_to": "adapter_delete",
                 "authority": "T3", "sensitive": True,
+                "writes": True,
             },
             # 2026-11-20: switch her active adapter in a slot to one that passed
             # its gates (adapter_registry); Azrael approves with his code
@@ -304,6 +324,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"slot": "string", "name": "string"},
                 "maps_to": "adapter_activate",
                 "sensitive": True,
+                "writes": True,
             },
         },
     },
@@ -362,8 +383,9 @@ DOMAIN_TOOLS: Dict[str, dict] = {
                 "params": {"title": "string", "symptom": "string", "evidence": "string",
                            "suspected_cause": "string?", "playbook": "string?"},
                 "maps_to": "issue_file",
+                "writes": True,
             },
-            "note": {"params": {"id": "string", "text": "string"}, "maps_to": "issue_note"},
+            "note": {"params": {"id": "string", "text": "string"}, "maps_to": "issue_note", "writes": True},
             "status": {"params": {"id": "string", "status": "string", "note": "string?"}, "maps_to": "issue_status"},
             "list": {"params": {"status": "string?", "id": "string?"}, "maps_to": "issue_list"},
             "beads": {"params": {"status": "string?", "query": "string?", "limit": "int?"}, "maps_to": "issue_beads"},
@@ -389,9 +411,11 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "create": {"params": {"entity_type": "string", "name": "string", "entry": "string?", "type": "string?",
                                   "parent": "string?", "location": "string?", "public": "boolean?",
                                   "campaign": "string?"},
+                                                                              "writes": True,
                        "maps_to": "kanka_create_entity", "sensitive": True},
             "update": {"params": {"entity": "string", "append_entry": "string?", "fields": "object?",
                                   "parent": "string?", "location": "string?", "campaign": "string?"},
+                                                                              "writes": True,
                        "maps_to": "kanka_update_entity", "sensitive": True},
         },
     },
@@ -400,7 +424,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
     "discord": {
         "description": "Your Discord channel, the Grotto: post a message there",
         "actions": {
-            "post": {"params": {"message": "string", "channel": "string?"}, "maps_to": "discord_post", "authority": "T2"},
+            "post": {"params": {"message": "string", "channel": "string?"}, "maps_to": "discord_post", "authority": "T2", "writes": True},
         },
     },
 
@@ -413,9 +437,9 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "notes": {"params": {"notebook_id": "string"}, "maps_to": "notebooklm_list_notes"},
             "artifacts": {"params": {"notebook_id": "string", "artifact_type": "string?"}, "maps_to": "notebooklm_list_artifacts"},
             "chat": {"params": {"notebook_id": "string", "question": "string"}, "maps_to": "notebooklm_chat"},
-            "create_note": {"params": {"notebook_id": "string", "title": "string", "content": "string?"}, "maps_to": "notebooklm_create_note", "sensitive": True},
+            "create_note": {"params": {"notebook_id": "string", "title": "string", "content": "string?"}, "maps_to": "notebooklm_create_note", "sensitive": True, "writes": True},
             "download_audio": {"params": {"notebook_id": "string", "artifact_id": "string?"}, "maps_to": "notebooklm_download_audio"},
-            "add_source": {"params": {"notebook_id": "string", "title": "string", "content": "string"}, "maps_to": "notebooklm_add_text_source", "sensitive": True},
+            "add_source": {"params": {"notebook_id": "string", "title": "string", "content": "string"}, "maps_to": "notebooklm_add_text_source", "sensitive": True, "writes": True},
         },
     },
 
@@ -424,7 +448,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
         "description": "Document context management — CFR resolution tree, response fragments",
         "actions": {
             # CFR
-            "ingest": {"params": {"file_path": "string", "doc_id": "string?"}, "maps_to": "cfr_ingest"},
+            "ingest": {"params": {"file_path": "string", "doc_id": "string?"}, "maps_to": "cfr_ingest", "writes": True},
             "focus": {"params": {"doc_id": "string", "section_index": "integer"}, "maps_to": "cfr_focus"},
             "compress": {"params": {"doc_id": "string", "section_index": "integer"}, "maps_to": "cfr_compress"},
             "expand": {"params": {"doc_id": "string", "section_index": "integer"}, "maps_to": "cfr_expand"},
@@ -434,11 +458,11 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             # Conversation review — CFR-ingest the current conversation history
             "review_conversation": {"params": {"session_id": "string?"}, "maps_to": "cfr_review_conversation"},
             # Fragments
-            "fragment_write": {"params": {"parent_request_id": "string", "content": "string", "sequence": "integer?", "is_complete": "boolean?"}, "maps_to": "fragment_write"},
+            "fragment_write": {"params": {"parent_request_id": "string", "content": "string", "sequence": "integer?", "is_complete": "boolean?"}, "maps_to": "fragment_write", "writes": True},
             "fragment_read": {"params": {"parent_request_id": "string"}, "maps_to": "fragment_read"},
             "fragment_assemble": {"params": {"parent_request_id": "string"}, "maps_to": "fragment_assemble"},
             "fragment_list": {"params": {}, "maps_to": "fragment_list_pending"},
-            "fragment_clear": {"params": {"parent_request_id": "string?"}, "maps_to": "fragment_clear"},
+            "fragment_clear": {"params": {"parent_request_id": "string?"}, "maps_to": "fragment_clear", "writes": True},
         },
     },
 
@@ -450,8 +474,8 @@ DOMAIN_TOOLS: Dict[str, dict] = {
             "snapshot": {"params": {"url": "string"}, "maps_to": "browser_snapshot"},
             "links": {"params": {"url": "string"}, "maps_to": "browser_links"},
             "forms": {"params": {"url": "string"}, "maps_to": "browser_forms"},
-            "click": {"params": {"url": "string", "selector": "string?", "text": "string?"}, "maps_to": "browser_click", "authority": "T2"},
-            "type": {"params": {"url": "string", "selector": "string", "text": "string"}, "maps_to": "browser_type", "authority": "T2"},
+            "click": {"params": {"url": "string", "selector": "string?", "text": "string?"}, "maps_to": "browser_click", "authority": "T2", "writes": True},
+            "type": {"params": {"url": "string", "selector": "string", "text": "string"}, "maps_to": "browser_type", "authority": "T2", "writes": True},
             "screenshot": {"params": {"url": "string"}, "maps_to": "browser_screenshot"},
         },
     },
@@ -462,7 +486,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
         "actions": {
             "blueprint": {"params": {"service_id": "string"}, "maps_to": "generate_blueprint"},
             "assess": {"params": {"service_id": "string"}, "maps_to": "assess_promotion"},
-            "promote": {"params": {"service_id": "string", "verdict": "string", "recommendation": "string", "pipeline_cmd": "string", "check_summary": "string"}, "maps_to": "promotion_create_request", "sensitive": True},
+            "promote": {"params": {"service_id": "string", "verdict": "string", "recommendation": "string", "pipeline_cmd": "string", "check_summary": "string"}, "maps_to": "promotion_create_request", "sensitive": True, "writes": True},
             "promote_list": {"params": {"service_id": "string?", "status_filter": "string?"}, "maps_to": "promotion_list_requests"},
             "promote_status": {"params": {"request_id": "string"}, "maps_to": "promotion_request_status"},
         },
@@ -528,6 +552,13 @@ def authority_of(domain: str, action: str) -> str:
     if spec is None:
         return "T4"
     return spec.get("authority") or ("T3" if spec.get("sensitive") else "T1")
+
+
+def writing_legacy_tools() -> Set[str]:
+    """Legacy names of actions that change something. A drill session's call
+    to one runs every check and then doesn't happen (2nzm.2)."""
+    return {a["maps_to"] for spec in DOMAIN_TOOLS.values()
+            for a in (spec.get("actions") or {}).values() if a.get("writes")}
 
 
 def sensitive_legacy_tools() -> Set[str]:

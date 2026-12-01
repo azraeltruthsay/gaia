@@ -90,6 +90,13 @@ def _ensure_dir(path: Path) -> bool:
 def save_samvega_artifact(artifact: SamvegaArtifact) -> Optional[Path]:
     """Persist an artifact to disk. Returns the saved path or None on failure."""
     try:
+        from gaia_common.utils.drill import is_drill_session
+        if is_drill_session(getattr(artifact, "session_id", "")):
+            logger.info("Samvega: drill session %s; artifact not kept", artifact.session_id)
+            return None
+    except Exception:
+        pass
+    try:
         if not _ensure_dir(SAMVEGA_DIR):
             return None
         fname = f"samvega_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S%f')}.json"

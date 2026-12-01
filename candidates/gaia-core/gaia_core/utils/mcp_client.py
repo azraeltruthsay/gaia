@@ -52,6 +52,14 @@ def _rpc_outcome(body: Any) -> Dict:
 
 
 def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int = None) -> Dict:
+    # 2nzm.2: a drill turn's calls are checked but write nothing.
+    try:
+        from gaia_common.utils.drill import is_drill_session
+        from gaia_core.models.turn_context import turn_ids
+        if is_drill_session(turn_ids().get("session_id")):
+            params = {**(params or {}), "_drill": True}
+    except Exception:
+        pass
     result = _call_jsonrpc(method, params, endpoint, timeout)
     _note_for_turn(method, params, result)
     return result

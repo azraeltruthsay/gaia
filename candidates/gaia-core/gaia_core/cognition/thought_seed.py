@@ -33,6 +33,12 @@ def save_thought_seed(seed_text: str, packet: CognitionPacket, config: Config) -
     This is called when a THOUGHT_SEED: directive is parsed from LLM output.
     """
     try:
+        from gaia_common.utils.drill import is_drill_session
+        if is_drill_session(getattr(getattr(packet, "header", None), "session_id", "")):
+            return None
+    except Exception:
+        pass
+    try:
         # Ensure directory exists (best-effort). If this fails we log and
         # return None rather than raising at import time.
         try:

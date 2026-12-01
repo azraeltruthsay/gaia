@@ -60,7 +60,15 @@ def project_pulse_enabled() -> bool:
 
 
 def _af():
-    """Shared AffectKG (reuses affect_runtime's lazy singleton). None on failure."""
+    """Shared AffectKG (reuses affect_runtime's lazy singleton). None on failure,
+    and None on a drill turn: a drill doesn't change how she feels (2nzm.2)."""
+    try:
+        from gaia_common.utils.drill import is_drill_session
+        from gaia_core.models.turn_context import turn_ids
+        if is_drill_session(turn_ids().get("session_id")):
+            return None
+    except Exception:
+        pass
     try:
         from gaia_core.cognition.affect_runtime import _get_affect_kg
         return _get_affect_kg()
