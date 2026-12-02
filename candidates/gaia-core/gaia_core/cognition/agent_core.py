@@ -4196,12 +4196,24 @@ class AgentCore:
                                             _reading["label"], _reading.get("rule"), _reading.get("embed_sim"))
                     except Exception:
                         logger.debug("intent web check failed", exc_info=True)
+                    # Her own heartbeat notes ("Investigate why the samvega
+                    # tool is missing...") went to five search engines: her
+                    # internals, and not a question about the world (2026-12-02).
+                    _her_own_thinking = False
+                    try:
+                        from gaia_core.cognition.heartbeat import HEARTBEAT_SESSION_ID
+                        _her_own_thinking = session_id == HEARTBEAT_SESSION_ID
+                        if _her_own_thinking:
+                            logger.info("KnowledgeRouter: no web — her own heartbeat thinking")
+                    except Exception:
+                        pass
                     logger.info("KnowledgeRouter: calling ground_query for '%s' (intent=%s)", user_input[:50], plan.intent if plan else "?")
                     _grounding_ctx = ground_query(
                         query=user_input,
                         intent=plan.intent if plan else "other",
                         # gwrg: a third search of the same question added nothing
-                        skip_web=_web_pre_executed or _theirs_not_the_webs or _not_the_webs,
+                        skip_web=(_web_pre_executed or _theirs_not_the_webs or _not_the_webs
+                                  or _her_own_thinking),
                     )
                 outcome_ledger.record_lookup(
                     session_id, packet.header.packet_id,
