@@ -562,26 +562,10 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Idle heartbeat disabled (HEARTBEAT_ENABLED=False)")
 
-    # Start KV cache manager (background restore + periodic checkpoint)
-    _kv_cache_mgr = None
-    try:
-        from gaia_core.cognition.kv_cache_manager import init_kv_cache_manager
-        _kv_cache_mgr = init_kv_cache_manager(pool)
-        app.state.kv_cache_manager = _kv_cache_mgr
-
-        # Restore caches in background thread to avoid blocking startup
-        import threading
-        threading.Thread(
-            target=_kv_cache_mgr.restore_all,
-            name="kv-cache-restore",
-            daemon=True,
-        ).start()
-
-        # Start periodic checkpoint thread
-        _kv_cache_mgr.start()
-        logger.info("KV cache manager started")
-    except Exception:
-        logger.warning("Failed to start KV cache manager", exc_info=True)
+    # (rdq1, 2026-12-01: the KV cache manager is retired. It saved and
+    # restored llama-server slots; neither engine has the slot API, so in
+    # its 2,107 checkpoints it never saved, restored or compacted anything.
+    # gaia_cpp reuses KV in-process.)
 
     # Start audio commentary daemon
     _audio_commentary = None
@@ -612,15 +596,6 @@ async def lifespan(app: FastAPI):
         _write_shutdown_checkpoints(app)
     except Exception:
         logger.warning("Shutdown checkpoint write failed", exc_info=True)
-
-    # Save KV caches before shutdown
-    if _kv_cache_mgr is not None:
-        try:
-            _kv_cache_mgr.stop()
-            _kv_cache_mgr.save_all()
-            logger.info("KV caches saved on shutdown")
-        except Exception:
-            logger.warning("KV cache shutdown save failed", exc_info=True)
 
     if _audio_commentary is not None:
         _audio_commentary.stop()
@@ -1061,66 +1036,6 @@ async def cognition_checkpoint():
         return JSONResponse(status_code=503, content=results)
 
     return JSONResponse(status_code=200, content=results)
-
-
-@app.post("/api/kv-cache/save")
-async def kv_cache_save():
-    """Trigger an immediate KV cache save for all roles."""
-    from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager
-    mgr = get_kv_cache_manager()
-    if mgr is None:
-        return JSONResponse(status_code=503, content={"error": "KV cache manager not initialized"})
-    results = mgr.save_all()
-    return {"status": "ok", "results": results}
-
-
-@app.post("/api/kv-cache/restore/{role}")
-async def kv_cache_restore(role: str):
-    """Restore KV cache for a specific role (e.g., 'nano' or 'core')."""
-    from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager, _CHECKPOINT_FILENAMES
-    mgr = get_kv_cache_manager()
-    if mgr is None:
-        return JSONResponse(status_code=503, content={"error": "KV cache manager not initialized"})
-    if role not in _CHECKPOINT_FILENAMES:
-        return JSONResponse(status_code=400, content={"error": f"Unknown role: {role}. Valid: {list(_CHECKPOINT_FILENAMES.keys())}"})
-    model = mgr._get_model_for_role(role)
-    if model is None:
-        return JSONResponse(status_code=404, content={"error": f"No model found for role '{role}'"})
-    filename = _CHECKPOINT_FILENAMES[role]
-    ok = model.restore_kv_cache(filename)
-    return {"status": "ok" if ok else "failed", "role": role, "filename": filename}
-
-
-@app.get("/api/kv-cache/pressure")
-async def kv_cache_pressure():
-    """Return KV cache pressure for all roles and recent compaction log."""
-    from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager
-    mgr = get_kv_cache_manager()
-    if mgr is None:
-        return JSONResponse(status_code=503, content={"error": "KV cache manager not initialized"})
-    return {
-        "pressures": mgr.get_all_pressures(),
-        "compaction_log": mgr.get_compaction_log(),
-    }
-
-
-@app.post("/api/kv-cache/compact/{role}")
-async def kv_cache_compact(role: str):
-    """Manually trigger KV cache compaction for a specific role."""
-    from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager, _CHECKPOINT_FILENAMES
-    mgr = get_kv_cache_manager()
-    if mgr is None:
-        return JSONResponse(status_code=503, content={"error": "KV cache manager not initialized"})
-    if role not in _CHECKPOINT_FILENAMES:
-        return JSONResponse(status_code=400, content={
-            "error": f"Unknown role: {role}. Valid: {list(_CHECKPOINT_FILENAMES.keys())}"
-        })
-    ok = mgr.compact(role, reason="manual API call")
-    return {
-        "status": "compacted" if ok else "failed",
-        "role": role,
-        "pressure_after": mgr.get_cache_pressure(role),
-    }
 
 
 # ── Session / Conversation Management ──────────────────────────────────────

@@ -6216,18 +6216,6 @@ class AgentCore:
             # KV prefix save handled by engine manager during model unload/shutdown.
             # No background threads — controlled save at controlled time.
 
-            # Notify KV cache manager that inference occurred for this role
-            try:
-                from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager
-                _kv_mgr = get_kv_cache_manager()
-                if _kv_mgr is not None and selected_model_name:
-                    _kv_role_map = {"nano": "nano", "core": "core"}
-                    _kv_role = _kv_role_map.get(selected_model_name)
-                    if _kv_role:
-                        _kv_mgr.notify_inference(_kv_role)
-            except Exception as _kv_exc:
-                logger.debug("AgentCore: KV cache notify failed (non-fatal): %s", _kv_exc)
-
             log_chat_entry(user_input, user_facing_response, source=source, session_id=session_id, metadata=_metadata)
             log_chat_entry_structured(user_input, user_facing_response, source=source, session_id=session_id, metadata=_metadata)
             turn_end_event = {"type": "turn_end", "user": user_input, "assistant": user_facing_response}

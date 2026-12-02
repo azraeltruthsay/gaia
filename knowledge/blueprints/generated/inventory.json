@@ -353,13 +353,6 @@
   {
    "exists": true,
    "from": "gaia-doctor",
-   "path": "/api/kv-cache/compact/{}",
-   "to": "gaia-core",
-   "where": "candidates/gaia-doctor/doctor.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-doctor",
    "path": "/api/repair/structural",
    "to": "gaia-core",
    "where": "candidates/gaia-doctor/doctor.py"
@@ -3644,34 +3637,6 @@
      "where": "gaia-core/gaia_core/main.py"
     },
     {
-     "handler": "kv_cache_compact",
-     "method": "POST",
-     "path": "/api/kv-cache/compact/{role}",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "kv_cache_pressure",
-     "method": "GET",
-     "path": "/api/kv-cache/pressure",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "kv_cache_restore",
-     "method": "POST",
-     "path": "/api/kv-cache/restore/{role}",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "kv_cache_save",
-     "method": "POST",
-     "path": "/api/kv-cache/save",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
      "handler": "repair_structural_error",
      "method": "POST",
      "path": "/api/repair/structural",
@@ -4663,16 +4628,6 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
-    "KV_CACHE_DOCTOR_THRESHOLD": {
-     "candidate": null,
-     "code": [
-      "'0.90'"
-     ],
-     "compose": null,
-     "where": [
-      "candidates/gaia-doctor/doctor.py"
-     ]
-    },
     "LOG_LEVEL": {
      "candidate": "INFO",
      "code": [
@@ -4959,13 +4914,6 @@
      "handler": "do_GET",
      "method": "GET",
      "path": "/irritations",
-     "router": "",
-     "where": "candidates/gaia-doctor/doctor.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/kv-cache",
      "router": "",
      "where": "candidates/gaia-doctor/doctor.py"
     },
@@ -9910,7 +9858,6 @@
   "journal_write",
   "knowledge_ingestion",
   "knowledge_research",
-  "kv_cache_checkpoint",
   "memory_lifecycle",
   "penpal_review",
   "samvega_introspection",

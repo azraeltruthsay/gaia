@@ -189,16 +189,6 @@ class SleepTaskScheduler:
         ))
 
         self.register_task(SleepTask(
-            task_id="kv_cache_checkpoint",
-            task_type="maintenance",
-            priority=1,
-            interruptible=False,
-            estimated_duration_seconds=5,
-            handler=self._run_kv_cache_checkpoint,
-            min_interval_seconds=60,
-        ))
-
-        self.register_task(SleepTask(
             task_id="conversation_curation",
             task_type="conversation_curation",
             priority=1,
@@ -769,19 +759,6 @@ class SleepTaskScheduler:
             logger.debug("code_evolution module not available, skipping golden thread sync")
         except Exception as e:
             logger.error("Golden Thread sync failed: %s", e, exc_info=True)
-
-    def _run_kv_cache_checkpoint(self) -> None:
-        """Save KV cache checkpoints for all active llama-server instances."""
-        try:
-            from gaia_core.cognition.kv_cache_manager import get_kv_cache_manager
-            mgr = get_kv_cache_manager()
-            if mgr is None:
-                logger.debug("KV cache manager not initialized, skipping checkpoint")
-                return
-            results = mgr.save_all()
-            logger.info("KV cache checkpoint: %s", results)
-        except Exception as e:
-            logger.error("KV cache checkpoint failed: %s", e, exc_info=True)
 
     def _run_docs_maintenance(self, **kwargs) -> None:
         """Detect stale documentation and draft update suggestions.
