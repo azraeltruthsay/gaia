@@ -386,7 +386,11 @@ services:
       # GGUF fallback (CPU, for FOCUSING state when Prime owns GPU)
       - CORE_CPU_PORT=8092
       - CORE_CPU_MODEL_PATH=/models/core.gguf
-      - CORE_CPU_CTX=16384
+      # Memory (2026-12-02): 8k like the GPU gear; gaia-core budgets Core's
+      # prompts to 8192 (MODEL_CONFIGS.core.max_model_len). Prefix reuse needs
+      # the full-size sliding-window cache: 5.4 GB at 16k f16, 2.7 GB at 8k.
+      # Stays f16: q8_0 halved prompt reading on the CPU (measured on Prime).
+      - CORE_CPU_CTX=8192
       - CORE_CPU_THREADS=8
       # gaia_cpp (ojwf, llama.cpp b11804): generation threads stop scaling at
       # ~12 on the 16-core host (memory-bandwidth bound); prompt reading keeps

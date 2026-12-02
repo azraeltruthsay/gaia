@@ -3822,6 +3822,12 @@ def poll_cycle():
         for issue in _compose_sanity_cache.get("issues", []):
             record_drift_alert("compose_sanity", issue.split(":", 1)[0], issue)
 
+    # Log window: close log indexes past LOG_OPEN_DAYS (kept on disk)
+    global _log_window_last_run, _log_window_last
+    if time.time() - _log_window_last_run >= LOG_WINDOW_INTERVAL:
+        _log_window_last_run = time.time()
+        _log_window_last = _close_old_log_indexes()
+
     # Self-deploy manifests (kmcb) — gated pickup, deadman-supervised
     try:
         process_restart_manifests()
@@ -3996,6 +4002,7 @@ def _build_status() -> dict:
         "model_server": _model_server_cache,
         "training_pipeline": _pipeline_status_cache,
         "cognitive_monitor": _cognitive_monitor_last_result,
+        "log_window": _log_window_last,
     }
     return status
 
@@ -4098,6 +4105,54 @@ def _es_health() -> dict:
         return json.loads(resp.read().decode())
     except Exception as e:
         return {"status": "unreachable", "error": str(e)}
+
+
+# Log window (2026-12-02): daily log indexes older than LOG_OPEN_DAYS are
+# closed, not deleted. A closed index stays on disk and costs Elasticsearch no
+# memory; `POST /gaia-logs-2026.03.14/_open` brings a day back. 0 = off.
+LOG_OPEN_DAYS = int(os.environ.get("LOG_OPEN_DAYS", "30"))
+LOG_WINDOW_INTERVAL = int(os.environ.get("LOG_WINDOW_INTERVAL", "21600"))
+_log_window_last_run: float = 0.0
+_log_window_last: dict = {}
+
+
+def _close_old_log_indexes(today=None) -> dict:
+    """Close gaia-logs-YYYY.MM.DD indexes older than the window. Returns what it did."""
+    if LOG_OPEN_DAYS <= 0:
+        return {"ok": True, "disabled": True}
+    today = today or datetime.now(timezone.utc).date()
+    try:
+        resp = urlopen(f"{ES_ENDPOINT}/_cat/indices/gaia-logs-*?h=index,status&format=json"
+                       "&expand_wildcards=open", timeout=15)
+        rows = json.loads(resp.read().decode())
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    old = []
+    for row in rows:
+        name = row.get("index", "")
+        if row.get("status", "open") != "open":
+            continue
+        try:
+            day = datetime.strptime(name[len("gaia-logs-"):], "%Y.%m.%d").date()
+        except ValueError:
+            continue
+        if (today - day).days > LOG_OPEN_DAYS:
+            old.append(name)
+    old.sort()
+    closed, errors = [], []
+    for i in range(0, len(old), 40):
+        batch = old[i:i + 40]
+        try:
+            urlopen(Request(f"{ES_ENDPOINT}/{','.join(batch)}/_close", data=b"",
+                            method="POST"), timeout=60).read()
+            closed.extend(batch)
+        except Exception as e:
+            errors.append(str(e))
+    if closed:
+        log.info("Log window: closed %d indexes older than %d days (%s .. %s)",
+                 len(closed), LOG_OPEN_DAYS, closed[0], closed[-1])
+    return {"ok": not errors, "closed": closed, "errors": errors,
+            "open_days": LOG_OPEN_DAYS, "at": datetime.now(timezone.utc).isoformat()}
 
 
 class DoctorHandler(BaseHTTPRequestHandler):

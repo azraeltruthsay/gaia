@@ -46,7 +46,7 @@
       "endpoint": "http://localhost:8092",
       "max_model_len": 8192,
       "compact_prompt": true,
-      "description": "Core (Operator) \u2014 embedded GAIA Engine in gaia-core, Gemma4-12B-GAIA-Core-v2 on gaia_cpp: ctx 8192 on the GPU (GGUF_CTX_SIZE_GPU), 16384 on the CPU. 4096 was the E4B's and made every 12B prompt 'tiny' (ecm4)."
+      "description": "Core (Operator) \u2014 embedded GAIA Engine in gaia-core, Gemma4-12B-GAIA-Core-v2 on gaia_cpp: ctx 8192 on the GPU (GGUF_CTX_SIZE_GPU) and on the CPU (CORE_CPU_CTX). 4096 was the E4B's and made every 12B prompt 'tiny' (ecm4)."
     },
     "observer": {
       "enabled": true,
