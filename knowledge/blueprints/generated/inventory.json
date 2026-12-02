@@ -9842,7 +9842,6 @@
  },
  "sleep_tasks": [
   "adversarial_resilience_drill",
-  "auto_as_built_update",
   "blueprint_validation",
   "code_evolution",
   "codemind_cycle",

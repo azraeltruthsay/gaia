@@ -51,7 +51,7 @@ class TestRegistration:
     def test_default_task_ids(self, scheduler):
         ids = {t.task_id for t in scheduler._tasks}
         expected_subset = {
-            "auto_as_built_update", "conversation_curation", "samvega_introspection",
+            "conversation_curation", "samvega_introspection",
             "blueprint_validation", "code_evolution",
             "initiative_cycle", "knowledge_research",
             "wiki_doc_regen", "adversarial_resilience_drill",
@@ -376,7 +376,8 @@ class TestBlueprintValidation:
         """rdq1: promotion_readiness and code_review checked hand-kept
         blueprints; blueprints are generated now."""
         ids = {t.task_id for t in scheduler._tasks}
-        assert not ids & {"promotion_readiness", "code_review"}
+        assert not ids & {"promotion_readiness", "code_review", "auto_as_built_update",
+                          "kv_cache_checkpoint"}
 
 
 

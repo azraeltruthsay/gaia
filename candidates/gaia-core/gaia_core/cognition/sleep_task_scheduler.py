@@ -175,20 +175,6 @@ class SleepTaskScheduler:
         """Register built-in maintenance tasks."""
 
         self.register_task(SleepTask(
-            task_id="auto_as_built_update",
-            task_type="maintenance",
-            priority=1, # Run first!
-            interruptible=False,
-            estimated_duration_seconds=10,
-            handler=self._run_golden_thread_sync,
-            # 2wr: golden thread doesn't need 10-second cadence; throttle
-            # so lower-priority tasks can win sleep slots. x9h9: 60 s still
-            # rewrote the report 194 times in three hours; code changes come
-            # in commits, so every 15 min is plenty.
-            min_interval_seconds=900,
-        ))
-
-        self.register_task(SleepTask(
             task_id="conversation_curation",
             task_type="conversation_curation",
             priority=1,
@@ -742,23 +728,6 @@ class SleepTaskScheduler:
                     logger.debug("Embedding validation for %s failed", kb_name, exc_info=True)
         except Exception:
             logger.debug("Embedding validation skipped", exc_info=True)
-
-    def _run_golden_thread_sync(self) -> None:
-        """Generate a fresh 'As-Built' report of the codebase at the start of sleep."""
-        try:
-            from gaia_common.utils.code_evolution import generate_code_evolution_snapshot
-            
-            # Write to /shared/ (writable) not /knowledge/system_reference/ (read-only mount)
-            output_path = "/shared/docs_drafts/AS_BUILT_LATEST.md"
-            generate_code_evolution_snapshot(
-                project_root="/gaia/GAIA_Project",
-                output_path=output_path,
-            )
-            logger.debug("Golden Thread: As-Built report checked at %s", output_path)
-        except ImportError:
-            logger.debug("code_evolution module not available, skipping golden thread sync")
-        except Exception as e:
-            logger.error("Golden Thread sync failed: %s", e, exc_info=True)
 
     def _run_docs_maintenance(self, **kwargs) -> None:
         """Detect stale documentation and draft update suggestions.
