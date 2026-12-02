@@ -11123,7 +11123,7 @@ Start your response with the first line of the file."""
             result = self._execute_mcp_tool(primary_tool, session_id=session_id)
             packet.tool_routing.execution_result = result
             if result.success and forced_tool is None and primary_tool.selection_confidence < 0.9:
-                self._note_selector_example(user_input, primary_tool)
+                self._note_selector_example(user_input, primary_tool, session_id)
             packet.tool_routing.execution_status = (
                 ToolExecutionStatus.EXECUTED if result.success
                 else ToolExecutionStatus.FAILED
@@ -11654,7 +11654,7 @@ Start your response with the first line of the file."""
             if not pre_send_check.applies(source, session_id, intent, question, casual):
                 return reply, "skipped"
             text, outcome = pre_send_check.check_before_sending(
-                question, reply, turn_evidence(packet), self.model_pool)
+                question, reply, turn_evidence(packet), self.model_pool, session_id=session_id)
             if outcome != "skipped":
                 try:
                     packet.metadata = {**(getattr(packet, "metadata", None) or {}), "presend_checked": outcome}
@@ -11681,9 +11681,13 @@ Start your response with the first line of the file."""
             logger.debug("Selector examples unavailable", exc_info=True)
             return ""
 
-    def _note_selector_example(self, user_input: str, tool) -> None:
+    def _note_selector_example(self, user_input: str, tool, session_id: str = "") -> None:
         """A lookup her selector chose that worked becomes an example (read-only
-        calls only; a confirmed Samvega finding outranks it if it was wrong)."""
+        calls only; a confirmed Samvega finding outranks it if it was wrong).
+        Not from a drill (rdq1.2): its examples are read back on real turns."""
+        from gaia_common.utils.drill import is_drill_session
+        if is_drill_session(session_id):
+            return
         try:
             from gaia_common.utils import selector_examples
             from gaia_core.cognition.finding_grounding import _read_only

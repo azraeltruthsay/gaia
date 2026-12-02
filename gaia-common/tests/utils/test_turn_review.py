@@ -227,3 +227,18 @@ def test_oldest_first_shows_first_turns_and_their_times(tmp_path):
     assert "the first 1 shown" in r["text"]
     newest = T.review_turns(log, hist, since=since, now=NOW, limit=1)
     assert newest["turns"][0]["packet"] != "web_a"
+
+
+def test_drill_sessions_left_out_unless_named(tmp_path):
+    """rdq1.2: 1,394 of 1,398 turns in a day were drills; self_review filed
+    their "issues" in her ledger. drill_review reviews drills on purpose."""
+    log, hist = _setup(tmp_path)
+    log.write_text(LOG.replace(
+        _l("16:35:12", "INFO", "GAIA.Core.API", "Processing packet web_c"),
+        _l("16:32:00", "INFO", "GAIA.Core.API", "Processing packet pkt-simon-1: 'What is the capital of Japan?...' from discord") + "\n"
+        + _l("16:32:01", "INFO", "GAIA.PromptBuilder", "Final prompt assembled for session 'simon-20261108-x'. Messages: 2") + "\n"
+        + _l("16:35:12", "INFO", "GAIA.Core.API", "Processing packet web_c")))
+    since = T.parse_window_bound(60, NOW)
+    assert "capital of Japan" not in T.review_turns(log, hist, since=since, now=NOW)["text"]
+    assert "capital of Japan" in T.review_turns(log, hist, since=since, now=NOW, include_machine=True)["text"]
+    assert "capital of Japan" in T.review_turns(log, hist, since=since, now=NOW, session="simon-20261108-x")["text"]

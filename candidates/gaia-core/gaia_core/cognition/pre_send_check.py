@@ -57,7 +57,7 @@ def applies(source: str, session_id: str, intent: str, question: str, casual: bo
 
 def check_before_sending(question: str, reply: str, evidence: str, model_pool, *,
                          generate: Optional[Callable] = None, look_up_fn: Optional[Callable] = None,
-                         rewrite: Optional[Callable] = None) -> Tuple[str, str]:
+                         rewrite: Optional[Callable] = None, session_id: str = "") -> Tuple[str, str]:
     """Returns (text to send, outcome): outcome is one of skipped, ok,
     regrounded, kept (contradicted, but no rewrite held up)."""
     from gaia_core.cognition import finding_grounding as fg
@@ -76,7 +76,7 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
         return reply, "ok"
     r = wrong[0]
     call, ev = r.get("call") or "", r.get("evidence") or evidence
-    _remember(question, call)
+    _remember(question, call, session_id)
     # Regrounding needs a source that answers the question. Her tool list
     # says which tools exist, not which she uses most; rewritten from it,
     # "the ones I reach for most are [all 17]" passed the check (2026-11-22).
@@ -101,8 +101,9 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
     return reply, "kept"
 
 
-def _remember(question: str, call: str) -> None:
-    if not call:
+def _remember(question: str, call: str, session_id: str = "") -> None:
+    from gaia_common.utils.drill import is_drill_session
+    if not call or is_drill_session(session_id):   # rdq1.2: a drill doesn't teach her selector
         return
     try:
         from gaia_common.utils import selector_examples

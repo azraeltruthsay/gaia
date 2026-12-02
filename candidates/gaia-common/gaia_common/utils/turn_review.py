@@ -313,10 +313,14 @@ def review_turns(log_file: Path, history_dir: Path, since: Optional[datetime] = 
                  until: Optional[datetime] = None, limit: int = 12, search: str = "",
                  session: str = "", now: Optional[datetime] = None, text_budget: int = 3600,
                  include_reviews: bool = False, skills_dir: Optional[Path] = None,
-                 oldest_first: bool = False) -> dict:
+                 oldest_first: bool = False, include_machine: bool = False) -> dict:
     """oldest_first: show the first turns after `since` instead of the last ones,
     so a reader working through a long window in order (the self_review sleep
-    task, a0aw.4) misses none; `turns[-1]["ts"]` is where to continue."""
+    task, a0aw.4) misses none; `turns[-1]["ts"]` is where to continue.
+    Sessions no person is in (drills, tests, replays) are left out unless
+    asked for by name or with include_machine (rdq1.2: 1,394 of 1,398 turns in
+    a day were drills, and self_review filed their "issues" in her ledger;
+    drill_review reviews drills on purpose)."""
     now = now or datetime.now(timezone.utc)
     since = since or now - timedelta(hours=1)
     turns = split_turns(read_log_lines(log_paths(log_file), since))
@@ -341,6 +345,9 @@ def review_turns(log_file: Path, history_dir: Path, since: Optional[datetime] = 
         kept = [t for t in turns if not _is_review(t) and t.get("session") not in review_sessions]
         reviews, turns = len(turns) - len(kept), kept
 
+    if not include_machine and not session:
+        from gaia_common.utils.drill import is_machine_session
+        turns = [t for t in turns if not is_machine_session(t.get("session"))]
     if until:
         turns = [t for t in turns if t["ts"] <= until]
     if session:
