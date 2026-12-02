@@ -274,6 +274,7 @@ class TestAbsoluteResults:
 
     def _ddgs(self, monkeypatch, *batches):
         calls = iter(batches)
+        seen = self.backends = []
 
         class FakeDDGS:
             def __enter__(self):
@@ -282,7 +283,8 @@ class TestAbsoluteResults:
             def __exit__(self, *a):
                 return False
 
-            def text(self, query, max_results=5):
+            def text(self, query, max_results=5, backend="auto"):
+                seen.append(backend)
                 return next(calls)
 
         fake = types.ModuleType("ddgs")
@@ -297,6 +299,23 @@ class TestAbsoluteResults:
         good = {"href": "https://www.gutenberg.org/x"}
         self._ddgs(monkeypatch, [{"href": "/url?q=a"}], [good])
         assert web_tools._ddg_search("q", 5) == [good]
+
+    def test_random_engines_empty_then_the_working_ones(self, monkeypatch):
+        """wdzh: "auto" landed on engines that answer nothing; ask the ones that work."""
+        good = {"href": "https://en.wikipedia.org/wiki/Tungsten"}
+        monkeypatch.delenv("WEB_SEARCH_FALLBACK_BACKENDS", raising=False)
+        self._ddgs(monkeypatch, [], [], [good])
+        assert web_tools._ddg_search("q", 5) == [good]
+        assert self.backends == ["auto", "auto", "bing,google"]
+
+    def test_fallback_engines_can_be_switched_off(self, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_FALLBACK_BACKENDS", "")
+        self._ddgs(monkeypatch, [], [])
+        monkeypatch.setitem(sys.modules, "duckduckgo_search", None)
+        import requests
+        monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+        assert web_tools._ddg_search("q", 5) == []
+        assert self.backends == ["auto", "auto"]
 
 
 class TestTextWithBreaks:

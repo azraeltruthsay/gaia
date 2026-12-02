@@ -501,6 +501,14 @@ def annotate_entry(
         return True
 
 
+_SEARCH_WORD_RE = re.compile(r"[a-z0-9][a-z0-9'-]*")
+_SEARCH_STOP = frozenset("""about after again also and any are because been before being but can could
+did does doing each for from had has have her here hers him his how into its just like more most not now
+off once only other our out over own same she should some such than that the their them then there these
+they this those through too under until very was were what when where which while who whom why will with
+would you your yours yourself""".split())
+
+
 def search_entries(
     query: str,
     k: int = 5,
@@ -530,7 +538,11 @@ def search_entries(
     q = (query or "").lower().strip()
     if not q:
         return []
-    terms = [t for t in re.split(r"\s+", q) if len(t) >= 3]
+    # wdzh: whole content words. Substrings of every word let "what", "the"
+    # and "point" (in "checkpoint") match any entry, and "tungsten?" kept its
+    # "?" and matched nothing: two sleep-cycle entries came back as grounding
+    # for "What is the boiling point of tungsten?".
+    terms = [t for t in _SEARCH_WORD_RE.findall(q) if len(t) >= 3 and t not in _SEARCH_STOP]
     if not terms:
         return []
 
@@ -545,12 +557,15 @@ def search_entries(
         tags_lower = " ".join(t.lower() for t in (e.tags or []))
         id_lower = (e.id or "").lower()
         iw_lower = (e.in_world_date or "").lower()
+        body_words = set(_SEARCH_WORD_RE.findall(body_lower))
+        tag_words = set(_SEARCH_WORD_RE.findall(tags_lower))
         score = 0.0
         for term in terms:
-            if term in body_lower:
+            if term in body_words:
                 score += 1.0
-            if term in tags_lower:
+            if term in tag_words:
                 score += 2.0
+            # ids and in-world dates hold dates ("2026-12-01"): substrings
             if term in id_lower:
                 score += 2.0
             if iw_lower and term in iw_lower:

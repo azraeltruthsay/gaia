@@ -497,6 +497,26 @@ def _ddg_search(query: str, max_results: int) -> List[dict]:
     except Exception as e:
         logger.warning("ddgs search failed: %s", e)
 
+    # wdzh: ddgs's "auto" picks engines at random, and most of them answer
+    # nothing (2026-12-02: 7 of 10 empty or rate-limited; 19 of 29 searches
+    # failed). "What is the boiling point of tungsten?" found nothing that
+    # way and she answered without it. The same query, once, on the engines
+    # that work.
+    fallback = os.environ.get("WEB_SEARCH_FALLBACK_BACKENDS", "bing,google").strip()
+    if fallback:
+        try:
+            from ddgs import DDGS
+            with DDGS() as ddgs:
+                results = _absolute_results(ddgs.text(query, max_results=max_results, backend=fallback))
+            if results:
+                logger.info("web_search: found %d on %s after the random engines found none",
+                            len(results), fallback)
+                return results
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.warning("ddgs search on %s failed: %s", fallback, e)
+
     # Try legacy duckduckgo_search library
     try:
         from duckduckgo_search import DDGS  # type: ignore[assignment]
