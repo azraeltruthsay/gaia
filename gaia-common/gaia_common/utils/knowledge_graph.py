@@ -1731,8 +1731,13 @@ class KnowledgeGraph:
             if model_path:
                 self.add_triple(model_name, "model_path", model_path, source="gaia_constants")
 
-        # Domain tools
-        for domain in constants.get("DOMAIN_TOOLS", {}).keys():
-            self.add_triple("gaia-mcp", "exposes_domain", domain, source="gaia_constants")
+        # Domain tools: from domain_tools.DOMAIN_TOOLS, their one source
+        # (gaia_constants has no DOMAIN_TOOLS key, so this seeded nothing; rdq1)
+        try:
+            from gaia_common.utils.domain_tools import DOMAIN_TOOLS
+        except Exception:
+            DOMAIN_TOOLS = {}
+        for domain in DOMAIN_TOOLS:
+            self.add_triple("gaia-mcp", "exposes_domain", domain, source="domain_tools")
 
         logger.info("KG seeded from gaia_constants: %s", self.stats())

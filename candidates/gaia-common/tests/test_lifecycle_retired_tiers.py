@@ -15,3 +15,4 @@ def test_default_snapshot_has_no_nano():
 
 def test_no_gear_expects_nano():
     assert all("nano" not in tiers for tiers in TIER_EXPECTATIONS.values())
+
