@@ -355,7 +355,7 @@ class TestBackgroundInference:
         pool = MagicMock()
         pool.get_model_for_role.return_value = _LLM()
         fut = GoalDetector().start_inference(_make_packet("chat", "what should I pack?"), sm, "s1", pool, intent="chat")
-        assert fut.result(timeout=5).goal_id == "trip_planning"
+        assert fut.result(timeout=5).goal.goal_id == "trip_planning"
         assert "User: I'm going to Lisbon" in seen["prompt"] and "GAIA: Lovely city." in seen["prompt"]
 
 
@@ -375,3 +375,36 @@ class TestNoGpuToSpare:
                                              "s1", pool, role="prime")
         fut.result(timeout=5)
         pool.get_model_for_role.assert_called_with("prime")
+
+
+class TestNeedsOutside:
+    """The goal inference also judges whether the turn needs knowledge from
+    outside her memory; the knowledge router reads it (2026-12-02)."""
+
+    def test_parsed_from_the_reply(self):
+        assert gd.needs_outside_from("GOAL_ID: x\nNEEDS_OUTSIDE: yes") is True
+        assert gd.needs_outside_from("NEEDS_OUTSIDE: No") is False
+        assert gd.needs_outside_from("GOAL_ID: x") is None
+
+    def test_read_from_a_finished_inference(self):
+        assert gd.needs_outside_world(_done(gd.InferredGoal(_goal("trip"), True))) is True
+        assert gd.needs_outside_world(_done(gd.InferredGoal(_goal("chat"), False))) is False
+
+    def test_unknown_when_not_in(self):
+        assert gd.needs_outside_world(None) is None
+        assert gd.needs_outside_world(Future()) is None              # not done, no wait
+        assert gd.needs_outside_world(_done(_goal("old_style"))) is None
+
+    def test_detect_still_gets_the_goal(self):
+        sm = _make_session_manager()
+        state = GoalDetector().detect(_make_packet("chat", "plan my trip"), sm, "s1",
+                                      inference=_done(gd.InferredGoal(_goal("trip_planning"), True)))
+        assert state.current_goal.goal_id == "trip_planning"
+
+    def test_late_inferred_goal_is_kept_for_next_turn(self, monkeypatch):
+        gd._LATE.clear()
+        monkeypatch.setattr(gd, "WAIT_SECONDS", 0.01)
+        slow = Future()
+        GoalDetector().detect(_make_packet("chat", "x"), _make_session_manager(), "s9", inference=slow)
+        slow.set_result(gd.InferredGoal(_goal("debugging"), False))
+        assert gd._LATE["s9"].goal_id == "debugging"

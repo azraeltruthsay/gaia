@@ -53,3 +53,15 @@ def test_goes_out(text):
 def test_a_disputed_fact_may_be_looked_up():
     assert web_unwarranted("No, I'm pretty sure it's Sydney.") == "statement"
     assert web_unwarranted("No, I'm pretty sure it's Sydney.", pushback=True) == ""
+
+
+@pytest.mark.parametrize("text,asks", [
+    ("Search the web for the boiling point of ethanol", True),
+    ("Because you're looking it up, tell me which section of the code covers seals.", True),
+    ("Can you cite a source for that?", True),
+    ("What is the capital of Australia?", False),
+    ("Write a haiku about rain.", False),
+])
+def test_asks_to_look_up(text, asks):
+    from gaia_core.cognition.nlu.intent_detection import asks_to_look_up
+    assert asks_to_look_up(text) is asks

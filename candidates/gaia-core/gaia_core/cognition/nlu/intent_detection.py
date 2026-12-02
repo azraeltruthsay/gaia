@@ -979,6 +979,18 @@ _WEB_GREETING_RE = re.compile(r"^\s*(?:hi|hey|hello|howdy|yo|good (?:morning|aft
 _WEB_TOPIC_RE = re.compile(r"[A-Za-z0-9' -]+")
 
 
+_LOOKUP_RE = re.compile(
+    r"\b(?:look(?:s|ing|ed)? (?:it |that |this |them )?up|search(?:ing)? (?:the web|online|for)|google"
+    r"|on the web|online|check (?:online|the web|a source)|cite|citation|source for|according to"
+    r"|which section|what section)\b", re.IGNORECASE)
+
+
+def asks_to_look_up(text: str) -> bool:
+    """The person asks for a looked-up answer ("search the web for...",
+    "because you're looking it up, tell me which section of the WAC")."""
+    return bool(_LOOKUP_RE.search(text or ""))
+
+
 def web_unwarranted(text: str, pushback: bool = False) -> str:
     """Why this turn's own words shouldn't go to a web search engine, or ""
     when they may: "greeting", "statement" (nothing asked), "about her",

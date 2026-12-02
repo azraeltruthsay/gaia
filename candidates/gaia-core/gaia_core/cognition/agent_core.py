@@ -4219,13 +4219,35 @@ class AgentCore:
                             logger.info("KnowledgeRouter: no web — %s", _stays_home)
                     except Exception:
                         logger.debug("web gate failed", exc_info=True)
+                    # Her own judgement on the web (the goal inference, which
+                    # read the conversation, also says whether answering needs
+                    # outside knowledge): "no" keeps it home, except for what
+                    # changes in the world (current office-holders), worked
+                    # problems, an explicit lookup and a disputed fact. Not in
+                    # yet: the rules above decide alone. The privacy floor
+                    # applies either way (2026-12-02).
+                    _model_says_no = False
+                    try:
+                        from gaia_core.cognition.goal_detector import needs_outside_world
+                        from gaia_core.cognition.nlu.intent_detection import (
+                            asks_to_look_up, is_current_question, is_worked_problem)
+                        _needs = needs_outside_world(_goal_inference, wait=0.5)
+                        _u = user_input or ""
+                        if _needs is False and not (_pushback or is_current_question(_u)
+                                                    or is_worked_problem(_u) or asks_to_look_up(_u)):
+                            _model_says_no = True
+                            logger.info("KnowledgeRouter: no web — she judged it needs nothing outside her memory")
+                        elif _needs is not None:
+                            logger.info("KnowledgeRouter: her web judgement: %s", "needs outside" if _needs else "no (overridden)")
+                    except Exception:
+                        logger.debug("model web judgement unavailable", exc_info=True)
                     logger.info("KnowledgeRouter: calling ground_query for '%s' (intent=%s)", user_input[:50], plan.intent if plan else "?")
                     _grounding_ctx = ground_query(
                         query=user_input,
                         intent=plan.intent if plan else "other",
                         # gwrg: a third search of the same question added nothing
                         skip_web=(_web_pre_executed or _theirs_not_the_webs or _not_the_webs
-                                  or _her_own_thinking or bool(_stays_home)),
+                                  or _her_own_thinking or bool(_stays_home) or _model_says_no),
                     )
                 outcome_ledger.record_lookup(
                     session_id, packet.header.packet_id,

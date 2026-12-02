@@ -13,7 +13,7 @@ import re
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 from gaia_common.protocols.cognition_packet import (
     CognitionPacket,
@@ -54,6 +54,34 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="goal")
 _LATE: Dict[str, "DetectedGoal"] = {}
 _LATE_LOCK = threading.Lock()
 
+class InferredGoal(NamedTuple):
+    """What the background inference returns: the goal, and whether the
+    turn needs knowledge from outside her memory (None: it didn't say)."""
+    goal: "DetectedGoal"
+    needs_outside: Optional[bool]
+
+
+_NEEDS_RE = re.compile(r"NEEDS_OUTSIDE:\s*(yes|no)\b", re.IGNORECASE)
+
+
+def needs_outside_from(text: str) -> Optional[bool]:
+    m = _NEEDS_RE.search(text or "")
+    return None if not m else m.group(1).lower() == "yes"
+
+
+def needs_outside_world(inference: Optional[Future], wait: float = 0.0) -> Optional[bool]:
+    """The model's judgement on whether this turn needs outside knowledge:
+    True/False, or None when it isn't in (not started, not done, or silent).
+    Read when the knowledge router decides on the web."""
+    if inference is None:
+        return None
+    try:
+        res = inference.result(timeout=wait) if wait else (inference.result() if inference.done() else None)
+    except Exception:
+        return None
+    return res.needs_outside if isinstance(res, InferredGoal) else None
+
+
 # LLM prompt template — kept lean
 _GOAL_PROMPT = """\
 Given the conversation so far, the user's latest message and its detected intent, classify what the user is trying to accomplish overall in 1-2 words (snake_case) and a brief description. If the conversation has moved on to something new, give the new goal.
@@ -64,10 +92,13 @@ Recent conversation:
 Intent: {intent}
 User message: {user_input}
 
+Also say whether answering needs facts from outside GAIA's own memory and this conversation (public facts, current events, references, documents on the web): yes or no. Greetings, thanks, feelings, plans, creative writing, and questions about GAIA herself, the user, or this conversation are no.
+
 Respond in exactly this format:
 GOAL_ID: <snake_case_id>
 DESCRIPTION: <one sentence description>
-CONFIDENCE: high|medium|low"""
+CONFIDENCE: high|medium|low
+NEEDS_OUTSIDE: yes|no"""
 
 
 def _parse_goal_confidence(raw: str) -> GoalConfidence:
@@ -133,7 +164,7 @@ class GoalDetector:
             if late is not None:   # last turn's inference, finished after that turn
                 carried = self._adopt(carried, late)
             try:
-                goal = inference.result(timeout=WAIT_SECONDS)
+                goal = _goal_of(inference.result(timeout=WAIT_SECONDS))
             except Exception:
                 goal = None
                 if not inference.done():
@@ -193,7 +224,7 @@ class GoalDetector:
         return _EXECUTOR.submit(self._infer, user_input, intent or "unknown", history, model_pool, role)
 
     def _infer(self, user_input: str, intent: str, history: str, model_pool,
-               role: str = "lite") -> Optional["DetectedGoal"]:
+               role: str = "lite") -> Optional[InferredGoal]:
         try:
             llm = model_pool.get_model_for_role(role)
         except Exception:
@@ -207,7 +238,8 @@ class GoalDetector:
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.2, max_tokens=128)
             text = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-            return self._parse_llm_response(text)
+            goal = self._parse_llm_response(text)
+            return InferredGoal(goal, needs_outside_from(text)) if goal else None
         except Exception as e:
             logger.warning(f"Goal inference failed: {e}")
             return None
@@ -394,9 +426,13 @@ class GoalDetector:
         session_manager.set_session_meta(session_id, "goal_state", serialized)
 
 
+def _goal_of(res) -> Optional["DetectedGoal"]:
+    return res.goal if isinstance(res, InferredGoal) else res
+
+
 def _keep_late(session_id: str, fut: Future) -> None:
     try:
-        goal = fut.result()
+        goal = _goal_of(fut.result())
     except Exception:
         return
     if goal is not None:
