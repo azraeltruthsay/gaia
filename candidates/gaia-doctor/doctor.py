@@ -2517,6 +2517,34 @@ def _check_authority_pin():
         _alarmed_services.discard("authority_pin")
 
 
+# ── Neural Handoff (gqqd) ────────────────────────────────────────────────
+# A gear shift carries the mind's context across (capture -> replay). It
+# failed silently for three weeks after Core moved to gaia_cpp; the
+# orchestrator now records each handoff per tier and the doctor says so
+# when one fails.
+HANDOFF_ALARM_WINDOW = int(os.environ.get("HANDOFF_ALARM_WINDOW", "3600"))
+
+
+def _check_neural_handoff():
+    try:
+        resp = urlopen(f"{ORCHESTRATOR_ENDPOINT}/consciousness/matrix", timeout=5)
+        matrix = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return   # the orchestrator's own health check covers it being down
+    now = time.time()
+    failed = []
+    for tier, st in (matrix or {}).items():
+        h = (st or {}).get("last_handoff") if isinstance(st, dict) else None
+        if h and h.get("result") in ("capture_failed", "replay_failed") \
+                and now - float(h.get("at", 0)) < HANDOFF_ALARM_WINDOW:
+            failed.append(f"{tier}: {h['result']}")
+    if failed and "neural_handoff" not in _alarmed_services:
+        raise_alarm("neural_handoff", "a gear shift lost the mind's context (" + ", ".join(failed)
+                    + "): the new model started cold")
+    elif not failed:
+        _alarmed_services.discard("neural_handoff")
+
+
 # ── Generated inventory (rdq1.1) ─────────────────────────────────────────
 # knowledge/blueprints/generated/ is written from the code by
 # scripts/generate_inventory.py. The doctor checks it hourly and says so
@@ -3630,6 +3658,11 @@ def poll_cycle():
         _check_authority_pin()
     except Exception:
         log.debug("Authority pin check failed", exc_info=True)
+
+    try:
+        _check_neural_handoff()
+    except Exception:
+        log.debug("Neural handoff check failed", exc_info=True)
 
     try:
         _check_inventory()

@@ -700,6 +700,9 @@ def deliberate(
             )
             if adapter_name:
                 forward_kwargs["adapter_name"] = adapter_name
+            # gqqd: this is the conversation's own turn; the engine carries its
+            # prompt across a gear shift (not the last internal check's)
+            forward_kwargs["continuity"] = True
             if native_thinking:
                 # Opt in explicitly: the engine masks Qwen's <think> token
                 # unless asked, and the client sends enable_thinking=True on

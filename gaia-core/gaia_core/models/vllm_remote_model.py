@@ -219,6 +219,7 @@ class VLLMRemoteModel:
         "guided_grammar", "guided_decoding_backend",
         "response_format", "stop", "chat_template_kwargs",
         "skip_prefix",  # GAIA Engine: skip KV prefix/awareness/clock injection
+        "continuity",   # GAIA Engine: this is the conversation's turn (gqqd)
         "include_stop_str_in_output",
     })
 

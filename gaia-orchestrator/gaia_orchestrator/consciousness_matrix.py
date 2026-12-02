@@ -51,6 +51,10 @@ class TierState:
     transitioning: bool = False
     loading: bool = False  # uxfh: the engine reports a load in progress
     error: str = ""
+    # gqqd: the last Neural Handoff across a gear shift: {"at", "result",
+    # "tokens"}; result is replayed / capture_failed / replay_failed. The
+    # doctor alarms on a failure (it failed silently for three weeks).
+    last_handoff: Optional[dict] = None
 
     @property
     def ok(self) -> bool:
@@ -71,6 +75,7 @@ class TierState:
             "transitioning": self.transitioning,
             "loading": self.loading,
             "error": self.error,
+            "last_handoff": self.last_handoff,
         }
 
 
@@ -609,7 +614,8 @@ class ConsciousnessMatrix:
                 # Load GGUF on CPU
                 # Neural Handoff: capture context before unloading GPU engine
                 handoff_context = None
-                if from_level == ConsciousnessLevel.CONSCIOUS:
+                handoff = from_level == ConsciousnessLevel.CONSCIOUS
+                if handoff:
                     handoff_context = await self._capture_context(tier, endpoint)
                 # Unload current if anything is loaded
                 if from_level in (ConsciousnessLevel.CONSCIOUS, ConsciousnessLevel.SUBCONSCIOUS):
@@ -628,13 +634,21 @@ class ConsciousnessMatrix:
                     gpu_freed.set()
                 result = await self._load_tier_cpu(tier, endpoint, state)
                 # Neural Handoff: replay captured context into the CPU backend
-                if result.get("ok") and handoff_context is not None:
-                    replayed = await self._replay_context(tier, endpoint)
-                    result["neural_handoff"] = "replayed" if replayed else "skipped"
+                if result.get("ok") and handoff:
+                    self._note_handoff(state, handoff_context, result,
+                                       await self._replay_context(tier, endpoint)
+                                       if handoff_context else "")
                 return result
 
             elif to_level == ConsciousnessLevel.CONSCIOUS:
                 # Load safetensors on GPU
+                # Neural Handoff the other way (gqqd): what the CPU model was
+                # holding is replayed into the GPU model, so coming back up a
+                # gear doesn't start cold either.
+                handoff_context = None
+                handoff = from_level == ConsciousnessLevel.SUBCONSCIOUS
+                if handoff:
+                    handoff_context = await self._capture_context(tier, endpoint)
                 if from_level in (ConsciousnessLevel.CONSCIOUS, ConsciousnessLevel.SUBCONSCIOUS):
                     unload_result = await self._unload_tier(tier, endpoint, state)
                     if not unload_result.get("ok"):
@@ -642,7 +656,12 @@ class ConsciousnessMatrix:
                             return unload_result  # r2kn: don't swap-kill a live generation
                         logger.warning("Unload %s before GPU load returned: %s", tier, unload_result)
                     await self._wait_for_manager_ready(tier, endpoint)
-                return await self._load_tier_gpu(tier, endpoint, state)
+                result = await self._load_tier_gpu(tier, endpoint, state)
+                if result.get("ok") and handoff:
+                    self._note_handoff(state, handoff_context, result,
+                                       await self._replay_context(tier, endpoint)
+                                       if handoff_context else "")
+                return result
 
         except Exception as e:
             state.error = str(e)[:200]
@@ -893,21 +912,39 @@ class ConsciousnessMatrix:
     # Shared path for context handoff files (inside gaia-shared Docker volume)
     _HANDOFF_DIR = "/shared/kvcache"
 
+    @staticmethod
+    def _note_handoff(state: "TierState", captured: Optional[dict], result: dict,
+                      replayed: str) -> None:
+        """Record how the Neural Handoff across this gear shift went (gqqd).
+        replayed: what _replay_context returned."""
+        if captured is None:
+            outcome = "capture_failed"
+        elif not captured:
+            outcome = "nothing_held"
+        else:
+            outcome = replayed or "replay_failed"
+        result["neural_handoff"] = outcome
+        state.last_handoff = {"at": time.time(), "result": outcome,
+                              "tokens": int((captured or {}).get("prefix_tokens", 0) or 0)}
+        log = logger.info if outcome in ("replayed", "nothing_held", "own_prefix") else logger.warning
+        log("Neural Handoff for %s: %s", state.tier, outcome)
+
     async def _capture_context(self, tier: str, endpoint: str) -> Optional[dict]:
-        """Capture prefix cache context from a GPU engine before unload.
+        """Capture the engine's context before a gear shift unloads it.
 
         Calls the GAIA Engine /cache/export_context endpoint to retrieve
         the raw segment text. This text is backend-agnostic and can be
         replayed into any inference backend to warm its KV cache.
 
-        Returns the context dict or None if capture failed/unavailable.
+        Returns the context dict, {} if the engine holds nothing to carry, or
+        None if the capture failed.
         """
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(f"{endpoint}/cache/export_context")
                 if resp.status_code == 200:
                     data = resp.json()
-                    if data.get("ok") and data.get("prefix_tokens", 0) > 0:
+                    if data.get("ok") and (data.get("prefix_tokens", 0) > 0 or data.get("prefix_text")):
                         # Persist to shared volume for the CPU backend to pick up
                         handoff_path = Path(self._HANDOFF_DIR) / tier / "handoff_context.json"
                         handoff_path.parent.mkdir(parents=True, exist_ok=True)
@@ -916,7 +953,7 @@ class ConsciousnessMatrix:
                             "prefix_text": data["prefix_text"],
                             "prefix_tokens": data["prefix_tokens"],
                             "captured_at": time.time(),
-                            "from_backend": "gaia_engine_gpu",
+                            "from_backend": data.get("source", "gaia_engine"),
                         }, indent=2))
                         logger.info(
                             "Neural Handoff: captured %d tokens (%d segments) from %s → %s",
@@ -925,68 +962,68 @@ class ConsciousnessMatrix:
                         )
                         return data
                     else:
-                        logger.debug("Neural Handoff: no prefix context to capture from %s", tier)
+                        logger.info("Neural Handoff: %s holds no context to carry", tier)
+                        return {}
                 else:
-                    logger.debug("Neural Handoff: export_context returned %d for %s", resp.status_code, tier)
+                    logger.warning("Neural Handoff: export_context returned %d for %s", resp.status_code, tier)
         except Exception as e:
-            logger.debug("Neural Handoff: context capture failed for %s: %s", tier, e)
+            logger.warning("Neural Handoff: context capture failed for %s: %s", tier, e)
         return None
 
-    async def _replay_context(self, tier: str, endpoint: str) -> bool:
-        """Replay captured context into a GGUF llama-server to warm its KV cache.
+    async def _replay_context(self, tier: str, endpoint: str) -> str:
+        """Carry the captured context into the newly loaded model.
 
-        Reads the handoff context file and sends the prefix text as a
-        completion request with max_tokens=1, which forces llama-server to
-        process the full prompt and populate its KV cache. The single
-        generated token is discarded.
+        gaia_cpp (and llama-server): the context text is prefilled with a
+        one-token completion, warming the KV for the next turn's shared
+        prefix. The torch engine keeps its context as named prefix segments
+        and persists them itself: segments captured from a torch engine are
+        set with /cache/update; text from gaia_cpp has nothing it can use,
+        so its own restored prefix stands ("own_prefix", not a failure).
 
-        Returns True if replay succeeded.
+        Returns "replayed", "own_prefix" or "replay_failed".
         """
         handoff_path = Path(self._HANDOFF_DIR) / tier / "handoff_context.json"
         if not handoff_path.exists():
-            logger.debug("Neural Handoff: no context file for %s at %s", tier, handoff_path)
-            return False
-
+            logger.warning("Neural Handoff: no context file for %s at %s", tier, handoff_path)
+            return "replay_failed"
         try:
             context = json.loads(handoff_path.read_text())
             prefix_text = context.get("prefix_text", "")
-            if not prefix_text.strip():
-                logger.debug("Neural Handoff: empty prefix text for %s", tier)
-                return False
-
-            # Age check — don't replay stale context (>10 min old)
-            captured_at = context.get("captured_at", 0)
-            age = time.time() - captured_at
-            if age > 600:
+            segments = context.get("segments") or {}
+            age = time.time() - context.get("captured_at", 0)
+            if age > 600:   # don't replay stale context
                 logger.info("Neural Handoff: context for %s is %.0fs old, skipping replay", tier, age)
-                return False
-
-            # Send as a completion to warm the KV cache.
-            # llama-server populates KV for the full prompt, we discard the output.
+                return "replay_failed"
             async with httpx.AsyncClient(timeout=60.0) as client:
+                backend = ""
+                try:
+                    backend = (await client.get(f"{endpoint}/health")).json().get("backend", "")
+                except Exception:
+                    pass
+                if backend == "engine":   # torch worker: segments or its own prefix
+                    if not segments:
+                        logger.info("Neural Handoff: %s's torch engine keeps its own persisted prefix", tier)
+                        return "own_prefix"
+                    resp = await client.post(f"{endpoint}/cache/update", json=segments)
+                    ok = resp.status_code == 200
+                    logger.info("Neural Handoff: %s %d segment(s) into %s's torch engine",
+                                "set" if ok else "could not set", len(segments), tier)
+                    return "replayed" if ok else "replay_failed"
+                if not prefix_text.strip():
+                    return "replay_failed"
                 resp = await client.post(
                     f"{endpoint}/v1/completions",
-                    json={
-                        "prompt": prefix_text,
-                        "max_tokens": 1,
-                        "temperature": 0.0,
-                    },
+                    json={"prompt": prefix_text, "max_tokens": 1, "temperature": 0.0},
                 )
                 if resp.status_code == 200:
-                    tokens = context.get("prefix_tokens", 0)
-                    logger.info(
-                        "Neural Handoff: replayed %d tokens into %s CPU backend (%.1fs old)",
-                        tokens, tier, age,
-                    )
-                    return True
-                else:
-                    logger.warning(
-                        "Neural Handoff: replay failed for %s (HTTP %d): %s",
-                        tier, resp.status_code, resp.text[:100],
-                    )
+                    logger.info("Neural Handoff: replayed %d tokens into %s (%s, %.1fs old)",
+                                context.get("prefix_tokens", 0), tier, backend or "?", age)
+                    return "replayed"
+                logger.warning("Neural Handoff: replay failed for %s (HTTP %d): %s",
+                               tier, resp.status_code, resp.text[:200])
         except Exception as e:
             logger.warning("Neural Handoff: replay failed for %s: %s", tier, e)
-        return False
+        return "replay_failed"
 
     async def _notify_core_refresh_pool(self):
         """Tell gaia-core to clear stale GPU model entries from its pool.

@@ -416,6 +416,13 @@
   {
    "exists": true,
    "from": "gaia-doctor",
+   "path": "/consciousness/matrix",
+   "to": "gaia-orchestrator",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
    "path": "/gpu/release",
    "to": "gaia-orchestrator",
    "where": "candidates/gaia-doctor/doctor.py"
@@ -4608,6 +4615,16 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "HANDOFF_ALARM_WINDOW": {
+     "candidate": null,
+     "code": [
+      "'3600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "HTTP_PORT": {
      "candidate": null,
      "code": [
@@ -6754,6 +6771,26 @@
     "VLLM_GPU_MEMORY_UTILIZATION"
    ],
    "env": {
+    "GAIA_CPP_CONTINUITY": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
+    "GAIA_CPP_CONTINUITY_DIR": {
+     "candidate": null,
+     "code": [
+      "'/shared/kv_states/continuity'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
     "GAIA_CPP_IMAGE_TOKENS": {
      "candidate": null,
      "code": [

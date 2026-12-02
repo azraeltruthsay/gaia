@@ -597,6 +597,17 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.warning("Shutdown checkpoint write failed", exc_info=True)
 
+    # gqqd: the embedded engine is a child process the container's stop
+    # signal never reaches (uvicorn is PID 1), so it was killed without
+    # saving. Unloading it here saves Core's KV and context for next start.
+    try:
+        import httpx
+        _url = os.environ.get("CORE_CPU_ENDPOINT", "http://localhost:8092").rstrip("/")
+        _r = httpx.post(f"{_url}/model/unload", timeout=30.0)
+        logger.info("Engine unloaded for shutdown (continuity saved): HTTP %s", _r.status_code)
+    except Exception:
+        logger.warning("Engine unload on shutdown failed", exc_info=True)
+
     if _audio_commentary is not None:
         _audio_commentary.stop()
         logger.info("Audio commentary daemon stopped")

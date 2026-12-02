@@ -96,6 +96,8 @@ None found.
 
 | Variable | Code default | Compose | Candidate |
 |---|---|---|---|
+| GAIA_CPP_CONTINUITY | `'1'` | - | - |
+| GAIA_CPP_CONTINUITY_DIR | `'/shared/kv_states/continuity'` | - | - |
 | GAIA_CPP_IMAGE_TOKENS | `'0'` | - | - |
 | GAIA_CPP_KV_BASELINE | `''` | - | - |
 | GAIA_CPP_KV_SNAPSHOTS | `'2'` | - | - |
