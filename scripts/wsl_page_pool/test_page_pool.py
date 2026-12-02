@@ -82,3 +82,18 @@ def test_low_memory_releases_then_backs_off(tmp_path, monkeypatch):
     pp.tend_pool(pool, cfg, "focusing", False, now=1700.0)
     assert len(pool.held) == 1
     pool.release_all()
+
+
+def test_maintenance_releases_the_pool(tmp_path, monkeypatch):
+    gears = _gear_dir(tmp_path)
+    cfg = {"dir": str(tmp_path), "gears": gears, "min_avail": 0, "interval": 600,
+           "headroom": 1e18, "orch": "", "doctor": ""}
+    pool = pp.Pool(); pool.sync(str(tmp_path), ["gpu.gguf"])
+    monkeypatch.setattr(pp, "orchestrator_state", lambda url: ("parked", False))
+    monkeypatch.setattr(pp, "maintenance_active", lambda url: True)
+    pp.cycle(pool, cfg)
+    assert pool.held == {}
+    monkeypatch.setattr(pp, "maintenance_active", lambda url: False)
+    pp.cycle(pool, cfg)                                       # out of maintenance: holds for the wake
+    assert [os.path.basename(v[2]) for v in pool.held.values()] == ["gpu.gguf"]
+    pool.release_all()

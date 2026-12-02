@@ -15,7 +15,8 @@ llama.cpp repacks the weights into its own memory), so the pool holds what
 the current gear does NOT have loaded and the likely next one needs. Gear 1
 holds gear 2's files (also park's); gear 2, park and sleep hold gear 1's;
 training holds nothing. Cost: restarting a service reloads the current
-gear's model from disk.
+gear's model from disk. Maintenance mode (the doctor's flag) also releases
+it: you park her to get the machine back, not to keep 14 GB warm.
 
 Arch has the tmpfs warm pool (scripts/seed_warm_pool.sh); this is for WSL.
 
@@ -31,6 +32,8 @@ Runs as root (systemd unit gaia-page-pool.service). Stdlib only.
   PAGE_POOL_POLL      seconds between gear checks (default 15)
   ORCHESTRATOR_URL    to skip clearing during a gear shift and release the pool
                       while training (MEDITATION) owns the machine
+  DOCTOR_URL          maintenance flag (/maintenance/status); unreachable = not
+                      in maintenance
 """
 
 import ctypes
@@ -83,7 +86,7 @@ def pool_names(state, gears=None):
     """Files the next shift from `state` loads that `state` doesn't have loaded.
     None for an unknown state (keep what's held)."""
     gears = gears or GEAR_FILES
-    if state == "meditation":
+    if state in ("meditation", "maintenance"):
         return []
     if state not in NEXT_GEARS:
         return None
@@ -185,6 +188,14 @@ def orchestrator_state(url):
     return d.get("state"), loading
 
 
+def maintenance_active(url):
+    try:
+        with urllib.request.urlopen(f"{url}/maintenance/status", timeout=5) as r:
+            return bool(json.load(r).get("active"))
+    except Exception:
+        return False
+
+
 def should_clear(mi, headroom, loading):
     other = mi.get("Cached", 0) - mi.get("Mlocked", 0)
     return (not loading) and other > headroom, other
@@ -231,6 +242,8 @@ def tend_cache(pool, cfg, loading):
 
 def cycle(pool, cfg, check_cache=True):
     state, loading = orchestrator_state(cfg["orch"])
+    if state is not None and maintenance_active(cfg.get("doctor", "")):
+        state = "maintenance"
     tend_pool(pool, cfg, state, loading)
     if check_cache:
         tend_cache(pool, cfg, loading)
@@ -247,6 +260,7 @@ def main():
         "interval": int(_env("PAGE_POOL_INTERVAL", "600")),
         "poll": int(_env("PAGE_POOL_POLL", "15")),
         "orch": _env("ORCHESTRATOR_URL", "http://localhost:6410"),
+        "doctor": _env("DOCTOR_URL", "http://localhost:6419"),
     }
     pool = Pool()
     stop = []
