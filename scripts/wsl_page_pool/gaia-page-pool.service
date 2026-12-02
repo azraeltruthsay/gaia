@@ -1,0 +1,17 @@
+[Unit]
+Description=GAIA WSL warm pool: keep the next gear's model files in RAM, clear other page cache
+After=docker.service
+ConditionPathExists=/proc/sys/fs/binfmt_misc/WSLInterop
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /gaia/GAIA_Project/scripts/wsl_page_pool/page_pool.py
+Environment=PAGE_POOL_DIR=/gaia/gaia-instance/gaia-models
+Environment=PAGE_POOL_HEADROOM_GB=6
+Environment=PAGE_POOL_INTERVAL=600
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
