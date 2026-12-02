@@ -957,6 +957,57 @@ def is_worked_problem(text: str) -> bool:
     return ("?" in t or bool(_PROBLEM_RE.search(t))) and len(_QUANTITY_RE.findall(t)) >= 2
 
 
+# ── What goes to the web (2026-12-02) ────────────────────────────────────
+# The knowledge router searched the web for any turn no exclusion caught,
+# so people's own words went verbatim to five search engines: greetings,
+# thanks, personal notes and plans, and requests about her own turns. Over
+# a month 85 of 178 router web lookups from real sessions were these. A question about the world, a
+# worked problem, an explicit lookup and a disputed fact still go out.
+_WEB_REQ = (r"tell me|give me|explain|describe|define|look (?:it |that |this )?up|search|find out"
+            r"|check (?:again|it|that)|summari[sz]e|compare|recite")
+_WEB_ASKS_RE = re.compile(r"\?|^\s*(?:gaia[,:]?\s*)?(?:what|who|when|where|why|how|which|is|are|does|do|did"
+                          r"|can|could|would|should)\b|\b(?:" + _WEB_REQ + r")\b", re.IGNORECASE)
+_WEB_REQUEST_RE = re.compile(r"\b(?:" + _WEB_REQ + r")\b", re.IGNORECASE)
+_WEB_HERS_RE = re.compile(r"\b(?:your|yours|yourself)\b", re.IGNORECASE)
+_WEB_MINE_RE = re.compile(r"\b(?:my|me|i|i'm|i've|mine)\b", re.IGNORECASE)
+_WEB_ABOUT_US_RE = re.compile(r"\b(?:did|do|does|were|are|have|had) you\b|\bwe (?:just|were)\b", re.IGNORECASE)
+_WEB_NAMES_RE = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}")
+_WEB_PERSONAL_RE = re.compile(r"\b(?:i|i'm|i've|i'd|me|my|we|we're|our|us|you|thanks?|thank you|haha|lol)\b",
+                              re.IGNORECASE)
+_WEB_GREETING_RE = re.compile(r"^\s*(?:hi|hey|hello|howdy|yo|good (?:morning|afternoon|evening|night))\b",
+                              re.IGNORECASE)
+_WEB_TOPIC_RE = re.compile(r"[A-Za-z0-9' -]+")
+
+
+def web_unwarranted(text: str, pushback: bool = False) -> str:
+    """Why this turn's own words shouldn't go to a web search engine, or ""
+    when they may: "greeting", "statement" (nothing asked), "about her",
+    "about the person", "about the conversation". A disputed fact (pushback)
+    may always be looked up."""
+    t = (text or "").strip()
+    if not t:
+        return "empty"
+    if pushback or is_world_question(t) or is_current_question(t) or is_worked_problem(t):
+        return ""
+    from gaia_core.utils.prompt_builder import is_check_in
+    if is_check_in(t) or (_WEB_GREETING_RE.match(t) and not _WEB_ASKS_RE.search(t)):
+        return "greeting"
+    named = bool(_WEB_NAMES_RE.search(t.replace("GAIA", "")))
+    if not _WEB_ASKS_RE.search(t):
+        if len(t.split()) <= 4 and _WEB_TOPIC_RE.fullmatch(t) and not _WEB_PERSONAL_RE.search(t):
+            return ""   # a bare topic: "capital of France"
+        return "statement"
+    if named:
+        return ""
+    if _WEB_HERS_RE.search(t):
+        return "about her"
+    if _WEB_MINE_RE.search(t) and not _WEB_REQUEST_RE.search(t):
+        return "about the person"
+    if _WEB_ABOUT_US_RE.search(t) and not _WEB_REQUEST_RE.search(t):
+        return "about the conversation"
+    return ""
+
+
 # im6c: "Write me a haiku about autumn rain" was grounded like a question
 # (intent brainstorming / write_file): memory and the web were searched and
 # Prime signed the haiku "Inspired by ... Richland, WA". Something to compose

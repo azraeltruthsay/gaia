@@ -1095,6 +1095,17 @@ def run_semantic_probe(
         if _theirs:
             logger.info("SemanticProbe: not searching the web for their own names: %s", _theirs)
             ungrounded = [e for e in ungrounded if e not in _theirs]
+    # 2026-12-02: names in a turn that stays home (thanks, plans, campaign
+    # notes, a question about her) don't go to a search engine either.
+    if ungrounded:
+        try:
+            from gaia_core.cognition.nlu.intent_detection import web_unwarranted
+            _why = web_unwarranted(user_input or "")
+            if _why:
+                logger.info("SemanticProbe: not searching the web (%s): %s", _why, ungrounded)
+                ungrounded = []
+        except Exception:
+            logger.debug("SemanticProbe: web gate failed", exc_info=True)
     if ungrounded:
         web_results = _web_search_fallback(ungrounded)
         if web_results:

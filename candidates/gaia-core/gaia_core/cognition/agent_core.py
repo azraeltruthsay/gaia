@@ -4207,13 +4207,25 @@ class AgentCore:
                             logger.info("KnowledgeRouter: no web — her own heartbeat thinking")
                     except Exception:
                         pass
+                    # 2026-12-02: a person's own words go to a search engine
+                    # only when they ask about the world (greetings, thanks,
+                    # plans, campaign notes and requests about her own turns
+                    # went out verbatim).
+                    _stays_home = ""
+                    try:
+                        from gaia_core.cognition.nlu.intent_detection import web_unwarranted
+                        _stays_home = web_unwarranted(user_input or "", pushback=bool(_pushback))
+                        if _stays_home:
+                            logger.info("KnowledgeRouter: no web — %s", _stays_home)
+                    except Exception:
+                        logger.debug("web gate failed", exc_info=True)
                     logger.info("KnowledgeRouter: calling ground_query for '%s' (intent=%s)", user_input[:50], plan.intent if plan else "?")
                     _grounding_ctx = ground_query(
                         query=user_input,
                         intent=plan.intent if plan else "other",
                         # gwrg: a third search of the same question added nothing
                         skip_web=(_web_pre_executed or _theirs_not_the_webs or _not_the_webs
-                                  or _her_own_thinking),
+                                  or _her_own_thinking or bool(_stays_home)),
                     )
                 outcome_ledger.record_lookup(
                     session_id, packet.header.packet_id,
