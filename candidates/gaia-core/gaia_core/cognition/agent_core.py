@@ -4057,6 +4057,18 @@ class AgentCore:
                                         _reading["label"], _reading.get("embed_sim"))
                     except Exception:
                         logger.debug("intent world check failed", exc_info=True)
+                if _is_personal:
+                    # Her own judgement (the goal inference read the
+                    # conversation): "What is the boiling point of tungsten?"
+                    # classed as chat was skipped and she said she didn't have
+                    # the number (2026-12-02).
+                    try:
+                        from gaia_core.cognition.goal_detector import needs_outside_world
+                        if needs_outside_world(_goal_inference, wait=0.5) is True:
+                            _is_personal = False
+                            logger.info("KnowledgeRouter: chat by intent, but she judged it needs outside knowledge: grounding")
+                    except Exception:
+                        logger.debug("model judgement check failed", exc_info=True)
                 if _is_personal and len((user_input or "").split()) >= 4:
                     # oeql: classed as chat, but it's about something she
                     # studied ("Is it misconduct to modify another engineer's
