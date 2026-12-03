@@ -1314,6 +1314,13 @@ def _kg_world_gc_impl(params: dict) -> dict:
 
 _palace_instance = None
 
+def _marks_use(params: dict) -> bool:
+    """A recall marks what it found as in use (kept from the sweep), except a
+    drill's: the drill gate sets remember=False (8wom: Simon Says recalls kept
+    junk entries alive)."""
+    return params.get("remember", True) is not False
+
+
 def _get_palace():
     """Lazy-load the MemPalace singleton."""
     global _palace_instance
@@ -1378,7 +1385,8 @@ def _palace_recall_impl(params: dict) -> dict:
     top_k = int(params.get("top_k", 5))
     return palace.recall(query, top_k=top_k, include_archive=bool(params.get("include_archive")),
                          include_lookups=params.get("include_lookups", True) is not False,
-                         asker=str(params.get("_asker") or ""), include_conversations=True)
+                         asker=str(params.get("_asker") or ""), include_conversations=True,
+                         touch=_marks_use(params))
 
 
 _FACT_PARAMS = ("fact", "query", "text", "content", "statement", "information", "info", "data", "value", "note")
@@ -1477,6 +1485,7 @@ def _palace_recall_lookup_impl(params: dict) -> dict:
         asker=str(params.get("_asker") or ""),
         # 6afh: the archive is searched only when asked ("rummage deeper").
         include_archive=bool(params.get("include_archive")),
+        touch=_marks_use(params),
     )
     return {"ok": True, "query": query, "results": hits}
 
@@ -1551,7 +1560,8 @@ def _palace_lookups_impl(params: dict) -> dict:
     asker = str(params.get("_asker") or "")
     query = _query_param(params)
     if query:
-        hits = lookups.recall(query, top_k=top_k, include_archive=include_archive, asker=asker)
+        hits = lookups.recall(query, top_k=top_k, include_archive=include_archive, asker=asker,
+                              touch=_marks_use(params))
     else:
         hits = lookups.recent(limit=top_k, include_archive=include_archive, asker=asker)
     results = [compact_lookup(h) for h in hits]
@@ -1637,7 +1647,8 @@ def _palace_search_impl(params: dict) -> dict:
                                 include_archive=bool(params.get("include_archive")),
                                 include_lookups=params.get("include_lookups", True) is not False,
                                 asker=str(params.get("_asker") or ""),
-                                include_conversations=True, include_library=True)
+                                include_conversations=True, include_library=True,
+                                touch=_marks_use(params))
 
 
 def _samvega(action: str, p: dict) -> dict:

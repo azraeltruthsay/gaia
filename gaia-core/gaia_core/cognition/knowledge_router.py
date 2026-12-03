@@ -1282,27 +1282,7 @@ def save_learned_knowledge(
     # Record utility outcome
     record_outcome(domain, source, success)
 
-    # Save to MemPalace for future local retrieval.
-    # bza: param schema fixed — palace_store expects {text, source, date_str},
-    # not {content, metadata}. The previous mismatch made every save fail
-    # silently with "text parameter required", while the caller still logged
-    # "Saved learned knowledge" — three months of false-success logs.
-    try:
-        from gaia_core.utils import mcp_client
-        _rpc_resp = mcp_client.call_jsonrpc("palace_store", {
-            "text": f"Q: {query}\nA: {answer}",
-            "source": f"{source}|{domain}|util={get_utility_score(domain, source):.2f}",
-            "date_str": time.strftime("%Y-%m-%d"),
-        })
-        # call_jsonrpc returns {"ok": bool, "response": {...}, "error": "..."}
-        # Only log success when the call actually succeeded — don't lie.
-        _ok = bool(_rpc_resp.get("ok"))
-        if _ok:
-            logger.info("KnowledgeRouter: saved to MemPalace (domain=%s)", domain)
-        else:
-            logger.warning(
-                "KnowledgeRouter: MemPalace save FAILED (domain=%s): %s",
-                domain, _rpc_resp.get("error") or _rpc_resp,
-            )
-    except Exception as e:
-        logger.debug("KnowledgeRouter: exception during MemPalace save: %s", e)
+    # 8wom: her answer is no longer saved to the palace as knowledge. It was
+    # her own words filed under technical/operational wings with no source,
+    # some wrong ("New England Patriots won Super Bowl LVIII"), and read back
+    # as memory. The page she read is kept by lookup memory, with its URL.

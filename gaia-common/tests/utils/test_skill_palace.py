@@ -62,13 +62,16 @@ class TestRecordSkillLoaded:
         assert record_skill_loaded("x", "") is False
         mock_palace.store.assert_not_called()
 
-    def test_no_palace_returns_false(self):
-        # mock_palace fixture not used → reset_for_tests cleared the cache.
-        # _get_palace will attempt to build one, fail, and return None.
-        # This may succeed if MEMPALACE config is present — that's
-        # environment-dependent, so we just confirm no exception.
-        result = record_skill_loaded("foo", "do foo")
-        assert result in (True, False)
+    def test_no_palace_returns_false(self, monkeypatch):
+        # No palace can be built. 8wom: this test used to build the real one
+        # when the container had MEMPALACE config, and wrote "skill:foo" into
+        # her live palace on every doctor test run.
+        import gaia_common.utils.mempalace as mp
+
+        def _no_palace(*a, **k):
+            raise RuntimeError("no palace in tests")
+        monkeypatch.setattr(mp, "MemPalace", _no_palace)
+        assert record_skill_loaded("foo", "do foo") is False
 
     def test_store_failure_swallowed(self, mock_palace):
         mock_palace.store.side_effect = RuntimeError("io down")

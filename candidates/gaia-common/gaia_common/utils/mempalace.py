@@ -503,8 +503,10 @@ class MemPalace:
     def recall(self, query: str, top_k: int = 5, include_archive: bool = False,
                include_lookups: bool = True, asker: str = "",
                include_conversations: bool = False, include_library: bool = False,
-               include_restricted: bool = False) -> dict:
+               include_restricted: bool = False, touch: bool = True) -> dict:
         """Semantic recall with KG enrichment.
+        touch=False (a drill, 8wom): nothing is marked as used, so a drill's
+        recall doesn't keep an entry from the sweep.
 
         1. Search stored memories for query matches (text search across AAAK
            files; the archive only with include_archive)
@@ -560,8 +562,11 @@ class MemPalace:
         results = results[:top_k]
         for r in results:
             # Being recalled is being used: keeps it out of the next sweep.
+            _path = r.pop("_path")
+            if not touch:
+                continue
             try:
-                os.utime(r.pop("_path"))
+                os.utime(_path)
             except OSError:
                 logger.debug("MemPalace: could not mark %s as used", r["palace_id"])
 
@@ -589,7 +594,8 @@ class MemPalace:
         # include_lookups=False, so one question isn't counted twice.)
         try:
             lookups = [compact_lookup(h) for h in self.lookups.recall(
-                query, top_k=top_k, include_archive=include_archive, asker=asker)] if include_lookups else []
+                query, top_k=top_k, include_archive=include_archive, asker=asker,
+                touch=touch)] if include_lookups else []
         except Exception as e:
             logger.warning("MemPalace: lookup recall failed for %r: %s", query[:80], e)
             lookups = []

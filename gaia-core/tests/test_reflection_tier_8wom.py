@@ -51,3 +51,13 @@ def test_the_prompt_labels_a_reflection():
     from gaia_core.utils import prompt_builder
     src = inspect.getsource(prompt_builder)
     assert 'r.get("trust") in ("own_record", "reflection")' in src
+
+
+def test_her_answer_is_not_saved_as_knowledge(monkeypatch):
+    """8wom: Q/A pairs of her own answers were filed in the palace with no
+    source (one said the Patriots won Super Bowl LVIII)."""
+    from gaia_core.utils import mcp_client
+    calls = []
+    monkeypatch.setattr(mcp_client, "call_jsonrpc", lambda m, p=None, **k: calls.append(m) or {"ok": True})
+    kr.save_learned_knowledge("who won super bowl lviii", "The Kansas City Chiefs won it.", "web", True, "general")
+    assert "palace_store" not in calls
