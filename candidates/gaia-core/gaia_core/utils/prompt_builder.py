@@ -2036,8 +2036,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                                     # the page she read, not a guess
                                     _n_study += 1
                                     parts.append(f"- {snippet[:1600]} (my study notes on {title}, from {url})")
-                                elif r.get("trust") == "own_record":
-                                    parts.append(f"- {snippet[:_snip]} ({TRUST_WORDS['own_record']})")
+                                elif r.get("trust") in ("own_record", "reflection"):
+                                    parts.append(f"- {snippet[:_snip]} ({TRUST_WORDS[r['trust']]})")
                                 elif r.get("read"):
                                     # e8hf: the section of the page that answers
                                     # the question; cut to 200 it was the lead

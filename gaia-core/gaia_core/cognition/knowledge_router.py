@@ -146,9 +146,11 @@ def _query_journal(query: str, k: int = 3, body_chars: int = 320) -> List[Ground
 
     Phase D of vam — surfaces consolidation/reflection entries when a
     user references past events ("remember when...", "that day we...").
-    Trust level is own_record: these entries are GAIA's own narrative, written
-    from LiteJournal ticks + samvega artifacts, firsthand about her and
-    unchecked about anything else.
+    Trust level is reflection (8wom.2): these entries are GAIA's own narrative,
+    written in sleep from LiteJournal ticks + samvega artifacts. They are hers,
+    but not a record: 2026-12-03 they held events that never happened, and as
+    "my own notes" they answered questions about her past. So they come last,
+    say what they are, and don't count as an answer about her.
     """
     results: List[GroundingResult] = []
     try:
@@ -180,7 +182,7 @@ def _query_journal(query: str, k: int = 3, body_chars: int = 320) -> List[Ground
             utility = min(1.0, score / 6.0 + 0.2)
             results.append(GroundingResult(
                 source="journal",
-                trust_tier="own_record",
+                trust_tier="reflection",
                 content=content,
                 utility_score=utility,
                 query=query,
@@ -343,9 +345,12 @@ def _local_answers(results: List[GroundingResult], query: str) -> bool:
 
 def weakest_last(results: List[GroundingResult]) -> List[GroundingResult]:
     """Only the first few results reach her, so what is merely told or disputed
-    goes behind the rest. Otherwise the order stands: a journal entry can be the
-    right answer to a question about herself, whatever a web page outranks."""
-    return sorted(results, key=lambda r: r.trust_tier in LOW_TRUST)
+    goes behind the rest, and her own sleep reflections behind that (8wom.2:
+    they're not a record). Otherwise the order stands: a record of her own
+    can be the right answer to a question about herself, whatever a web page
+    outranks."""
+    return sorted(results, key=lambda r: 2 if r.trust_tier == "reflection"
+                  else int(r.trust_tier in LOW_TRUST))
 
 
 def _strong_memory(results: List[GroundingResult]) -> bool:

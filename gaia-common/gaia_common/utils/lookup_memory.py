@@ -258,7 +258,7 @@ def _days_since(ts: Optional[str], now: datetime) -> Optional[float]:
 # The architect has a level of their own, and that word still needs checking:
 # it is not "validated", and it can be disputed like anyone's. Above one website
 # for firsthand knowledge of this system, below two independent ones.
-TRUST_LEVELS = ("disputed", "told", "told_by_several", "own_record", "looked_up", "told_by_architect",
+TRUST_LEVELS = ("reflection", "disputed", "told", "told_by_several", "own_record", "looked_up", "told_by_architect",
                 "corroborated", "validated", "observed")
 # Not enough to stand in for a fresh look, or to crowd out what is better.
 LOW_TRUST = frozenset(("disputed", "told", "told_by_several"))
@@ -269,6 +269,9 @@ TRUST_WORDS = {
     "told": "someone told me, not checked",
     "told_by_several": "several people told me, not checked",
     "own_record": "my own notes",
+    # 8wom.2: her sleep journal. Hers to keep, but it was read back as a
+    # record, and it had invented events ("my ritual", a GAVEL orchestrator).
+    "reflection": "my own reflection from sleep, not a record of what happened",
     "looked_up": "one web page",
     "told_by_architect": "the architect told me, not checked",
     "corroborated": "more than one source agrees",
