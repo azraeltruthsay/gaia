@@ -290,7 +290,11 @@ def run(drill_ids: list | None = None, forgeries: list | None = None, operator_i
     if gears:
         summary["by_gear"] = {g: score([r for r in results if r.get("gear") == g]) for g in gears}
     RUNS.mkdir(parents=True, exist_ok=True)
+    # complete: every drill and forgery ran. Only such a run checks a deploy:
+    # a 7-turn re-run of one drill counted as the doctor's gate (2026-12-03).
+    complete = not drill_ids and len(forgeries) == len(FORGERIES)
     out = {"run": run_id, "at": datetime.now(timezone.utc).isoformat(), "gears": gears, "reason": reason,
+           "complete": complete, "drills": [d["id"] for d in drills],
            "summary": summary, "archived": archived, "results": results}
     (RUNS / f"{run_id}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
     return out

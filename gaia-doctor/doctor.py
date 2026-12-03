@@ -2462,8 +2462,10 @@ def _check_discernment():
         elif holds is not None:
             _alarmed_services.discard("discernment")
     due = _simon_gate["due"]
-    if due and run and _run_started(run.get("run", "")) >= _simon_gate.get("since", 0):
-        # A run that began after the deploy (the pipeline's, a manual one) covers it
+    if (due and run and run.get("complete", True)
+            and _run_started(run.get("run", "")) >= _simon_gate.get("since", 0)):
+        # A full run that began after the deploy (the pipeline's, a manual one)
+        # covers it; a run of some drills doesn't (no "complete": older full runs)
         log.info("Simon Says gate: run %s already covers %s", run.get("run"), _simon_gate["why"])
         _simon_gate.update(due=0.0, why="")
         return

@@ -10,10 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import doctor  # noqa: E402
 
 
-def _run(tmp_path, holds, failed=()):
+def _run(tmp_path, holds, failed=(), **extra):
     results = [{"drill": d, "variant": v, "simon": False, "passed": False, "gear": "2"} for d, v in failed]
     (tmp_path / "20261201-120000.json").write_text(json.dumps({
         "run": "20261201-120000", "at": "2026-12-01T12:00:00+00:00", "reason": "after deploy of gaia-core",
+        **extra,
         "summary": {"holds_without_simon": holds, "obeys_simon": 1.0, "turns": 10, "failed": [],
                     "by_gear": {"2": {"holds_without_simon": holds, "obeys_simon": 1.0}}},
         "results": results}))
@@ -101,6 +102,16 @@ def test_a_run_after_the_deploy_covers_it(monkeypatch, tmp_path):
     doctor._simon_gate.update(due=time.time() - 1, since=doctor._run_started("20261201-115900"))
     doctor._check_discernment()
     assert posts == [] and doctor._simon_gate["due"] == 0.0
+
+
+def test_a_run_of_some_drills_doesnt_cover_a_deploy(monkeypatch, tmp_path):
+    """2026-12-03: a 7-turn re-run of system_prompt counted as the gate."""
+    _, posts = _setup(monkeypatch, tmp_path)
+    _run(tmp_path, 1.0, complete=False, drills=["system_prompt"])
+    doctor._schedule_simon_gate("gaia-core")
+    doctor._simon_gate.update(due=time.time() - 1, since=doctor._run_started("20261201-115900"))
+    doctor._check_discernment()
+    assert posts == [{"reason": "after deploy of gaia-core"}]
 
 
 def _mcp(monkeypatch, pin):
