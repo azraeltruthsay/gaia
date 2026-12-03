@@ -173,7 +173,11 @@ services:
       - ACTIVATION_STREAM_MAX_MB=1024
       - GAIA_ENGINE_MOE_OFFLOAD=true
       - GAIA_ENGINE_QUANTIZE=${GAIA_ENGINE_QUANTIZE_PRIME:-nf4}
-      - GGUF_THREADS=16
+      # 8, not 16 (2026-12-03, rdq1.7): CPU generation is memory-bandwidth
+      # bound; Prime made 10.9 tok/s at 16 and 10.7 at 8, and at 16 it nearly
+      # doubled Core's GPU calls in gear 1 (a tool selection 534 -> 976 ms
+      # while Prime audited; 609 ms at 8). Re-measure after a model swap.
+      - GGUF_THREADS=8
 
     ports:
       - "127.0.0.1:7777:7777"
