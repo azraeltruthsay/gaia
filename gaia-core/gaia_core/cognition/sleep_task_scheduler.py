@@ -2582,6 +2582,14 @@ class SleepTaskScheduler:
             logger.info("Tier5 training: no untranslated tier-5 artifacts")
             return
 
+        # Gate first (rdq1.7): with automatic training retired, every run (each
+        # 5 min) re-translated all pending artifacts, loaded an embedder and ran
+        # the pre-eval filter, then stopped at the gate without marking them.
+        # They stay pending until training is turned back on.
+        from gaia_common.utils.training_gate import auto_training_enabled
+        if not auto_training_enabled("tier-5 micro-training"):
+            return
+
         samvega_cfg = self.config.constants.get("SAMVEGA", {})
         t5_cfg = samvega_cfg.get("tier5_training", {})
         if not t5_cfg.get("enabled", True):
@@ -2647,9 +2655,6 @@ class SleepTaskScheduler:
         else:
             payload["max_steps"] = fallback_max_steps
 
-        from gaia_common.utils.training_gate import auto_training_enabled
-        if not auto_training_enabled("tier-5 micro-training"):
-            return
         study_url = os.getenv("STUDY_ENDPOINT", "http://gaia-study:8766")
         try:
             import urllib.request

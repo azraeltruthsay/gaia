@@ -77,11 +77,22 @@ def filter_already_known(
         logger.warning("sentence_transformers not available — keeping all pairs")
         return pairs
 
-    # Load the same embedding model as VectorIndexer
+    # The pool's embedding model (local MiniLM, already loaded). By hub name it
+    # was fetched from huggingface.co and put on the GPU beside Core (rdq1.7).
+    embedder = None
     try:
-        embedder = SentenceTransformer("all-MiniLM-L6-v2")
+        embedder = model_pool.get_embed_model(timeout=0, lazy_load=True)
     except Exception:
-        logger.warning("Could not load MiniLM-L6-v2 — keeping all pairs")
+        embedder = None
+    if embedder is None:
+        import os
+        local = os.environ.get("EMBEDDING_MODEL_PATH") or "/models/all-MiniLM-L6-v2"
+        try:
+            embedder = SentenceTransformer(local, device="cpu") if os.path.isdir(local) else None
+        except Exception:
+            embedder = None
+    if embedder is None:
+        logger.warning("No local embedding model — keeping all pairs")
         return pairs
 
     kept: List[dict] = []
@@ -93,13 +104,18 @@ def filter_already_known(
             continue
 
         try:
+            # "operator" was Core's old name: the pool has no such model, so
+            # every pair was kept without being checked (rdq1.7).
             result = model_pool.complete(
-                "operator", instruction, max_tokens=256, temperature=0.1
+                "core", instruction, max_tokens=256, temperature=0.1
             )
             model_response = result if isinstance(result, str) else str(result)
         except Exception:
             logger.debug("Model inference failed for pre-eval — keeping pair")
             kept.append(pair)
+            continue
+        if not model_response:
+            kept.append(pair)   # no answer to compare: keep it
             continue
 
         try:
