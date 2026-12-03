@@ -364,7 +364,8 @@ _remediation_log: list[dict] = []
 _active_alarms: list[dict] = []
 _irritations: list[dict] = []            # detected log errors/irritations
 _last_log_offsets: dict[str, int] = {}   # service -> last read byte offset
-_code_mtimes: dict[str, float] = {}      # service -> last seen mtime of its code dir
+_code_prints: dict[str, str] = {}       # service -> fingerprint of its code (paths + content hashes)
+_content_hashes: dict[str, tuple] = {}  # file -> (mtime, size, sha256): re-read only on change
 _dissonance_report: dict = {}            # module-level divergence detection
 _hash_registry: dict = {}               # file -> {hash, mtime} for atomic hashing
 _cognitive_running: bool = False         # True while cognitive battery is executing
@@ -490,7 +491,7 @@ def _init_state():
         _consecutive_failures[name] = 0
         _restart_history[name] = []
         _last_log_offsets[name] = 0
-        _code_mtimes[name] = _get_service_mtime(name)
+        _code_prints[name] = _service_fingerprint(name)
 
     # Load surgeon approval config from persistent file
     _load_surgeon_config()
@@ -1045,23 +1046,41 @@ SERVICE_SHARED_DIRS = {
 }
 
 
-def _get_service_mtime(name: str) -> float:
-    """Get the maximum mtime of all .py files in a service directory and the
-    shared code it mounts."""
+def _content_hash(p: Path) -> str:
+    st = p.stat()
+    hit = _content_hashes.get(str(p))
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    h = hashlib.sha256(p.read_bytes()).hexdigest()
+    # A file written within the timestamp's resolution could change again with
+    # the same mtime and size ("racily clean", as git calls it): re-read it.
+    if time.time() - st.st_mtime > 2:
+        _content_hashes[str(p)] = (st.st_mtime, st.st_size, h)
+    return h
+
+
+def _service_fingerprint(name: str) -> str:
+    """One hash over the path and content of every .py file in a service's code
+    dir and the shared code it mounts ("" when it has none). rdq1.8: the newest
+    mtime deployed on a touch or a checkout that changed nothing, and missed a
+    deleted file or one copied in with an older mtime."""
     code_dir = SERVICE_CODE_DIRS.get(name)
     if not code_dir or not code_dir.exists():
-        return 0.0
-
-    max_mtime = 0.0
+        return ""
+    h = hashlib.sha256()
     for d in [code_dir, *SERVICE_SHARED_DIRS.get(name, [])]:
         try:
-            for p in d.rglob("*.py"):
-                mtime = p.stat().st_mtime
-                if mtime > max_mtime:
-                    max_mtime = mtime
+            files = sorted(d.rglob("*.py"))
         except Exception:
-            pass
-    return max_mtime
+            continue
+        for p in files:
+            if "__pycache__" in p.parts:
+                continue
+            try:
+                h.update(f"{p}\0{_content_hash(p)}\n".encode())
+            except OSError:
+                continue   # vanished mid-walk: the next poll sees the deletion
+    return h.hexdigest()
 
 
 def audit_code():
@@ -1078,20 +1097,19 @@ def audit_code():
         if SERVICES.get(name) and SERVICES[name][1] is None:
             continue
 
-        current_mtime = _get_service_mtime(name)
-        last_mtime = _code_mtimes.get(name, 0.0)
+        current = _service_fingerprint(name)
+        last = _code_prints.get(name, "")
 
-        # Skip if we just initialized and saw the mtime for the first time
-        if last_mtime == 0.0:
-            _code_mtimes[name] = current_mtime
+        # First sight of this service: remember it, nothing to compare
+        if not last:
+            _code_prints[name] = current
             continue
 
-        if current_mtime > last_mtime:
+        if current != last:
+            _code_prints[name] = current
             if name in _deploy_guard:
                 log.info("CODE CHANGE in %s is a supervised self-deploy — audit deferred to deadman", name)
-                _code_mtimes[name] = current_mtime
                 continue
-            _code_mtimes[name] = current_mtime
             if not _container_running(name):
                 # 2026-12-01: gaia-study-candidate is stopped on purpose; every
                 # code change there was audited by docker exec into nothing and
@@ -1163,17 +1181,10 @@ def run_service_tests(name: str):
             log.info("No ruff in %s: lint skipped", name)
         elif lint_res.returncode != 0:
             log.error("LINT ERROR in %s:\n%s", name, lint_res.stdout)
-            # Attempt auto-fix for safe rules before recording irritation
-            if _attempt_lint_autofix(name):
-                lint_res = subprocess.run(lint_cmd, capture_output=True, text=True, timeout=30)
-                if lint_res.returncode == 0:
-                    log.info("Lint autofix resolved all errors in %s", name)
-                else:
-                    _record_irritation(name, f"Lint error (post-autofix): {lint_res.stdout[:100]}", "CodeAudit: Lint Fatal")
-                    return False
-            else:
-                _record_irritation(name, f"Lint error: {lint_res.stdout[:100]}", "CodeAudit: Lint Fatal")
-                return False
+            # Reported, never fixed here (rdq1.8): ruff --fix inside the
+            # container edited production's tree. Code is fixed in candidates/.
+            _record_irritation(name, f"Lint error: {lint_res.stdout[:100]}", "CodeAudit: Lint Fatal")
+            return False
     except Exception as e:
         log.warning("Fast lint audit failed for %s: %s", name, e)
 
@@ -1199,110 +1210,6 @@ def run_service_tests(name: str):
     except Exception as e:
         log.error("Failed to run tests for %s: %s", name, e)
         return False
-
-
-# ---------------------------------------------------------------------------
-# Lint Auto-Fix (safe subset of F-rules)
-# ---------------------------------------------------------------------------
-
-# o9dh/saq3: F401/F541/F811/F841 are ALL in this project's own
-# pyproject.toml [tool.ruff.lint] ignore list (deliberately non-blocking
-# -- e.g. F811 is the intentional guarded-optional-import idiom used
-# throughout the codebase; ruff --fix on it could delete one arm of a
-# real fallback). Kept only as a label for the proposal record below;
-# no longer passed as a --select override, so this function now only
-# ever finds something to "fix" when the service's own pyproject.toml
-# considers it a real, non-ignored issue.
-_LINT_AUTOFIX_RULES = "F401,F541,F811,F841"
-
-
-def _attempt_lint_autofix(name: str) -> bool:
-    """Try to auto-fix trivial lint errors (unused imports, etc.) in a container.
-
-    Returns True if fixes were applied successfully.
-    If surgeon approval is required, queues a proposal and returns False.
-    """
-    # 1. Preview fixable issues (service's own pyproject.toml ignore list applies)
-    try:
-        preview_cmd = [
-            "docker", "exec", name, "python", "-m", "ruff", "check", "/app",
-            "--no-cache",
-        ]
-        preview = subprocess.run(preview_cmd, capture_output=True, text=True, timeout=30)
-        if preview.returncode == 0:
-            return False  # Nothing to fix in the safe subset
-    except Exception as e:
-        log.warning("Lint autofix preview failed for %s: %s", name, e)
-        return False
-
-    fixable_summary = preview.stdout.strip()[:500]
-    log.info("Fixable lint issues in %s:\n%s", name, fixable_summary)
-
-    # 2. Surgeon approval gate
-    if _surgeon_approval_required:
-        repair_id = f"lint_{hashlib.md5(f'{name}:{time.time()}'.encode()).hexdigest()[:12]}"
-        proposal = {
-            "repair_id": repair_id,
-            "service": name,
-            "file": "(multiple — ruff --fix)",
-            "container_path": "/app",
-            "broken_code": fixable_summary,
-            "fixed_code": "(ruff auto-fix)",
-            "error_msg": fixable_summary,
-            "method": "lint_autofix",
-            "rules": _LINT_AUTOFIX_RULES,
-            "queued_at": datetime.now(timezone.utc).isoformat(),
-            "status": "pending",
-        }
-        _surgeon_queue.append(proposal)
-        log.info("Surgeon approval required — queued lint autofix %s for %s", repair_id, name)
-        return False
-
-    # 3. Apply fixes (service's own pyproject.toml ignore list applies)
-    try:
-        fix_cmd = [
-            "docker", "exec", name, "python", "-m", "ruff", "check", "/app",
-            "--fix", "--no-cache",
-        ]
-        subprocess.run(fix_cmd, capture_output=True, text=True, timeout=30)
-    except Exception as e:
-        log.warning("Lint autofix apply failed for %s: %s", name, e)
-        return False
-
-    # 4. Validate — same (config-respecting) check, confirm it's now clean
-    try:
-        verify_cmd = [
-            "docker", "exec", name, "python", "-m", "ruff", "check", "/app",
-            "--no-cache",
-        ]
-        verify = subprocess.run(verify_cmd, capture_output=True, text=True, timeout=30)
-    except Exception as e:
-        log.warning("Lint autofix verify failed for %s: %s", name, e)
-        return False
-
-    if verify.returncode == 0:
-        log.info("LINT AUTOFIX succeeded for %s — all F-rules clean", name)
-        _record_lint_autofix(name, fixable_summary)
-        return True
-    else:
-        log.warning("LINT AUTOFIX partial for %s — safe rules fixed but unfixable errors remain:\n%s",
-                     name, verify.stdout.strip()[:300])
-        _record_lint_autofix(name, f"partial: {fixable_summary}")
-        return True  # Safe fixes were applied; caller re-checks full lint
-
-
-def _record_lint_autofix(name: str, summary: str):
-    """Record a successful lint autofix in the remediation log."""
-    entry = {
-        "service": name,
-        "time": datetime.now(timezone.utc).isoformat(),
-        "action": "lint_autofix",
-        "detail": summary[:300],
-    }
-    _remediation_log.append(entry)
-    if len(_remediation_log) > 50:
-        _remediation_log.pop(0)
-    log.info("Recorded lint autofix remediation for %s", name)
 
 
 # ---------------------------------------------------------------------------
@@ -2655,10 +2562,8 @@ if broken: sys.exit(1)
             if broken_file:
                 log.info("Targeting broken file for repair: %s", broken_file)
                 
-                # Tier 1 Repair: Ruff --fix (if available)
-                if subprocess.run(["which", "ruff"], capture_output=True).returncode == 0:
-                    subprocess.run(["ruff", "check", "--fix", str(broken_file)], capture_output=True)
-                
+                # (A Tier 1 "ruff --fix" on the file was removed in rdq1.8: the
+                # doctor doesn't edit code, and its project mount is read-only.)
                 # Re-audit
                 audit_res = subprocess.run(
                     ["python3", "-c", f"import ast; ast.parse(open('{str(broken_file)}').read())"],
@@ -4494,48 +4399,16 @@ class DoctorHandler(BaseHTTPRequestHandler):
         fixed_code = proposal["fixed_code"]
         file_path = proposal["file"]
 
-        # ── Lint autofix branch — run ruff --fix instead of writing fixed_code ──
-        # o9dh/saq3: no --select override -- respects the service's own
-        # pyproject.toml ignore list (see _attempt_lint_autofix above).
+        # A lint-autofix proposal queued before rdq1.8: the doctor no longer
+        # edits code, so it is declined, not applied.
         if proposal.get("method") == "lint_autofix":
-            try:
-                fix_cmd = [
-                    "docker", "exec", service, "python", "-m", "ruff", "check", "/app",
-                    "--fix", "--no-cache",
-                ]
-                subprocess.run(fix_cmd, capture_output=True, text=True, timeout=30)
-                verify_cmd = [
-                    "docker", "exec", service, "python", "-m", "ruff", "check", "/app",
-                    "--no-cache",
-                ]
-                verify = subprocess.run(verify_cmd, capture_output=True, text=True, timeout=30)
-            except Exception as e:
-                proposal["status"] = "apply_failed"
-                proposal["resolved_at"] = datetime.now(timezone.utc).isoformat()
-                _surgeon_history.append(proposal)
-                if len(_surgeon_history) > 50:
-                    _surgeon_history[:] = _surgeon_history[-50:]
-                self._json_response(500, {"error": f"lint autofix failed: {e}", "repair_id": repair_id})
-                return
-
+            proposal["status"] = "declined"
             proposal["resolved_at"] = datetime.now(timezone.utc).isoformat()
-            if verify.returncode == 0:
-                proposal["status"] = "approved"
-                _surgeon_history.append(proposal)
-                if len(_surgeon_history) > 50:
-                    _surgeon_history[:] = _surgeon_history[-50:]
-                _record_lint_autofix(service, f"surgeon-approved: {proposal.get('error_msg', '')[:200]}")
-                log.info("Surgeon lint autofix APPROVED for %s: %s", repair_id, service)
-                self._json_response(200, {"status": "approved", "repair_id": repair_id, "validation": "passed"})
-            else:
-                proposal["status"] = "partial"
-                proposal["remaining_errors"] = verify.stdout.strip()[:300]
-                _surgeon_history.append(proposal)
-                if len(_surgeon_history) > 50:
-                    _surgeon_history[:] = _surgeon_history[-50:]
-                _record_lint_autofix(service, f"surgeon-approved (partial): {proposal.get('error_msg', '')[:200]}")
-                log.info("Surgeon lint autofix PARTIAL for %s — safe rules fixed, unfixable remain", repair_id)
-                self._json_response(200, {"status": "partial", "repair_id": repair_id, "remaining": verify.stdout.strip()[:300]})
+            _surgeon_history.append(proposal)
+            if len(_surgeon_history) > 50:
+                _surgeon_history[:] = _surgeon_history[-50:]
+            self._json_response(409, {"error": "lint autofix retired: fix the code in candidates/",
+                                      "repair_id": repair_id})
             return
 
         if not _write_container_file(service, container_path, fixed_code):

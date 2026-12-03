@@ -2004,6 +2004,7 @@
      ],
      "compose": null,
      "where": [
+      "gaia-core/gaia_core/cognition/tier5_translator.py",
       "gaia-core/gaia_core/memory/session_history_indexer.py"
      ]
     },

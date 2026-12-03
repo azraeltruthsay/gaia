@@ -86,7 +86,7 @@ def filter_already_known(
         embedder = None
     if embedder is None:
         import os
-        local = os.environ.get("EMBEDDING_MODEL_PATH") or "/models/all-MiniLM-L6-v2"
+        local = os.environ.get("EMBEDDING_MODEL_PATH", "") or "/models/all-MiniLM-L6-v2"
         try:
             embedder = SentenceTransformer(local, device="cpu") if os.path.isdir(local) else None
         except Exception:
