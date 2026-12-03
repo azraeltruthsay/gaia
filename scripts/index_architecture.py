@@ -117,6 +117,12 @@ def index_contracts():
         return
 
     DOC_DIR.mkdir(parents=True, exist_ok=True)
+    # Copies of the archived hand-kept contracts and matrix (they described
+    # gaia-nano and routes that no longer exist); the generated pages replace them.
+    for stale in [*DOC_DIR.glob("contract_*.yaml"), DOC_DIR / "connectivity_matrix.md"]:
+        if stale.exists():
+            stale.unlink()
+            logger.info("Removed archived copy %s", stale.name)
     count = 0
     for page in sorted(gen_dir.glob("*.md")):
         target = DOC_DIR / f"inventory_{page.stem}.md"
