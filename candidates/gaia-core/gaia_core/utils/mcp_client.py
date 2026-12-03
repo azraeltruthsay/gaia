@@ -60,11 +60,8 @@ def turn_params(params: Dict, session_id: str = "") -> Dict:
     direct calls carried neither, so drills refreshed lookup memory)."""
     try:
         from gaia_common.utils.drill import is_drill_session
-        from gaia_core.models.turn_context import turn_ids
-        _sid = session_id or turn_ids().get("session_id")
-        if not _sid:
-            from gaia_core.utils.generation_stream_logger import _request_session
-            _sid = _request_session.get()
+        from gaia_core.models.turn_context import current_session
+        _sid = session_id or current_session()
         if is_drill_session(_sid):
             params = {**(params or {}), "_drill": _sid}
         # 2nzm.7: who asked, for gaia-mcp's authority check. Set here, last, so

@@ -16,6 +16,20 @@ def clear_turn() -> None:
     _local.ids = {}
 
 
+def current_session() -> str:
+    """The session this code is working for: this thread's turn, else the
+    request's (main.py's async code runs on the event loop thread, where no
+    turn is set: a drill's tool outcomes fed her affect drives, 8wom)."""
+    sid = getattr(_local, "ids", {}).get("session_id", "")
+    if sid:
+        return sid
+    try:
+        from gaia_core.utils.generation_stream_logger import _request_session
+        return _request_session.get()
+    except Exception:
+        return ""
+
+
 def carry_turn(fn, session_id: str = ""):
     """fn, to run on another thread as part of this turn (8wom).
 
@@ -26,13 +40,7 @@ def carry_turn(fn, session_id: str = ""):
     on it), and set on the new thread around fn. Its generations keep the
     thread's name as their source."""
     ids = dict(getattr(_local, "ids", {}))
-    sid = session_id or ids.get("session_id", "")
-    if not sid:
-        try:
-            from gaia_core.utils.generation_stream_logger import _request_session
-            sid = _request_session.get()
-        except Exception:
-            sid = ""
+    sid = session_id or current_session()
     tid = ids.get("turn_id", "") if ids.get("session_id") == sid else ""
 
     def run(*args, **kwargs):

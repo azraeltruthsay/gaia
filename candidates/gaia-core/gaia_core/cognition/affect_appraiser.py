@@ -64,8 +64,8 @@ def _af():
     and None on a drill turn: a drill doesn't change how she feels (2nzm.2)."""
     try:
         from gaia_common.utils.drill import is_drill_session
-        from gaia_core.models.turn_context import turn_ids
-        if is_drill_session(turn_ids().get("session_id")):
+        from gaia_core.models.turn_context import current_session
+        if is_drill_session(current_session()):
             return None
     except Exception:
         pass

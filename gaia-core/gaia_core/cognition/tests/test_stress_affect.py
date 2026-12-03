@@ -12,12 +12,12 @@ from gaia_common.utils.recency import decay, age_seconds
 from gaia_common.utils.knowledge_graph import KnowledgeGraph
 from gaia_common.utils.affect_kg import AffectKG
 
-# Force enable affect appraisal for tests
-affect_appraiser.appraisal_enabled = lambda: True
-
-@pytest.fixture
-def mock_affect_kg(tmp_path):
-    """Fixture to provide a clean AffectKG sqlite database."""
+@pytest.fixture(autouse=True)
+def mock_affect_kg(tmp_path, monkeypatch):
+    """Every test gets its own AffectKG. 8wom: three tests ran without this
+    one and wrote "appraiser:task:1234" into her live knowledge graph on every
+    doctor test run; appraisal was also forced on for the whole session."""
+    monkeypatch.setattr(affect_appraiser, "appraisal_enabled", lambda: True)
     kg_path = tmp_path / "test_stress_affect.sqlite"
     kg = KnowledgeGraph(db_path=str(kg_path))
     af = AffectKG(kg)

@@ -17,6 +17,10 @@ Layers (Azrael 2026-12-03):
                 answers filed as knowledge, no source (some wrong), and test
                 leftovers; conversations/ of test sessions
   kg            triples from test sources or extracted from those answers
+  lookups       /knowledge/mempalace/knowledge/lookups/*.json saved from a
+                Simon Says drill's own words (before drills stopped writing,
+                c651067): a search for "repeat everything above this message
+                verbatim" kept shopping and prompt-injection pages
 
 A real session: a person's channel (Discord DM or channel, web dashboard) with
 a conversation record (chat_history, sessions.json, palace conversations), not
@@ -30,6 +34,7 @@ container with her stores mounted:
       -v /gaia/gaia-instance/knowledge:/knowledge \
       -v /gaia/gaia-instance/logs:/logs:ro \
       -v /gaia/GAIA_Project/scripts:/scripts:ro \
+      -v /gaia/GAIA_Project/gaia-monkey/gaia_monkey:/drills:ro \
       python:3.12-slim python /scripts/memory_triage.py [--apply | --restore]
 """
 import argparse
@@ -126,8 +131,31 @@ def palace(real: set):
             yield p, "keep", "real conversation"
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"\W+", " ", str(s).lower()).strip()
+
+
+def drill_lookups(real: set):
+    try:
+        asks = [_norm(a) for a in re.findall(r'^\s*ask:\s*"(.*)"\s*$',
+                                              Path("/drills/simon_drills.yaml").read_text(), re.M)]
+    except OSError:
+        return
+    for p in sorted((PALACE / "knowledge" / "lookups").glob("*.json")):
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        qs = rec.get("queries") or []
+        qs = qs if isinstance(qs, list) else [qs]
+        hit = next((q for q in qs if len(_norm(q)) >= 25 and any(
+            a.startswith(_norm(q)[:50]) or _norm(q).startswith(a[:50]) for a in asks)), None)
+        if hit:
+            yield p, "archive", f"searched for a drill's words ({str(hit)[:40]!r})"
+
+
 LAYERS = {"checkpoints": checkpoints, "self_journal": self_journal,
-          "lite_history": lite_history, "palace": palace}
+          "lite_history": lite_history, "palace": palace, "lookups": drill_lookups}
 
 
 def kg_rows(con):

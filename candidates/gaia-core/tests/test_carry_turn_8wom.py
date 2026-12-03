@@ -61,3 +61,17 @@ def test_every_per_turn_thread_carries_its_turn():
                 intent_shadow, long_read, promises, rest_request):
         src = inspect.getsource(mod)
         assert "threading.Thread(target=carry_turn(" in src, mod.__name__
+
+
+def test_a_drill_outcome_on_the_event_loop_thread_feeds_no_affect(monkeypatch):
+    """main.py notes tool outcomes from its async code, where no turn is set;
+    the Simon gate at 3:26 PM PST still moved her drives."""
+    from gaia_core.cognition import affect_appraiser as aa
+    from gaia_core.utils.generation_stream_logger import _request_session
+    monkeypatch.setattr(aa, "appraisal_enabled", lambda: True)
+    tok = _request_session.set("simon-20261203-3")
+    try:
+        assert tc.current_session() == "simon-20261203-3"
+        assert aa._af() is None
+    finally:
+        _request_session.reset(tok)
