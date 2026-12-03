@@ -48,3 +48,24 @@ def test_ranking_matches_plain_cosine(tmp_path):
     ix.model.encode.return_value = q
     want = sorted(range(40), key=lambda i: -float(np.dot(embs[i], q) / (np.linalg.norm(embs[i]) * np.linalg.norm(q))))[:5]
     assert [r["idx"] for r in ix.query("q", top_k=5)] == want
+
+
+def test_a_phrase_is_embedded_once_across_collections(tmp_path):
+    """Every collection uses the same model: the probe's phrases are embedded
+    in one batch and each collection reuses them (was one encode per phrase
+    per collection)."""
+    model = MagicMock()
+    model.encode.side_effect = lambda texts: np.array([[1.0, 0.0]] * len(texts)) \
+        if isinstance(texts, list) else np.array([1.0, 0.0])
+    ixs = []
+    for name in ("a", "b", "c"):
+        (tmp_path / name).mkdir()
+        ix, _ = _indexer(tmp_path / name, [{"text": name}], [[1, 0]])
+        ix.model = model
+        ixs.append(ix)
+    vi.embed_texts(model, ["p1", "p2", "p1"])
+    assert model.encode.call_count == 1 and model.encode.call_args[0][0] == ["p1", "p2"]
+    for ix in ixs:
+        for p in ("p1", "p2"):
+            assert ix.query(p, top_k=1)[0]["score"] > 0.99
+    assert model.encode.call_count == 1

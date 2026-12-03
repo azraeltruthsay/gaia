@@ -13,6 +13,7 @@ are done lazily inside the functions or class methods that actually need them.
 
 import json
 import logging
+from collections import OrderedDict
 from pathlib import Path
 from typing import List, Dict, Any
 
@@ -128,6 +129,39 @@ def _shared_model(model_path: str):
         from sentence_transformers import SentenceTransformer as _ST
         _MODELS[model_path] = _ST(model_path, device='cpu')
     return _MODELS[model_path]
+
+
+# rdq1.7: a turn's semantic probe embedded each phrase once per collection
+# (6 collections: 8 phrases = 48 encodes, ~4 s under load). Every collection
+# uses the same model, so an embedding is computed once and reused; misses
+# are encoded together (8 phrases: 31 ms batched, 224 ms one at a time).
+_EMBED_CACHE_MAX = 512
+_EMBEDS: "OrderedDict[tuple, Any]" = OrderedDict()
+
+
+def embed_texts(model, texts: List[str]) -> List[Any]:
+    """Unit-normalized float32 embeddings for texts, cached per model."""
+    import numpy as np
+    key = id(model)
+    missing = list(dict.fromkeys(t for t in texts if (key, t) not in _EMBEDS))
+    if missing:
+        vecs = np.asarray(model.encode(missing), dtype=np.float32).reshape(len(missing), -1)
+        for t, v in zip(missing, vecs):
+            n = float(np.linalg.norm(v)) or 1.0
+            _EMBEDS[(key, t)] = (model, v / n)   # holding the model keeps id() unique
+    out = []
+    for t in texts:
+        _EMBEDS.move_to_end((key, t))
+        out.append(_EMBEDS[(key, t)][1])
+    while len(_EMBEDS) > _EMBED_CACHE_MAX:
+        _EMBEDS.popitem(last=False)
+    return out
+
+
+def warm_embeddings(texts: List[str], model_path: str = None) -> None:
+    """Embed texts in one batch before they're queried across collections."""
+    if texts:
+        embed_texts(_shared_model(model_path or EMBED_MODEL_PATH), list(texts))
 
 
 class VectorIndexer:
@@ -348,9 +382,8 @@ class VectorIndexer:
             norms = np.linalg.norm(m, axis=1, keepdims=True)
             norms[norms == 0] = 1.0
             self._matrix = m / norms
-        q = np.asarray(self.model.encode(query), dtype=np.float32)
-        qn = float(np.linalg.norm(q)) or 1.0
-        sims = (self._matrix @ (q / qn)).tolist()   # cosine, all docs at once
+        q = embed_texts(self.model, [query])[0]
+        sims = (self._matrix @ q).tolist()   # cosine, all docs at once
 
         idxs = sorted(range(len(sims)), key=lambda i: sims[i], reverse=True)[:top_k]
         results = []

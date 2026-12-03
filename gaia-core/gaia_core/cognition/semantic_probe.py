@@ -610,6 +610,15 @@ def probe_collections(
     # when the user explicitly engages with that domain.
     _EXCLUDED_COLLECTIONS = frozenset({"dnd_campaign"})
     collection_names = [c for c in knowledge_bases.keys() if c not in _EXCLUDED_COLLECTIONS]
+    if phrases_to_probe:
+        # One batched embedding per phrase, reused by every collection
+        # (was one encode per phrase per collection: ~4 s of a turn, rdq1.7).
+        try:
+            from gaia_common.utils.vector_indexer import warm_embeddings
+            warm_embeddings(phrases_to_probe)
+        except Exception:
+            logger.debug("SemanticProbe: batch embedding failed; collections embed per phrase",
+                         exc_info=True)
     for cname in collection_names:
         if not phrases_to_probe:
             break
