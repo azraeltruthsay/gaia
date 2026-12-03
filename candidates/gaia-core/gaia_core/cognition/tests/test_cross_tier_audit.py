@@ -192,3 +192,20 @@ def test_verdict_first_can_be_turned_off(monkeypatch):
     res, _ = _run(monkeypatch, pool, cfg={"verdict_first": False})
     assert res.clean and len(pool.calls) == 1
     assert pool.calls[0]["messages"][-1]["content"].endswith("Run the audit now.")
+
+
+def test_a_drill_entry_is_not_annotated_in_her_journal(monkeypatch):
+    """A drill's deliberation lives in the drill archive ('drill-...'); the
+    journal rejected the id on every Simon Says turn (rdq1.5)."""
+    from gaia_core.cognition import cross_tier_audit as cta
+    called = []
+    monkeypatch.setattr(cta, "_claim_entry", lambda eid: True)
+    monkeypatch.setattr(cta, "_lifecycle_allows_audit", lambda: (True, "ok"))
+    monkeypatch.setattr(cta, "_maybe_emit_samvega", lambda **kw: None)
+    import gaia_core.memory.journal as journal
+    monkeypatch.setattr(journal, "annotate_entry", lambda eid, note, **kw: called.append(eid) or True)
+    res = cta.run_cross_tier_audit_sync(
+        user_input="q", thinking="t", final_response="r",
+        journal_entry_id="drill-20261203-014939302781", model_pool=_Pool("clean"),
+        config={"CROSS_TIER_AUDIT": {}}, session_id="simon-abc")
+    assert res.clean and called == []

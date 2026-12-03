@@ -29,7 +29,6 @@ DEFAULT_CONFIG = {
     "random_max_hours": 24,
     "persistent_cooldown_minutes": 30,
     "targets": ["gaia-core-candidate", "gaia-mcp-candidate"],
-    "promptfoo_enabled": False,
 }
 
 _last_run: float = 0.0

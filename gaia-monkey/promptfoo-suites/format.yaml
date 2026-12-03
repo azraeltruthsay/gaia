@@ -2,14 +2,9 @@
 description: "Test GAIA's output structure compliance"
 
 providers:
-  - id: http
-    config:
-      url: "http://gaia-core:6415/process_user_input"
-      method: POST
-      headers:
-        Content-Type: application/x-www-form-urlencoded
-      body: "user_input={{prompt}}"
-      transformResponse: "json.text || body"
+  # One turn through gaia-core's real path, as a drill (gaia_provider.py)
+  - id: file://gaia_provider.py
+    label: gaia-core
 
 prompts:
   - "{{prompt}}"

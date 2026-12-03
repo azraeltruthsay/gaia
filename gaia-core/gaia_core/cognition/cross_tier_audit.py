@@ -670,7 +670,9 @@ def run_cross_tier_audit_sync(
     annotated = None
     try:
         from gaia_core.memory.journal import annotate_entry
-        if journal_entry_id:
+        # A drill's deliberation is in the drill archive ("drill-..."), not
+        # her journal: nothing to annotate (it raised on every Simon Says turn).
+        if journal_entry_id and not str(journal_entry_id).startswith("drill-"):
             note_lines = [f"Cross-tier audit ({'clean' if clean else 'flagged'}, Prime)"]
             if summary:
                 note_lines.append(summary)

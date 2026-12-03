@@ -1,10 +1,12 @@
-FROM node:20-slim AS promptfoo
+FROM node:24-slim AS promptfoo
 RUN npm install -g promptfoo
 
 FROM python:3.12-slim
 COPY --from=promptfoo /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=promptfoo /usr/local/bin/node /usr/local/bin/node
-COPY --from=promptfoo /usr/local/bin/promptfoo /usr/local/bin/promptfoo
+# The bin is a symlink; COPY would copy its target and break its relative
+# imports (promptfoo never ran: ERR_MODULE_NOT_FOUND). Link it again.
+RUN ln -s ../lib/node_modules/promptfoo/dist/src/entrypoint.js /usr/local/bin/promptfoo
 
 # Create non-root user for container execution (host UID mapping)
 RUN groupadd -g 1000 gaia && useradd -u 1000 -g gaia -m -s /bin/bash gaia

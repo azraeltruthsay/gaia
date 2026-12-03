@@ -41,11 +41,13 @@ async def _inject_chaos(config: dict):
     drill_types = config.get("drill_types", ["container"])
     targets = config.get("targets") or None
 
-    # Require meditation for chaos drills
-    if not meditation_controller.is_active():
+    drill_type = random.choice(drill_types)
+
+    # Require meditation for chaos drills. Not linguistic ones: they talk to
+    # her models, which meditation unloads.
+    if drill_type != "linguistic" and not meditation_controller.is_active():
         meditation_controller.enter()
 
-    drill_type = random.choice(drill_types)
     log.info("🐒 Injecting chaos: drill_type=%s", drill_type)
 
     if drill_type == "container":
