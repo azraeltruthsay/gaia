@@ -2216,7 +2216,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # Static content (identity, epistemic rules, tool convention, etc.)
     # should be in the prefix cache — no need to send it as raw text too.
     try:
-        from gaia_common.engine.cogpacket_compressor import compress_system_prompt
+        from gaia_engine.cogpacket_compressor import compress_system_prompt
         _pre_compress = "\n\n".join(system_content_parts).strip()
         _pre_tokens = count_tokens(_pre_compress)
 

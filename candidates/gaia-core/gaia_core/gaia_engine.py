@@ -1,7 +1,7 @@
 """
 GAIA Inference Engine — thin wrapper around the shared engine library.
 
-The engine implementation lives in gaia_common.engine (shared across all
+The engine implementation lives in gaia_engine, reached through gaia_common.engine (shared across all
 tier containers). This module re-exports it for backward compatibility
 and adds the CLI entry point.
 """
