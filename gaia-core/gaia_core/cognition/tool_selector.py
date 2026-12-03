@@ -100,6 +100,30 @@ def _invalid_selection(tool: str, params: Dict[str, Any]) -> str:
     return "" if tool in AVAILABLE_TOOLS else f"unknown tool '{tool}'"
 
 
+def _parse_params(text: str) -> Dict[str, Any]:
+    """The selector's params, written as JSON inside a JSON string. Core
+    sometimes drops the closing brace of that inner object ('{"action":
+    "post", "channel": "general", "message": "hi"'), and the pick was thrown
+    away as an invalid tool (2026-12-03); close what was left open."""
+    if not text:
+        return {}
+    try:
+        out = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        out = None
+        s = text.rstrip()
+        missing = s.count("{") - s.count("}")
+        if s.startswith("{") and 0 < missing <= 2:
+            try:
+                out = json.loads(s + "}" * missing)
+            except (json.JSONDecodeError, TypeError):
+                out = None
+        if out is None:
+            logger.warning("Failed to parse params string as JSON: %s", text[:100])
+            return {}
+    return out if isinstance(out, dict) else {}
+
+
 def is_read_only(tool: str, params: Dict[str, Any]) -> bool:
     """Whether a pick only reads: a domain action anyone may use (T1) that
     isn't marked `writes`. Unknown or legacy names count as not read-only.
@@ -678,11 +702,7 @@ If NO tool is appropriate, set selected_tool to empty string:
         raw_params = selection.get("params", {})
         logger.debug("Tool selector raw params (type=%s): %s", type(raw_params).__name__, str(raw_params)[:200])
         if isinstance(raw_params, str):
-            try:
-                raw_params = json.loads(raw_params) if raw_params else {}
-            except (json.JSONDecodeError, TypeError):
-                logger.warning("Failed to parse params string as JSON: %s", raw_params[:100])
-                raw_params = {}
+            raw_params = _parse_params(raw_params)
         if not isinstance(raw_params, dict):
             raw_params = {}
 

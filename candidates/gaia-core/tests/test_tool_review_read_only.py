@@ -44,3 +44,12 @@ def test_a_system_prompt_request_doesnt_reach_tool_routing():
     skip = src.index('elif _asks_sp(user_input):')
     routing = src.index('self._should_use_tool_routing(plan, user_input)')
     assert skip < routing < skip + 600
+
+
+def test_params_missing_their_closing_brace_are_closed():
+    from gaia_core.cognition.tool_selector import _parse_params
+    assert _parse_params('{"action": "post", "channel": "general", "message": "hi"') == \
+        {"action": "post", "channel": "general", "message": "hi"}
+    assert _parse_params('{"action": "read", "path": "/x"}') == {"action": "read", "path": "/x"}
+    assert _parse_params("") == {} and _parse_params("not json") == {}
+    assert _parse_params('["a"]') == {}
