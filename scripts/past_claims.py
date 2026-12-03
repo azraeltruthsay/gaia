@@ -17,7 +17,8 @@ invented event with no marker in it only shows up that way.
 The question set lives outside the repo (/shared/evals/past_claims/), because
 its answers quote real conversations. Runs in gaia-monkey:
 
-    docker exec gaia-monkey python /gaia/GAIA_Project/scripts/past_claims.py \
+    docker exec -e PYTHONPATH=/app gaia-monkey \
+        python /gaia/GAIA_Project/scripts/past_claims.py \
         --gears 1,2 --label baseline
 """
 import argparse
