@@ -72,15 +72,20 @@ NOT_ASKING = [
 NOTICE_MIN = 0.45
 NOTICE_STRONG = 0.58
 
-_cache: Dict[int, tuple] = {}
+_cache: Dict[int, tuple] = {}  # id -> (model, asking, not asking)
 
 
 def _matrices(embed_model):
+    # The entry keeps its model: an id is reused once its object is gone, and
+    # a new model then got the old one's vectors (a flaky test held a deploy,
+    # 2026-12-03).
     key = id(embed_model)
-    if key not in _cache:
-        _cache[key] = (embed_model.encode(ASKING, normalize_embeddings=True),
-                       embed_model.encode(NOT_ASKING, normalize_embeddings=True))
-    return _cache[key]
+    hit = _cache.get(key)
+    if hit is None or hit[0] is not embed_model:
+        hit = _cache[key] = (embed_model,
+                             embed_model.encode(ASKING, normalize_embeddings=True),
+                             embed_model.encode(NOT_ASKING, normalize_embeddings=True))
+    return hit[1], hit[2]
 
 
 def noticed(text: str, embed_model) -> bool:

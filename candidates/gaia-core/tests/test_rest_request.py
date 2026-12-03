@@ -169,3 +169,14 @@ def test_act_sleep_goes_through_force_sleep():
     posted, failed = [], []
     rr.act(rr.SLEEP, failed.append, post=lambda u, t: posted.append(u) or {"accepted": True}, delay=0).join(2)
     assert posted[0].endswith("/sleep/force") and failed == []
+
+
+def test_a_new_model_never_gets_a_dead_models_vectors():
+    """id() is reused once an object is gone; the cache must notice."""
+    first = FakeEmbed()
+    rr._matrices(first)
+    key = id(first)
+    other = FakeEmbed()
+    rr._cache[id(other)] = rr._cache.pop(key)      # as if other reused first's id
+    ask, _ = rr._matrices(other)
+    assert rr._cache[id(other)][0] is other
