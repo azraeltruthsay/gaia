@@ -699,7 +699,7 @@
       </button>
       <button class="hud-rail-icon hud-chamfer" @click.stop="$store.flyout.toggle('ops')"
               :class="{ 'hud-rail-active': $store.flyout.active === 'ops' }"
-              title="Ops Console — Sleep, Wake, GPU Management, Codex, Action Log">
+              title="Ops Console — Sleep, Wake, GPU Management, Action Log">
         <span class="hud-rail-glyph">🛰</span>
         <span class="hud-rail-label">Ops</span>
         <span class="hud-dot" :class="'hud-dot-' + $store.flyout.status.ops"></span>
@@ -923,33 +923,6 @@
         <div class="hook-actions">
           <button class="hook-btn hook-btn-warn" @click="action('gpu/release')">Release</button>
           <button class="hook-btn hook-btn-primary" @click="action('gpu/reclaim')">Reclaim</button>
-        </div>
-      </div>
-
-      <div class="hook-group hook-group-wide">
-        <div class="hook-group-header">Semantic Codex Lookup</div>
-        <div class="hook-search-row">
-          <input type="text" x-model="codexQuery" class="hook-search-input" placeholder="Search the knowledge base..." autocomplete="off"
-                 @keydown.enter.prevent="codexSearch()">
-          <button class="hook-btn hook-btn-primary" @click="codexSearch()">Search</button>
-        </div>
-        <div class="hook-codex-results">
-          <template x-if="codexSearching">
-            <div class="hook-codex-placeholder">Searching...</div>
-          </template>
-          <template x-if="!codexSearching && codexResults.length === 0 && !codexQuery">
-            <div class="hook-codex-placeholder">Enter a query to search GAIA's semantic codex.</div>
-          </template>
-          <template x-if="!codexSearching && codexResults.length === 0 && codexQuery && codexSearched">
-            <div class="hook-codex-placeholder">No results found.</div>
-          </template>
-          <template x-for="r in codexResults" :key="r.id || r.title">
-            <div class="hook-codex-result">
-              <span x-show="r.score != null" class="hook-codex-result-score" x-text="r.score?.toFixed(3)"></span>
-              <div class="hook-codex-result-title" x-text="r.title || r.key || r.id || 'untitled'"></div>
-              <div class="hook-codex-result-snippet" x-text="(r.snippet || r.text || r.content || '').substring(0, 200)"></div>
-            </div>
-          </template>
         </div>
       </div>
 

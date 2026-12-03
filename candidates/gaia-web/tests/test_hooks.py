@@ -92,23 +92,6 @@ class TestGpuEndpoints:
         assert resp.status_code == 200
 
 
-class TestCodexSearch:
-    @patch("gaia_web.routes.hooks.httpx.AsyncClient")
-    def test_codex_search_ok(self, mock_client_cls):
-        mock_client = AsyncMock()
-        mock_client.post.return_value = _mock_response(200, {"results": [{"title": "test", "score": 0.95}]})
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-        mock_client_cls.return_value = mock_client
-
-        resp = client.post("/api/hooks/codex/search", json={"query": "test query", "top_k": 5})
-        assert resp.status_code == 200
-
-    def test_codex_search_missing_query(self):
-        resp = client.post("/api/hooks/codex/search", json={"top_k": 5})
-        assert resp.status_code == 422  # Pydantic validation error
-
-
 class TestConnectionErrors:
     @patch("gaia_web.routes.hooks.httpx.AsyncClient")
     def test_sleep_status_unreachable(self, mock_client_cls):

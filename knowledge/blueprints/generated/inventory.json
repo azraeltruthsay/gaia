@@ -780,13 +780,6 @@
    "where": "gaia-web/gaia_web/routes/conversations.py"
   },
   {
-   "exists": false,
-   "from": "gaia-web",
-   "path": "/codex/search",
-   "to": "gaia-core",
-   "where": "gaia-web/gaia_web/routes/hooks.py"
-  },
-  {
    "exists": true,
    "from": "gaia-web",
    "path": "/gpu/reclaim",
@@ -8974,13 +8967,6 @@
      "path": "/api/generation/stream",
      "router": "router",
      "where": "gaia-web/gaia_web/routes/generation.py"
-    },
-    {
-     "handler": "codex_search",
-     "method": "POST",
-     "path": "/api/hooks/codex/search",
-     "router": "router",
-     "where": "gaia-web/gaia_web/routes/hooks.py"
     },
     {
      "handler": "discord_test",

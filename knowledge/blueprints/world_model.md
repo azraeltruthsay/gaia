@@ -240,8 +240,11 @@ Each KG triple carries a `fact_type` that controls its decay curve:
 
 Retrieval scoring: `relevance = confidence × decay(now - valid_from, fact_type)`. Decay function is exponential by default (`0.5^(age/half_life)`).
 
-### Web-search ingestion
-Stage 7's other piece: when the model uses `web.search` / `web.fetch`, the results are persisted to the actuality world as triples with:
+### Web-search ingestion (retired 2026-12-02)
+Built as `ingest_search.py` but never called; retired in rdq1.5 by Azrael's
+decision: storing page text as KG facts without a check works against blind
+fact-checking (a page "supporting" a claim is not a verified fact). The design,
+for the record: when the model uses `web.search` / `web.fetch`, the results are persisted to the actuality world as triples with:
 - `valid_from` = retrieval timestamp (or article date if extractable)
 - `source` = URL + retrieval timestamp
 - `confidence` = source tier (trusted/reliable/unknown from `web_tools.py`)

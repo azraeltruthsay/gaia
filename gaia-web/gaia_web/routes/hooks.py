@@ -1,7 +1,7 @@
 """
 Hook/Command proxy routes for Mission Control dashboard.
 
-Proxies sleep/wake, GPU management, and semantic codex operations
+Proxies sleep/wake and GPU management
 from the browser to gaia-core, avoiding CORS issues.
 """
 
@@ -308,26 +308,3 @@ async def discord_test(req: DiscordTestRequest):
         "packet_id": packet_id,
         "session_id": session_id,
     }
-
-
-# ── Semantic Codex Search ────────────────────────────────────────────────────
-
-class CodexSearchRequest(BaseModel):
-    query: str
-    top_k: int = 5
-
-
-@router.post("/codex/search")
-async def codex_search(req: CodexSearchRequest):
-    """Proxy POST gaia-core /codex/search for semantic vector lookups."""
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{CORE_ENDPOINT}/codex/search",
-                json={"query": req.query, "top_k": req.top_k},
-            )
-            return JSONResponse(status_code=resp.status_code, content=resp.json())
-    except httpx.ConnectError:
-        return JSONResponse(status_code=503, content={"error": "gaia-core unreachable"})
-    except Exception as e:
-        return JSONResponse(status_code=502, content={"error": str(e)})

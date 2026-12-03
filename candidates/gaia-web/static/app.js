@@ -3452,10 +3452,6 @@ function hooksPanel() {
     wakeWorkstationActivity: false,
     gpuOwner: '--',
     gpuVram: '--',
-    codexQuery: '',
-    codexResults: [],
-    codexSearching: false,
-    codexSearched: false,
     actionLog: [],
     _pollTimer: null,
     _nextId: 0,
@@ -3630,36 +3626,6 @@ function hooksPanel() {
       setTimeout(() => this.refreshAll(), 1000);
     },
 
-    async codexSearch() {
-      const query = this.codexQuery.trim();
-      if (!query) return;
-      this.codexSearching = true;
-      this.codexResults = [];
-      this.logEntry('codex/search', `query: "${query}"`, false);
-      try {
-        const resp = await fetch('/api/hooks/codex/search', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, top_k: 5 }),
-        });
-        if (!resp.ok) {
-          const err = await resp.json();
-          this.logEntry('codex/search', `Error ${resp.status}`, true);
-          this.codexSearching = false;
-          this.codexSearched = true;
-          return;
-        }
-        const data = await resp.json();
-        const results = data.results || data;
-        this.codexResults = Array.isArray(results) ? results : [];
-        this.logEntry('codex/search', `${this.codexResults.length} results`, false);
-      } catch (err) {
-        this.logEntry('codex/search', `Connection error: ${err.message}`, true);
-        this.codexResults = [];
-      }
-      this.codexSearching = false;
-      this.codexSearched = true;
-    },
   };
 }
 
