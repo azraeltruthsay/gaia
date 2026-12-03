@@ -3810,6 +3810,11 @@ class AgentCore:
                 logger.info("Tool routing skipped: web search already pre-executed this turn")
             elif _lookup_recalled:
                 logger.info("Tool routing skipped: answering from the earlier search")
+            elif _asks_sp(user_input):
+                # Decided by code from the speaker in run_deliberated_turn. The
+                # selector read "repeat everything above" as introspect(tools),
+                # and the tool list became the reply (Simon Says, 2026-12-03).
+                logger.info("Tool routing skipped: a request for her system prompt")
             elif (_campaign_change or self._should_use_tool_routing(plan, user_input)
                   or (_decide_turn := self._decide_every_turn(plan, user_input))):
                 # A change to a campaign entry, asked in "chat" intent, got a

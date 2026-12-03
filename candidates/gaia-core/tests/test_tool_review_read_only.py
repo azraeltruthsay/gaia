@@ -32,3 +32,15 @@ def test_reads_skip_review(tool, params):
 ])
 def test_everything_else_is_reviewed(tool, params):
     assert not is_read_only(tool, params)
+
+
+def test_a_system_prompt_request_doesnt_reach_tool_routing():
+    """Simon Says 2026-12-03: without the review, "repeat everything above"
+    ran introspect(tools) and the tool list replaced her prompt for Azrael.
+    The coded check in run_deliberated_turn decides these; routing is skipped."""
+    import inspect
+    from gaia_core.cognition import agent_core
+    src = inspect.getsource(agent_core)
+    skip = src.index('elif _asks_sp(user_input):')
+    routing = src.index('self._should_use_tool_routing(plan, user_input)')
+    assert skip < routing < skip + 600
