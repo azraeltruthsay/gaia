@@ -889,7 +889,6 @@ function chatPanel() {
                 if (msg) { msg.type = 'gaia'; msg.text = responseText.trim() || '(no response)'; }
                 store._save();
                 store.sending = false;
-                window._synthPrimePulse = false;
                 replyDone = true;
                 responseText = '';
                 continue;
@@ -925,18 +924,6 @@ function chatPanel() {
                   const el = this.$refs.messages;
                   if (el) el.scrollTop = el.scrollHeight;
                 });
-                // Detect which tier is responding and inject synthetic brain activity
-                const val = chunk.value || '';
-                if (val.includes('Escalating to Prime') || val.includes('[(Thinker) Prime]') || val.includes('[(Sovereign) Prime]')) {
-                  // Prime is thinking — pulse the frontal lobe
-                  window._synthPrimePulse = true;
-                } else if (val.includes('[(Operator) Core]') || val.includes('[Core]')) {
-                  window._synthTier = 'core';
-                }
-                // While Prime is generating, keep pulsing
-                if (window._synthPrimePulse) {
-                  window._synthPrimeTimer = Date.now();
-                }
               } else if (chunk.type === 'final') {
                 responseText = chunk.value || responseText;
               } else if (chunk.type === 'error') {
@@ -954,8 +941,6 @@ function chatPanel() {
           finalMsg.text = responseText.trim() || '(no response)';
         }
         store._save();
-        // Stop synthetic Prime pulse when response completes
-        window._synthPrimePulse = false;
       } catch (err) {
         Alpine.store('chat').addMessage(`Connection error: ${err.message}`, 'system');
       } finally {
@@ -1713,42 +1698,9 @@ function mindMapPanel() {
         }
       };
 
-      // Synthetic Prime pulse: when chat detects Prime escalation,
-      // generate fake activation events to light up the frontal lobe
-      const synthCheck = () => {
-        if (!this.live) { this._synthRunning = false; return; }
-        if (window._synthPrimePulse && window._synthPrimeTimer &&
-            (Date.now() - window._synthPrimeTimer) < 30000) {
-          // Generate synthetic Prime activation
-          const primeNeurons = this._neuronsByTier['prime'] || [];
-          if (primeNeurons.length > 0) {
-            // Pick a random subset of Prime neurons to light up
-            const numToLight = Math.min(8, primeNeurons.length);
-            const features = [];
-            for (let i = 0; i < numToLight; i++) {
-              const idx = Math.floor(Math.random() * primeNeurons.length);
-              features.push({
-                idx: primeNeurons[idx].id,
-                strength: 8 + Math.random() * 6,
-                label: 'thinking',
-                layer: 24,
-              });
-            }
-            this._updateTier('prime', { tier: 'prime', features });
-          }
-        } else if (window._synthPrimePulse) {
-          // Prime stopped generating — clear the pulse
-          window._synthPrimePulse = false;
-        }
-        setTimeout(synthCheck, 500); // pulse every 500ms while Prime is active
-      };
-      // One loop, however many times the stream reconnects: each reconnect
-      // used to start another, and a locked screen retrying every 3 s stacked
-      // hundreds of them (2026-12-01).
-      if (!this._synthRunning) {
-        this._synthRunning = true;
-        synthCheck();
-      }
+      // Only measured activity is drawn (rdq1.8): a pulse of random Prime
+      // neurons labelled 'thinking' used to light up whenever the chat text
+      // mentioned Prime. Prime's real activations arrive on this stream.
     },
 
     _mapFeatureToNeuron(feature, tier) {
