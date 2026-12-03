@@ -425,7 +425,8 @@ def act(kind: str, on_failure: Callable[[str], None], post=_post, delay: float =
         else:
             logger.warning("Rest: %s failed: %s", kind, why)
             on_failure(str(why or "no reason given"))
-    t = threading.Thread(target=run, name=f"rest-{kind}", daemon=True)
+    from gaia_core.models.turn_context import carry_turn
+    t = threading.Thread(target=carry_turn(run), name=f"rest-{kind}", daemon=True)
     t.start()
     return t
 

@@ -229,6 +229,7 @@ def start(*args, **kwargs) -> threading.Thread:
             finish_reading(*args, **kwargs)
         except Exception:
             logger.warning("long_read: reading failed", exc_info=True)
-    t = threading.Thread(target=run, name="long-read", daemon=True)
+    from gaia_core.models.turn_context import carry_turn
+    t = threading.Thread(target=carry_turn(run), name="long-read", daemon=True)
     t.start()
     return t

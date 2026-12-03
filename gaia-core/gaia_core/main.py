@@ -25,7 +25,7 @@ try:
 except ImportError:
     logging.basicConfig(level=logging.INFO)
 
-from gaia_core.models.turn_context import clear_turn, set_turn
+from gaia_core.models.turn_context import carry_turn, clear_turn, set_turn
 
 logger = logging.getLogger("GAIA.Core.API")
 
@@ -2979,7 +2979,7 @@ async def process_packet(packet_data: Dict[str, Any]):
             if _pp.might_give_last_name(_teller, _asked, _last):
                 import threading
                 from gaia_core.cognition.self_review import chat_generator as _cg
-                threading.Thread(target=_pp.note_last_name, args=(_teller, _asked, _last, _channel_of(_sid), _people),
+                threading.Thread(target=carry_turn(_pp.note_last_name, _sid), args=(_teller, _asked, _last, _channel_of(_sid), _people),
                                  kwargs={"read": _cg(_agent_core.model_pool, max_tokens=16, temperature=0.0)},
                                  daemon=True, name="last-name").start()
             if _people.note_pronouns(_sid, _asked, speaker=_teller if _pp.is_channel(_sid) else None):

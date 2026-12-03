@@ -206,7 +206,9 @@ def start(*args, **kwargs) -> threading.Thread:
             keep(*args, **kwargs)
         except Exception:
             logger.warning("promises: keeping a promise failed", exc_info=True)
-    t = threading.Thread(target=run, name="keep-promise", daemon=True)
+    from gaia_core.models.turn_context import carry_turn
+    sid = args[0] if args else kwargs.get("session_id", "")
+    t = threading.Thread(target=carry_turn(run, sid), name="keep-promise", daemon=True)
     t.start()
     return t
 

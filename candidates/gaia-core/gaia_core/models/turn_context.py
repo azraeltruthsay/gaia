@@ -16,6 +16,36 @@ def clear_turn() -> None:
     _local.ids = {}
 
 
+def carry_turn(fn, session_id: str = ""):
+    """fn, to run on another thread as part of this turn (8wom).
+
+    A turn's follow-up work on its own thread (keeping a promise, lookup
+    feedback, the cross-tier audit) had no turn: a drill's follow-ups called
+    gaia-mcp unmarked, and lookup memory kept what a drill searched. The turn
+    is taken now, on the caller's thread (or session_id, when the caller isn't
+    on it), and set on the new thread around fn. Its generations keep the
+    thread's name as their source."""
+    ids = dict(getattr(_local, "ids", {}))
+    sid = session_id or ids.get("session_id", "")
+    if not sid:
+        try:
+            from gaia_core.utils.generation_stream_logger import _request_session
+            sid = _request_session.get()
+        except Exception:
+            sid = ""
+    tid = ids.get("turn_id", "") if ids.get("session_id") == sid else ""
+
+    def run(*args, **kwargs):
+        set_turn(sid, tid)
+        try:
+            from gaia_core.utils.generation_stream_logger import generation_source
+            with generation_source(f"thread:{threading.current_thread().name}"):
+                return fn(*args, **kwargs)
+        finally:
+            clear_turn()
+    return run
+
+
 def turn_ids() -> dict:
     return dict(getattr(_local, "ids", {}))
 

@@ -545,5 +545,6 @@ def schedule_consistency_check(
         except Exception:
             logger.exception("ConsistencyDetector: async run failed")
 
-    t = threading.Thread(target=_runner, daemon=True)
+    from gaia_core.models.turn_context import carry_turn
+    t = threading.Thread(target=carry_turn(_runner), daemon=True, name="consistency-check")
     t.start()

@@ -232,7 +232,7 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         from gaia_common.utils.drill import note_call, would_have
         _dom = LEGACY_TO_DOMAIN.get(method)
         _name = f"{_dom[0]}.{_dom[1]}" if _dom else method
-        if method in writing_legacy_tools():
+        if method in writing_legacy_tools() or method in _DRILL_MEMORY_WRITES:
             logger.info("Drill: %s passed its checks; not carried out", method)
             note_call(_drill, _name, "would_have", params)
             return would_have(method, params)
@@ -1313,6 +1313,12 @@ def _kg_world_gc_impl(params: dict) -> dict:
 # ── MemPalace (structured memory architecture) ────────────────────────────
 
 _palace_instance = None
+
+# Calls that change her memory without being a tool she chooses (8wom): after
+# a drill turn, its lookup feedback marked pages confirmed or unhelpful for
+# drill questions. Not in the authority inventory; a drill only skips them.
+_DRILL_MEMORY_WRITES = frozenset({"palace_lookup_feedback", "palace_dispute_lookup", "palace_record_check"})
+
 
 def _marks_use(params: dict) -> bool:
     """A recall marks what it found as in use (kept from the sweep), except a

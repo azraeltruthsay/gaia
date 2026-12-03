@@ -329,6 +329,7 @@ def start(*args, **kwargs) -> threading.Thread:
             logger.info("channel review: %s", {k: bool(v) for k, v in out.items()})
         except Exception:
             logger.warning("channel review failed", exc_info=True)
-    t = threading.Thread(target=run, name="channel-review", daemon=True)
+    from gaia_core.models.turn_context import carry_turn
+    t = threading.Thread(target=carry_turn(run), name="channel-review", daemon=True)
     t.start()
     return t

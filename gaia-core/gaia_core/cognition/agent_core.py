@@ -1432,7 +1432,8 @@ class AgentCore:
                 logger.warning("Lookup memory feedback failed: %s", e)
 
         import threading
-        threading.Thread(target=_send, daemon=True, name="lookup-feedback").start()
+        from gaia_core.models.turn_context import carry_turn
+        threading.Thread(target=carry_turn(_send), daemon=True, name="lookup-feedback").start()
 
     def run_turn(
         self,

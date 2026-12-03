@@ -230,7 +230,8 @@ def observe(text: str, history: List[dict], session_id: str, source: str, model_
             if not out._minds_done.is_set():
                 out._set_minds(None)
 
-    threading.Thread(target=_run, name="intent-shadow", daemon=True).start()
+    from gaia_core.models.turn_context import carry_turn
+    threading.Thread(target=carry_turn(_run), name="intent-shadow", daemon=True).start()
     return out
 
 

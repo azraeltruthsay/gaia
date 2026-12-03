@@ -801,6 +801,7 @@ def schedule_cross_tier_audit(
             logger.exception("Cross-tier audit: thread crashed")
 
     name = f"cross-tier-audit-{(journal_entry_id or session_id or 'anon')[:32]}"
-    t = threading.Thread(target=_runner, daemon=True, name=name)
+    from gaia_core.models.turn_context import carry_turn
+    t = threading.Thread(target=carry_turn(_runner, session_id or ""), daemon=True, name=name)
     t.start()
     return t
