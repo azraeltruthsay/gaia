@@ -470,6 +470,14 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.warning("EmbedIntentClassifier pre-warm failed (non-fatal, will lazy-init on first turn)", exc_info=True)
 
+    # rdq1.7: the campaign's name hashes (a ~20 s Kanka fetch through gaia-mcp)
+    # load in the background now, so no turn waits for them.
+    try:
+        from gaia_core.cognition import campaign_scope
+        campaign_scope.refresh()
+    except Exception:
+        logger.warning("Campaign name warm-up failed (non-fatal)", exc_info=True)
+
     # Start sleep cycle loop
     _sleep_loop = None
     try:

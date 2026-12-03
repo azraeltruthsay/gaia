@@ -130,3 +130,43 @@ def test_change_params_rejects_an_entry_not_named_or_no_text():
     assert cs.change_params(FakeModel('{"entity": "Oakhaven", "append_entry": "x"}'), "r", ["Leshen"]) is None
     assert cs.change_params(FakeModel('{"entity": "Leshen", "append_entry": ""}'), "r", ["Leshen"]) is None
     assert cs.change_params(FakeModel("I can't"), "r", ["Leshen"]) is None
+
+
+def test_a_stale_cache_is_served_while_it_refreshes(monkeypatch):
+    """rdq1.7: the fetch (~20 s) never runs on the turn once names are known."""
+    import threading
+    import time
+    gate = threading.Event()
+    calls = []
+
+    def slow_fetch():
+        calls.append(1)
+        gate.wait(5)
+    monkeypatch.setattr(cs, "_fetch", slow_fetch)
+    monkeypatch.setattr(cs, "_refresher", None)
+    monkeypatch.setattr(cs, "_names_cache", {"at": time.time() - cs.NAME_TTL_S - 1,
+                                             "hashes": frozenset({cs._name_hash("Leshen")}), "max_words": 1})
+    t = time.perf_counter()
+    assert cs.campaign_names_in("look up Leshen in the Kanka campaign") == ["Kanka", "Leshen"]
+    assert time.perf_counter() - t < 1
+    cs.campaign_names_in("Tell me about Leshen")
+    gate.set()
+    cs._refresher.join(2)
+    assert calls == [1]   # one refresh, not one per turn
+
+
+def test_before_the_first_fill_only_a_kanka_message_waits(monkeypatch):
+    import time
+    def fetch():
+        time.sleep(0.3)
+        cs._names_cache.update(at=time.time(), hashes=frozenset({cs._name_hash("Leshen")}), max_words=1)
+    monkeypatch.setattr(cs, "_fetch", fetch)
+    monkeypatch.setattr(cs, "_refresher", None)
+    monkeypatch.setattr(cs, "_names_cache", {"at": 0.0, "hashes": frozenset(), "max_words": 1})
+    t = time.perf_counter()
+    assert cs.campaign_names_in("Tell me about Leshen") == []
+    assert time.perf_counter() - t < 0.2
+    cs._refresher.join(2)
+    monkeypatch.setattr(cs, "_names_cache", {"at": 0.0, "hashes": frozenset(), "max_words": 1})
+    monkeypatch.setattr(cs, "_refresher", None)
+    assert cs.campaign_names_in("look up Leshen in the Kanka campaign") == ["Kanka", "Leshen"]

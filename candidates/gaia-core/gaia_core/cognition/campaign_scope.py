@@ -68,16 +68,15 @@ NAME_TTL_S = 1800
 _names_lock = threading.Lock()
 _names_cache: Dict = {"at": 0.0, "hashes": frozenset(), "max_words": 1}
 _CAMPAIGN_WORDS_RE = re.compile(r"\bkanka\b", re.I)
+_refresher: Optional[threading.Thread] = None
 
 
 def _name_hash(name: str) -> str:
     return hashlib.sha256(" ".join((name or "").lower().split()).encode()).hexdigest()
 
 
-def _hashes() -> Dict:
-    with _names_lock:
-        if time.time() - _names_cache["at"] < NAME_TTL_S:
-            return _names_cache
+def _fetch() -> None:
+    """Ask gaia-mcp for the name hashes (it pages through Kanka: ~20 s)."""
     try:
         from gaia_core.utils import mcp_client
         r = mcp_client.call_jsonrpc("kanka_name_hashes", {}, timeout=20)
@@ -91,6 +90,33 @@ def _hashes() -> Dict:
                 _names_cache["at"] = time.time() - NAME_TTL_S + 60
     except Exception:
         logger.debug("campaign names unavailable", exc_info=True)
+        with _names_lock:
+            _names_cache["at"] = time.time() - NAME_TTL_S + 60
+
+
+def refresh() -> threading.Thread:
+    """Fetch the hashes in the background (one fetch at a time)."""
+    global _refresher
+    with _names_lock:
+        if _refresher is None or not _refresher.is_alive():
+            _refresher = threading.Thread(target=_fetch, name="campaign-names", daemon=True)
+            _refresher.start()
+        return _refresher
+
+
+def _hashes(text: str = "") -> Dict:
+    """The cached hashes, never fetched on the turn (rdq1.7: the fetch made the
+    first turn after each 30-minute expiry wait ~19 s). Stale hashes are served
+    while a background refresh runs. Only before the first fill does a message
+    that names Kanka wait for it: without the names, a campaign name would be
+    looked up on the web."""
+    with _names_lock:
+        fresh = time.time() - _names_cache["at"] < NAME_TTL_S
+        filled = bool(_names_cache["hashes"])
+    if not fresh:
+        t = refresh()
+        if not filled and _CAMPAIGN_WORDS_RE.search(text or ""):
+            t.join(timeout=20)
     return _names_cache
 
 
@@ -101,7 +127,7 @@ def campaign_entries_in(text: str) -> List[str]:
     toks = [(m.group(0), re.sub(r"'s$", "", m.group(0))) for m in spans]
     if not toks:
         return []
-    cache = _hashes()
+    cache = _hashes(text)
     if not cache["hashes"]:
         return []
     found, used = [], set()
@@ -132,7 +158,7 @@ def campaign_names_in(text: str) -> List[str]:
     out: List[str] = ["Kanka"] if _CAMPAIGN_WORDS_RE.search(text or "") else []
     if not words:
         return out
-    cache = _hashes()
+    cache = _hashes(text)
     if not cache["hashes"]:
         return out
     bare = [re.sub(r"'s$", "", w) for w in words]
