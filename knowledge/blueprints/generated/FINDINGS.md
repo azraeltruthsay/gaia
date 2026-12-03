@@ -26,7 +26,6 @@ None.
 - gaia-core `AFFECT_APPRAISAL_ENABLED`: `'0'` / `(required)`
 - gaia-core `CORE_CPU_ENDPOINT`: `'http://localhost:8092'` / `(required)` / `None` / `os.environ.get('NANO_INFERENCE_ENDPOINT', 'http://`
 - gaia-core `CORE_ENDPOINT`: `'http://gaia-core:6415'` / `'http://localhost:6416'`
-- gaia-core `EMBEDDING_MODEL_PATH`: `''` / `None`
 - gaia-core `GAIA_BACKEND`: `''` / `None`
 - gaia-core `GAIA_REPO_ROOT`: `'/gaia/GAIA_Project'` / `str(codemind_tests.REPO_ROOT)`
 - gaia-core `GAIA_USER_TZ`: `'America/Los_Angeles'` / `None`

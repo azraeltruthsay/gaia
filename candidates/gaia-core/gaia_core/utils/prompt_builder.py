@@ -2754,7 +2754,7 @@ def build_prompt(*args, **kwargs):
     # attempt to upgrade it to a v0.3 CognitionPacket and continue.
     if args and isinstance(args[0], dict):
         try:
-            from gaia_core.cognition.packet_utils import upgrade_v2_to_v3_packet
+            from gaia_common.utils.packet_utils import upgrade_v2_to_v3_packet
         except Exception:
             # If imports fail, fall back to legacy builder below
             return _build_prompt_core(*args, **kwargs)
@@ -2777,7 +2777,7 @@ def build_prompt(*args, **kwargs):
         # Prefer the GCP path even for legacy callers so the packet/world-state flow
         # is consistently exercised across the stack.
         try:
-            from gaia_core.cognition.packet_utils import upgrade_v2_to_v3_packet
+            from gaia_common.utils.packet_utils import upgrade_v2_to_v3_packet
             legacy = {
                 "session_id": sid,
                 "persona": cfg.persona_name or "gaia-dev",

@@ -4,8 +4,6 @@ gaia_core.utils - Utility modules for the GAIA cognitive engine.
 This package provides:
 - prompt_builder: Construct prompts from CognitionPackets
 - packet_builder: Build and manipulate CognitionPackets
-- packet_templates: Template rendering for packets
-- world_state: Dynamic world state snapshots
 - mcp_client: MCP server communication client
 - gaia_rescue_helper: Recovery and diagnostic utilities
 - dev_matrix_utils: Development matrix utilities
@@ -17,8 +15,6 @@ This package provides:
 __all__ = [
     "prompt_builder",
     "packet_builder",
-    "packet_templates",
-    "world_state",
     "mcp_client",
     "gaia_rescue_helper",
     "dev_matrix_utils",

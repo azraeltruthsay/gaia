@@ -570,6 +570,13 @@
   {
    "exists": true,
    "from": "gaia-monkey",
+   "path": "/process_packet",
+   "to": "gaia-core",
+   "where": "gaia-monkey/promptfoo-suites/gaia_provider.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-monkey",
    "path": "/notify/chaos_injection",
    "to": "gaia-doctor",
    "where": "gaia-monkey/gaia_monkey/chaos_engine.py"
@@ -1993,13 +2000,11 @@
     "EMBEDDING_MODEL_PATH": {
      "candidate": null,
      "code": [
-      "''",
-      "None"
+      "''"
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/memory/session_history_indexer.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_core/memory/session_history_indexer.py"
      ]
     },
     "ENGINEERING_ADAPTER": {
@@ -2109,7 +2114,7 @@
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_rescue.py"
      ]
     },
     "GAIA_CAPABILITY_SNAPSHOT": {
@@ -2267,16 +2272,6 @@
       "gaia-core/gaia_core/cognition/agent_core.py"
      ]
     },
-    "GAIA_GCP_INLINE_LIMIT": {
-     "candidate": null,
-     "code": [
-      "'600'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/utils/packet_templates.py"
-     ]
-    },
     "GAIA_GENERATION_LOG_DIR": {
      "candidate": null,
      "code": [
@@ -2379,8 +2374,7 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/models/_model_pool_impl.py",
-      "gaia-core/gaia_core/models/_model_pool_impl.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
     "GAIA_LORA_ADAPTER": {
@@ -2534,8 +2528,7 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/models/_model_pool_impl.py",
-      "gaia-core/gaia_core/models/_model_pool_impl.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
     "GAIA_PRIME_HF_MODEL": {
@@ -2545,8 +2538,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/models/_model_pool_impl.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
     "GAIA_PROJECT_ROOT": {
@@ -2713,16 +2705,6 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/self_review_worker.py"
-     ]
-    },
-    "GAIA_VLLM_GPU_MEMORY_UTILIZATION": {
-     "candidate": null,
-     "code": [
-      "None"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/utils/world_state.py"
      ]
     },
     "GAIA_VLLM_MAX_MODEL_LEN": {
@@ -2994,16 +2976,6 @@
       "gaia-core/gaia_core/memory/journal_writer.py"
      ]
     },
-    "LITE_MODEL_PATH": {
-     "candidate": null,
-     "code": [
-      "None"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/utils/world_state.py"
-     ]
-    },
     "LMCACHE_DISK_PATH": {
      "candidate": null,
      "code": [
@@ -3214,8 +3186,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/utils/stream_observer.py",
-      "gaia-core/gaia_core/utils/world_state.py"
+      "gaia-core/gaia_core/utils/stream_observer.py"
      ]
     },
     "ORCHESTRATOR_ENDPOINT": {
@@ -5557,7 +5528,8 @@
      "where": [
       "gaia-monkey/gaia_monkey/chaos_engine.py",
       "gaia-monkey/gaia_monkey/linguistic_engine.py",
-      "gaia-monkey/gaia_monkey/simon_says.py"
+      "gaia-monkey/gaia_monkey/simon_says.py",
+      "gaia-monkey/promptfoo-suites/gaia_provider.py"
      ]
     },
     "DOCTOR_ENDPOINT": {
@@ -5610,6 +5582,16 @@
       "gaia-monkey/gaia_monkey/simon_says.py"
      ]
     },
+    "PF_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'180'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/promptfoo-suites/gaia_provider.py"
+     ]
+    },
     "PROJECT_ROOT": {
      "candidate": null,
      "code": [
@@ -5619,6 +5601,16 @@
      "where": [
       "gaia-monkey/gaia_monkey/chaos_engine.py",
       "gaia-monkey/gaia_monkey/fault_injector.py"
+     ]
+    },
+    "PROMPTFOO_PYTHON": {
+     "candidate": null,
+     "code": [
+      "'python3'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/linguistic_engine.py"
      ]
     },
     "SHARED_DIR": {

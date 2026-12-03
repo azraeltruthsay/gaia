@@ -5,7 +5,7 @@ from gaia_core.ethics.core_identity_guardian import CoreIdentityGuardian
 from gaia_core.ethics.ethical_sentinel import EthicalSentinel
 from gaia_core.memory.status_tracker import GAIAStatus
 from gaia_core.cognition.self_reflection import run_self_reflection
-from gaia_core.cognition.packet_utils import upgrade_v2_to_v3_packet
+from gaia_common.utils.packet_utils import upgrade_v2_to_v3_packet
 
 logger = logging.getLogger("GAIA.ConsentProtocol")
 

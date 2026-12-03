@@ -78,6 +78,41 @@ class GAIARescueHelper:
         self._bp_exts = (".md", ".txt", ".yaml", ".yml", ".json")
         self._cs_exts = (".md", ".txt", ".json")
 
+    # -------------------------------------------------------------------
+    # I/O hooks (rdq1.6): every state read/write/run goes through these.
+    # Local here (gaia-mcp is the writer); gaia-core's MCPRescueHelper
+    # routes them through MCP so her writes are audited. One implementation
+    # of everything else, instead of two copies that had drifted.
+    # -------------------------------------------------------------------
+    def _read_text(self, path: Path) -> Optional[str]:
+        """File contents, or None if it doesn't exist."""
+        if not Path(path).exists():
+            return None
+        return Path(path).read_text(encoding="utf-8")
+
+    def _write_text(self, path: Path, text: str) -> None:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def _run(self, command: str, parts: List[str]) -> tuple:
+        """(stdout, stderr) of an already-whitelisted command."""
+        from subprocess import Popen, PIPE
+        proc = Popen(parts, shell=False, stdout=PIPE, stderr=PIPE, text=True)
+        return proc.communicate(timeout=30)
+
+    def _after_shell(self, command: str, result: str) -> None:
+        """Hook after a shell routine ran (gaia-core records it in GAIAStatus)."""
+
+    def _read_json(self, path: Path, default):
+        try:
+            text = self._read_text(path)
+            if text is None:
+                return default
+            loaded = json.loads(text or "null")
+            return loaded if loaded is not None else default
+        except Exception:
+            return default
+
     # -------------------------
     # Blueprints / Cheatsheets
     # -------------------------
@@ -110,25 +145,19 @@ class GAIARescueHelper:
             "title": str(title).strip(),
             "content": str(content),
         }
-        # Fallback to local write
-        data = {"sketchpad": []}
-        if self.sketchpad_path.exists():
-            try:
-                with open(self.sketchpad_path, "r", encoding="utf-8") as f:
-                    data = json.load(f) or {"sketchpad": []}
-            except Exception:
-                data = {"sketchpad": []}
+        data = self._read_json(self.sketchpad_path, {"sketchpad": []})
+        if not isinstance(data, dict):
+            data = {"sketchpad": []}
         data.setdefault("sketchpad", []).append(entry)
-        with open(self.sketchpad_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        self._write_text(self.sketchpad_path, json.dumps(data, indent=2))
         return f"✅ Sketch '{entry['title']}' saved."
 
     def sketchpad_read(self, key: str = "") -> str:
-        if not self.sketchpad_path.exists():
-            return "📝 Sketchpad is empty."
         try:
-            with open(self.sketchpad_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            text = self._read_text(self.sketchpad_path)
+            if text is None:
+                return "📝 Sketchpad is empty."
+            data = json.loads(text or "{}")
             sketches = data.get("sketchpad", [])
             if not sketches:
                 return "📝 Sketchpad is empty."
@@ -145,15 +174,15 @@ class GAIARescueHelper:
     def sketchpad_clear(self) -> str:
         # Backup and clear
         try:
-            if self.sketchpad_path.exists():
+            current = self._read_text(self.sketchpad_path)
+            if current is not None:
                 ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
                 backup = self.sketchpad_path.with_suffix(self.sketchpad_path.suffix + f".bak.{ts}")
                 try:
-                    self.sketchpad_path.replace(backup)
+                    self._write_text(backup, current)
                 except Exception:
                     pass
-            with open(self.sketchpad_path, "w", encoding="utf-8") as f:
-                json.dump({"sketchpad": []}, f, indent=2)
+            self._write_text(self.sketchpad_path, json.dumps({"sketchpad": []}, indent=2))
             return "🧹 Sketchpad cleared."
         except Exception as e:
             return f"❌ Failed to clear sketchpad: {e}"
@@ -205,11 +234,13 @@ class GAIARescueHelper:
         """
         import uuid
         fragment_id = str(uuid.uuid4())
+        sequence_id = str(uuid.uuid4())
 
         fragment = {
             "fragment_id": fragment_id,
             "parent_request_id": parent_request_id,
             "sequence": sequence,
+            "sequence_id": sequence_id,
             "content": content,
             "continuation_hint": continuation_hint,
             "is_complete": is_complete,
@@ -231,7 +262,7 @@ class GAIARescueHelper:
             store["pending"].remove(parent_request_id)
 
         if self._save_fragments_store(store):
-            return {"ok": True, "fragment_id": fragment_id, "sequence": sequence}
+            return {"ok": True, "fragment_id": fragment_id, "sequence_id": sequence_id, "sequence": sequence}
         return {"ok": False, "error": "Failed to save fragment"}
 
     def fragment_read(self, parent_request_id: str) -> List[Dict[str, Any]]:
@@ -268,8 +299,18 @@ class GAIARescueHelper:
         # Check completeness
         is_complete = any(f.get("is_complete", False) for f in fragments)
 
+        # Sequence continuity check (v0.4 stream integrity)
+        sequences = [f.get("sequence", 0) for f in fragments]
+        expected = list(range(len(sequences)))
+        gaps = [i for i in expected if i not in sequences]
+        duplicates = [s for s in sequences if sequences.count(s) > 1]
+        if gaps:
+            logger.warning("Fragment assembly: sequence gaps detected: %s", gaps)
+        if duplicates:
+            logger.warning("Fragment assembly: duplicate sequences detected: %s", set(duplicates))
+
         # Assemble content
-        assembled_parts = []
+        assembled_parts: List[str] = []
         for i, frag in enumerate(fragments):
             content = frag.get("content", "")
 
@@ -301,7 +342,12 @@ class GAIARescueHelper:
             "fragment_count": len(fragments),
             "total_tokens": total_tokens,
             "is_complete": is_complete,
-            "parent_request_id": parent_request_id
+            "parent_request_id": parent_request_id,
+            "integrity": {
+                "gaps": gaps,
+                "duplicates": list(set(duplicates)),
+                "continuous": len(gaps) == 0 and len(duplicates) == 0,
+            },
         }
 
     def fragment_clear(self, parent_request_id: Optional[str] = None) -> str:
@@ -332,21 +378,14 @@ class GAIARescueHelper:
     # Memory helpers
     # ---------------
     def _load_memory_store(self) -> Dict[str, Any]:
-        data = {"facts": []}
-        if self.memory_store_path.exists():
-            try:
-                with open(self.memory_store_path, "r", encoding="utf-8") as f:
-                    loaded = json.load(f) or {"facts": []}
-                    loaded.setdefault("facts", [])
-                    return loaded
-            except Exception:
-                pass
-        return data
+        loaded = self._read_json(self.memory_store_path, {"facts": []})
+        if not isinstance(loaded, dict):
+            loaded = {"facts": []}
+        loaded.setdefault("facts", [])
+        return loaded
 
     def _write_memory_store(self, data: Dict[str, Any]) -> None:
-        payload = json.dumps(data, indent=2)
-        with open(self.memory_store_path, "w", encoding="utf-8") as f:
-            f.write(payload)
+        self._write_text(self.memory_store_path, json.dumps(data, indent=2))
 
     def remember_fact(self, key: str, value: str, note: str = "") -> str:
         key = str(key or "").strip()
@@ -414,20 +453,12 @@ class GAIARescueHelper:
             "source": "shell",
         }
         # Load existing list
-        seeds: list = []
-        if self.seeds_path.exists():
-            try:
-                with open(self.seeds_path, "r", encoding="utf-8") as f:
-                    seeds = json.load(f)
-                if not isinstance(seeds, list):
-                    seeds = []
-            except Exception as e:
-                logger.warning(f"⚠️ Could not load existing seeds: {e}")
-                seeds = []
+        seeds = self._read_json(self.seeds_path, [])
+        if not isinstance(seeds, list):
+            seeds = []
         seeds.append(seed)
         try:
-            with open(self.seeds_path, "w", encoding="utf-8") as f:
-                json.dump(seeds, f, indent=2)
+            self._write_text(self.seeds_path, json.dumps(seeds, indent=2))
             logger.info(f"🌱 Thought seed queued: {note or seed['prompt'][:60]}")
             return f"🌱 Thought seed queued for reflection: {note or seed['prompt'][:60]}"
         except Exception as e:
@@ -458,14 +489,16 @@ class GAIARescueHelper:
             return
         stdout = stderr = ""
         try:
-            from subprocess import Popen, PIPE
-            proc = Popen(parts, shell=False, stdout=PIPE, stderr=PIPE, text=True)
-            stdout, stderr = proc.communicate(timeout=30)
+            stdout, stderr = self._run(command, parts)
         except Exception as e:
             logger.error(f"Shell execution failed: {e}")
             stderr = str(e)
         result = (stdout or "").strip() or (stderr or "").strip()
         self.sketchpad_write("ShellCommand", f"EXECUTE: {command}\n\n{result}")
+        try:
+            self._after_shell(command, result)
+        except Exception:
+            logger.debug("after-shell hook failed", exc_info=True)
 
     # -------------
     # Code helpers
@@ -547,10 +580,20 @@ class GAIARescueHelper:
 # Legacy-style top-level shims (keep older code ok)
 # ------------------------------------------------
 _SINGLETON: Optional[GAIARescueHelper] = None
+_HELPER_CLASS = GAIARescueHelper
+
+
+def use_helper_class(cls) -> None:
+    """Set the class the module-level helpers use (gaia-core registers its
+    MCP-routing subclass; gaia-mcp keeps the local one)."""
+    global _HELPER_CLASS, _SINGLETON
+    _HELPER_CLASS, _SINGLETON = cls, None
+
+
 def _helper() -> GAIARescueHelper:
     global _SINGLETON
     if _SINGLETON is None:
-        _SINGLETON = GAIARescueHelper(get_config())
+        _SINGLETON = _HELPER_CLASS(get_config())
     return _SINGLETON
 
 # Sketchpad shims

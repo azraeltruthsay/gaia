@@ -35,7 +35,6 @@ from . import knowledge_enhancer
 from . import self_reflection
 from . import tool_selector
 from . import topic_manager
-from . import packet_utils
 from . import external_voice
 from . import thought_seed
 

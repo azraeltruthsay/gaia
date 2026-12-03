@@ -14,7 +14,7 @@ No LLM required. Pure keyword/pattern heuristics.
 No external dependencies.
 
 Usage:
-    from gaia_study.general_extractor import extract_memories
+    from gaia_common.utils.general_extractor import extract_memories
 
     chunks = extract_memories(text)
     # [{"content": "...", "memory_type": "decision", "chunk_index": 0}, ...]

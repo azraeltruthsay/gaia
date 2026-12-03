@@ -151,7 +151,7 @@ def _self_facts_for_observer(history: list, reply: str = "") -> str:
     # was cut off by the cap, and a reply that read out the time was doubted.
     parts = ["GAIA, created by Azrael.", datetime.now(timezone.utc).strftime("UTC: %Y-%m-%d %H:%M")]
     try:
-        from gaia_core.utils.world_state import format_world_state_snapshot
+        from gaia_common.utils.world_state import format_world_state_snapshot
         parts.append(format_world_state_snapshot(max_lines=4))
         from gaia_common.utils.locality import locality_snapshot
         parts.append(json.dumps(locality_snapshot(), default=str))
