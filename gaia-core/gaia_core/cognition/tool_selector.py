@@ -100,6 +100,24 @@ def _invalid_selection(tool: str, params: Dict[str, Any]) -> str:
     return "" if tool in AVAILABLE_TOOLS else f"unknown tool '{tool}'"
 
 
+def is_read_only(tool: str, params: Dict[str, Any]) -> bool:
+    """Whether a pick only reads: a domain action anyone may use (T1) that
+    isn't marked `writes`. Unknown or legacy names count as not read-only.
+
+    rdq1.7 (2026-12-03): such picks skip the LLM review. It cost ~1 s and
+    gave different verdicts on identical picks; nothing it guarded here
+    changes anything, and authority tiers in gaia-mcp gate what does."""
+    try:
+        from gaia_common.utils.domain_tools import DOMAIN_TOOLS, _canonical, authority_of
+    except ImportError:
+        return False
+    action = _canonical(tool, str((params or {}).get("action", ""))) if tool in DOMAIN_TOOLS else None
+    if action is None:
+        return False
+    spec = DOMAIN_TOOLS[tool]["actions"][action]
+    return not spec.get("writes") and authority_of(tool, action) == "T1"
+
+
 def _ledger(packet: CognitionPacket, **fields: Any) -> None:
     """One tool_selection record in the outcome ledger (gjuh.2)."""
     try:

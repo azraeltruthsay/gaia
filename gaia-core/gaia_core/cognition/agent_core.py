@@ -7750,7 +7750,6 @@ class AgentCore:
         of copying from the few-shot example. This catches that.
         """
         import re
-        from datetime import datetime, timezone, timedelta
 
         # Look for time patterns like "11:54 AM" or "3:45 PM"
         time_match = re.search(r'(\d{1,2}):(\d{2})\s*(AM|PM)', text, re.IGNORECASE)
@@ -8876,7 +8875,6 @@ RESULT: COMPLEX (reason: <brief reason>)
     def _is_instructional_url(url: str) -> bool:
         """True if the URL path itself signals an about-the-work page
         (lesson plan, curriculum, study guide) rather than the work."""
-        import urllib.parse
         try:
             parsed = urllib.parse.urlparse(url)
             path = parsed.path.lower()
@@ -10930,7 +10928,7 @@ Start your response with the first line of the file."""
         Returns the modified packet.
         """
         from gaia_core.cognition.tool_selector import (
-            select_tool, review_selection,
+            select_tool, review_selection, is_read_only,
             initialize_tool_routing, inject_tool_result_into_packet,
             fixable_tool_error,
         )
@@ -10952,7 +10950,7 @@ Start your response with the first line of the file."""
         # Get tool routing config
         tool_config = self.config.constants.get("TOOL_ROUTING", {})
         selection_temp = tool_config.get("SELECTION_TEMPERATURE", 0.15)
-        review_temp = tool_config.get("REVIEW_TEMPERATURE", 0.3)
+        review_temp = tool_config.get("REVIEW_TEMPERATURE", 0.0)
         confidence_threshold = tool_config.get("CONFIDENCE_THRESHOLD", 0.7)
 
         # Step 1: Tool Selection (low temperature)
@@ -11031,10 +11029,18 @@ Start your response with the first line of the file."""
         # Skip review for deterministic matches (confidence >= 0.9) — they're
         # already high-confidence by definition and the review model may not
         # understand domain tool names, causing false rejections.
+        # rdq1.7: and for read-only picks (T1, not `writes`): the review cost
+        # ~1 s and its verdicts varied on identical picks; authority tiers in
+        # gaia-mcp gate anything that changes something.
         if primary_tool.selection_confidence >= 0.9:
             confidence = primary_tool.selection_confidence
             reasoning = "Deterministic match — review skipped"
             logger.info("Tool routing: skipping review for deterministic match (confidence=%.2f)", confidence)
+        elif is_read_only(primary_tool.tool_name, primary_tool.params):
+            confidence = max(primary_tool.selection_confidence, confidence_threshold)
+            reasoning = "Read-only pick — review skipped"
+            logger.info("Tool routing: skipping review for read-only %s(%s)", primary_tool.tool_name,
+                        (primary_tool.params or {}).get("action", ""))
         else:
             logger.info(f"Tool routing: reviewing selection {primary_tool.tool_name}")
 
