@@ -25,11 +25,15 @@ logger = logging.getLogger("GAIA.SemanticProbe")
 # ---------------------------------------------------------------------------
 def _load_probe_config() -> Dict:
     """Load SEMANTIC_PROBE config from gaia_constants, with safe fallback."""
+    # rdq1.12: this imported gaia_common.config.config_manager, which doesn't
+    # exist; the except hid it, so none of SEMANTIC_PROBE ever applied (the
+    # threshold stayed at 0.55, where no question about her reached it).
     try:
-        from gaia_common.config.config_manager import get_config
+        from gaia_common.config import get_config
         cfg = get_config()
         return cfg.constants.get("SEMANTIC_PROBE", {})
     except Exception:
+        logger.warning("SemanticProbe: SEMANTIC_PROBE config unavailable; using defaults", exc_info=True)
         return {}
 
 
@@ -89,7 +93,11 @@ _MIN_PHRASE_LEN = _PROBE_CFG.get("min_phrase_len", 3)
 # Similarity threshold — below this, a hit is noise.
 # 0.55 filters out spurious matches (e.g. "GAIA" matching blueprints at 0.54)
 # while still catching genuine domain queries.
-SIMILARITY_THRESHOLD = _PROBE_CFG.get("similarity_threshold", 0.55)
+# Calibrated 2026-12-03 (rdq1.12, all-MiniLM-L6-v2): 41 questions the
+# collections answer, 24 everyday messages. 0.40: 19/39 to the right
+# collection, 5 to another of her own, 0/24 everyday messages matched;
+# 0.35 matched 2 everyday messages, 0.55 found 4/39.
+SIMILARITY_THRESHOLD = _PROBE_CFG.get("similarity_threshold", 0.40)
 
 # Short-circuit: skip probe for these reflex commands
 _REFLEX_COMMANDS = frozenset({"exit", "quit", "bye", "help", "h", "status", "list_tools", ""})
@@ -821,9 +829,11 @@ def _find_ungrounded_entities(
 
     # Entities grounded by vector search (had hits)
     if probe_result and hasattr(probe_result, 'hits'):
+        # rdq1.12: this read hit.matched_phrases, which ProbeHit never had:
+        # from 2026-04-06 every probe that found a hit raised here, and
+        # agent_core dropped the whole result (keywords decided instead).
         for hit in (probe_result.hits or []):
-            for phrase in (hit.matched_phrases or []):
-                grounded.add(phrase.lower())
+            grounded.add(hit.phrase.lower())
     # Also check primary/supplemental collections for any phrase matches
     if probe_result and hasattr(probe_result, 'phrases_tested'):
         tested = getattr(probe_result, 'phrases_tested', []) or []
