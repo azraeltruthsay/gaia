@@ -386,7 +386,7 @@ services:
   gaia-study-candidate:
     build:
       context: .
-      dockerfile: ./gaia-study/Dockerfile
+      dockerfile: ./candidates/gaia-study/Dockerfile
     image: gaia-study-candidate:pytorch210
     container_name: gaia-study-candidate
     hostname: gaia-study-candidate
@@ -394,10 +394,11 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
 
     volumes:
-      - ./gaia-study:/app:rw
+      # rdq1.5: was ./gaia-study and ./gaia-common, so it ran production code.
+      - ./candidates/gaia-study:/app:rw
       - ./scripts:/app/scripts:ro
       - ./knowledge/curricula:/gaia/GAIA_Project/knowledge/curricula:ro
-      - ./gaia-common:/gaia-common:ro
+      - ./candidates/gaia-common:/gaia-common:ro
       - ../gaia-instance/knowledge:/knowledge:rw
       - ./knowledge/blueprints:/knowledge/blueprints:ro
       - ./knowledge/system_reference:/knowledge/system_reference:ro

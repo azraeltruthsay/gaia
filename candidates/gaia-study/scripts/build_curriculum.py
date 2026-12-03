@@ -57,7 +57,6 @@ VITAL_ORGANS = [
     "/app/gaia_core/main.py",
     "/app/gaia_core/cognition/agent_core.py",
     "/app/gaia_core/utils/prompt_builder.py",
-    "/app/gaia_core/model_server.py",
 ]
 
 # Service registry for Dataset A architecture pairs

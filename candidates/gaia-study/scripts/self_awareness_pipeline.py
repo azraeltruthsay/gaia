@@ -78,7 +78,6 @@ BAKED_DIR = "/models/baked"
 ADAPTER_DIR = (_registry_path("lora_adapters") or "/models/lora_adapters") + "/tier1_global"
 
 # Endpoints (inside Docker network)
-CORE_CPU_ENDPOINT = os.environ.get("CORE_CPU_ENDPOINT", "http://gaia-core:6415")
 NANO_ENDPOINT = os.environ.get("NANO_ENDPOINT", "http://gaia-core:8092")
 ORCHESTRATOR = os.environ.get("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410")
 # Use gaia-prime (GPU vLLM) for eval — same model as Core GGUF but much faster
@@ -985,8 +984,6 @@ def stage_reload_core(ctx: PipelineContext) -> StageResult:
 
     Uses the GAIA Engine /model/swap endpoint (port 8092) to atomically
     unload the current model and load the newly merged safetensors.
-    Falls back to the legacy llama-server /model/release + /model/reload
-    path if the Engine is not available.
     """
     logger.info("═══ RELOAD_CORE: Hot-reloading Core model ═══")
 
@@ -1007,24 +1004,9 @@ def stage_reload_core(ctx: PipelineContext) -> StageResult:
         if result.get("ok"):
             return StageResult(ok=True, message=f"Core model swapped to {model_path}", metrics=result)
 
-        # If Engine swap fails, fall back to legacy llama-server reload
-        logger.warning("Engine swap failed (%s), trying legacy llama-server reload...", result.get("error", "unknown"))
-        logger.info("Releasing current llama-server model...")
-        http_post(f"{CORE_CPU_ENDPOINT}/model/release")
-        time.sleep(2)
-
-        logger.info("Reloading llama-server with: %s", GGUF_CORE)
-        result = http_post(
-            f"{CORE_CPU_ENDPOINT}/model/reload",
-            {"model_path": GGUF_CORE},
-            timeout=180,
-        )
-        logger.info("Legacy reload result: %s", result)
-
-        if not result.get("ok"):
-            return StageResult(ok=False, message=f"Both Engine swap and legacy reload failed: {result}")
-
-        return StageResult(ok=True, message="Core model reloaded (legacy llama-server)", metrics=result)
+        # The legacy llama-server reload (/model/release + /model/reload on
+        # 6415) is retired with the subprocess it managed (rdq1.5).
+        return StageResult(ok=False, message=f"Engine swap failed: {result.get('error', result)}")
     except Exception as e:
         logger.exception("RELOAD_CORE failed")
         return StageResult(ok=False, message=str(e))

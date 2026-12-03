@@ -646,20 +646,6 @@
    "where": "gaia-study/gaia_study/server.py"
   },
   {
-   "exists": true,
-   "from": "gaia-study",
-   "path": "/model/release",
-   "to": "gaia-core",
-   "where": "gaia-study/scripts/self_awareness_pipeline.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-study",
-   "path": "/model/reload",
-   "to": "gaia-core",
-   "where": "gaia-study/scripts/self_awareness_pipeline.py"
-  },
-  {
    "exists": null,
    "from": "gaia-study",
    "listener": 8092,
@@ -1720,6 +1706,10 @@
     "gaia-core"
    ],
    "compose_only_env": [
+    "CORE_CPU_MODEL_PATH",
+    "CORE_CPU_PORT",
+    "CORE_CPU_SLOT_SAVE_PATH",
+    "CORE_CPU_THREADS",
     "CORE_DEVICE",
     "CORE_SAFETENSORS_PATH",
     "GAIA_AUTOLOAD_MODEL",
@@ -1865,7 +1855,6 @@
      ],
      "compose": "8192",
      "where": [
-      "gaia-core/gaia_core/model_server.py",
       "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
@@ -1893,48 +1882,6 @@
      "compose": "Gemma4-12B-GAIA-Core-v2",
      "where": [
       "gaia-core/gaia_core/models/_model_pool_impl.py"
-     ]
-    },
-    "CORE_CPU_MODEL_PATH": {
-     "candidate": "/models/core.gguf",
-     "code": [
-      "'/models/Qwen3.5-4B-Abliterated-Q4_K_M.gguf'"
-     ],
-     "compose": "/models/core.gguf",
-     "where": [
-      "gaia-core/gaia_core/model_server.py",
-      "gaia-core/gaia_core/model_server.py",
-      "gaia-core/gaia_core/model_server.py"
-     ]
-    },
-    "CORE_CPU_PORT": {
-     "candidate": null,
-     "code": [
-      "'8092'"
-     ],
-     "compose": "8092",
-     "where": [
-      "gaia-core/gaia_core/model_server.py"
-     ]
-    },
-    "CORE_CPU_SLOT_SAVE_PATH": {
-     "candidate": "/shared/kvcache/core",
-     "code": [
-      "'/shared/kvcache/core'"
-     ],
-     "compose": "/shared/kvcache/core",
-     "where": [
-      "gaia-core/gaia_core/model_server.py"
-     ]
-    },
-    "CORE_CPU_THREADS": {
-     "candidate": "8",
-     "code": [
-      "'8'"
-     ],
-     "compose": "8",
-     "where": [
-      "gaia-core/gaia_core/model_server.py"
      ]
     },
     "CORE_ENDPOINT": {
@@ -3723,20 +3670,6 @@
      "where": "gaia-core/gaia_core/main.py"
     },
     {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/activations",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/analyze",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
-    },
-    {
      "handler": "cognitive_query",
      "method": "POST",
      "path": "/api/cognitive/query",
@@ -3884,20 +3817,6 @@
      "where": "gaia-core/gaia_core/main.py"
     },
     {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/cache/invalidate",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/cache/update",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
      "handler": "cognition_checkpoint",
      "method": "POST",
      "path": "/cognition/checkpoint",
@@ -3917,27 +3836,6 @@
      "path": "/cognitive/status",
      "router": "app",
      "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/device/cpu",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/device/gpu",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/device/status",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
     },
     {
      "handler": "drills_archive",
@@ -3975,32 +3873,11 @@
      "where": "gaia-core/gaia_core/api/gpu_endpoints.py"
     },
     {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/health",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
      "handler": "health_check",
      "method": "GET",
      "path": "/health",
      "router": "app",
      "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/health",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/load",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
     },
     {
      "handler": "notify_adapter_change",
@@ -4010,60 +3887,11 @@
      "where": "gaia-core/gaia_core/api/model_endpoints.py"
     },
     {
-     "handler": "model_release",
-     "method": "POST",
-     "path": "/model/release",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "model_reload",
-     "method": "POST",
-     "path": "/model/reload",
-     "router": "app",
-     "where": "gaia-core/gaia_core/main.py"
-    },
-    {
      "handler": "model_status",
      "method": "GET",
      "path": "/model/status",
      "router": "app",
      "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/polygraph/activations",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/polygraph/disable",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/polygraph/enable",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/polygraph/load-atlas",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/polygraph/status",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
     },
     {
      "handler": "process_packet",
@@ -4190,62 +4018,6 @@
      "path": "/status",
      "router": "app",
      "where": "gaia-core/gaia_core/main.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/status",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/thought/drop",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/thought/hold",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/thought/list",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/thought/resume",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/unload",
-     "router": "",
-     "where": "gaia-core/gaia_core/prime_polygraph.py"
-    },
-    {
-     "handler": "do_POST",
-     "method": "POST",
-     "path": "/v1/chat/completions",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
-    },
-    {
-     "handler": "do_GET",
-     "method": "GET",
-     "path": "/v1/models",
-     "router": "",
-     "where": "gaia-core/gaia_core/inference_server.py"
     }
    ],
    "secrets": [
@@ -7499,14 +7271,12 @@
     "CORE_CPU_ENDPOINT": {
      "candidate": null,
      "code": [
-      "'http://gaia-core:6415'",
       "'http://localhost:8092'"
      ],
      "compose": null,
      "where": [
       "gaia-study/scripts/pre_eval_curriculum.py",
-      "gaia-study/scripts/pre_eval_curriculum.py",
-      "gaia-study/scripts/self_awareness_pipeline.py"
+      "gaia-study/scripts/pre_eval_curriculum.py"
      ]
     },
     "CORE_ENDPOINT": {
@@ -7590,16 +7360,6 @@
       "gaia-study/gaia_study/indexer.py",
       "gaia-study/gaia_study/main.py",
       "gaia-study/scripts/build_curriculum.py"
-     ]
-    },
-    "LLAMA_CPP_TAG": {
-     "candidate": null,
-     "code": [
-      "'b8250'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/gaia_study/adapter_to_gguf.py"
      ]
     },
     "LOG_LEVEL": {

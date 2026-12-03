@@ -3306,47 +3306,23 @@ async def cognitive_stream(req: CognitiveQueryRequest):
     return StreamingResponse(gen(), media_type="application/x-ndjson")
 
 
-# ── Embedded llama-server Management ─────────────────────────────────
-# Used by the self-awareness training pipeline to release/reload the
-# Core CPU model without restarting the gaia-core container.
-
-from gaia_core.model_server import get_model_server as _get_model_server
-
-
-class ModelReloadRequest(BaseModel):
-    model_path: str | None = None
-
-
-@app.post("/model/release")
-async def model_release():
-    """Stop the embedded llama-server and free RAM.
-
-    Called by the training pipeline before GGUF overwrite.
-    """
-    ms = _get_model_server()
-    result = ms.release()
-    status_code = 200 if result.get("ok") else 500
-    return JSONResponse(status_code=status_code, content=result)
-
-
-@app.post("/model/reload")
-async def model_reload(req: ModelReloadRequest = None):
-    """Start the embedded llama-server (optionally with a new GGUF).
-
-    Called by the training pipeline after deploying a new Core model.
-    """
-    model_path = req.model_path if req else None
-    ms = _get_model_server()
-    result = ms.reload(model_path=model_path)
-    status_code = 200 if result.get("ok") else 500
-    return JSONResponse(status_code=status_code, content=result)
-
+# ── Embedded engine status ───────────────────────────────────────────
+# /model/release and /model/reload managed a llama-server subprocess Core
+# no longer runs (gaia_cpp in the engine manager since 2026-11-10), and
+# /model/status reported that subprocess, so gaia-web's stale-sleep check
+# (model_loaded) never fired. Retired (rdq1.5); status is the engine's.
 
 @app.get("/model/status")
 async def model_status():
-    """Return the current embedded llama-server status."""
-    ms = _get_model_server()
-    return ms.status()
+    """The embedded engine's /status (model_loaded, device, backend, vram_mb)."""
+    import httpx as _hx
+    url = os.environ.get("CORE_CPU_ENDPOINT", "http://localhost:8092").rstrip("/")
+    try:
+        async with _hx.AsyncClient(timeout=3.0) as c:
+            r = await c.get(f"{url}/status")
+            return JSONResponse(status_code=r.status_code, content=r.json())
+    except Exception as e:
+        return JSONResponse(status_code=503, content={"model_loaded": False, "error": str(e)[:200]})
 
 
 @app.post("/refresh_pool")

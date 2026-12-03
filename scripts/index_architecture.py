@@ -107,29 +107,23 @@ def extract_ast_summaries():
 
 
 def index_contracts():
-    """Copy contract YAML summaries into the doc dir for indexing."""
-    logger.info("=== Phase 2: Contract Indexing ===")
-    contracts_dir = PROJECT_ROOT / "contracts" / "services"
-    if not contracts_dir.exists():
-        logger.warning("No contracts/services/ directory found")
+    """Copy each service's generated page (routes, calls, ports, env) into the
+    doc dir for indexing. The hand-kept contracts/services/*.yaml were archived
+    2026-12-01; knowledge/blueprints/generated/ is generated from the code."""
+    logger.info("=== Phase 2: Service Inventory Indexing ===")
+    gen_dir = PROJECT_ROOT / "knowledge" / "blueprints" / "generated"
+    if not gen_dir.exists():
+        logger.warning("No %s; run scripts/generate_inventory.py", gen_dir)
         return
 
     DOC_DIR.mkdir(parents=True, exist_ok=True)
     count = 0
-    for yaml_file in sorted(contracts_dir.glob("*.yaml")):
-        content = yaml_file.read_text(encoding="utf-8")
-        target = DOC_DIR / f"contract_{yaml_file.stem}.yaml"
-        target.write_text(f"# API Contract: {yaml_file.stem}\n\n{content}", encoding="utf-8")
+    for page in sorted(gen_dir.glob("*.md")):
+        target = DOC_DIR / f"inventory_{page.stem}.md"
+        target.write_text(page.read_text(encoding="utf-8"), encoding="utf-8")
         count += 1
 
-    # Also index the connectivity matrix if it exists
-    connectivity = contracts_dir.parent / "CONNECTIVITY.md"
-    if connectivity.exists():
-        target = DOC_DIR / "connectivity_matrix.md"
-        target.write_text(connectivity.read_text(encoding="utf-8"), encoding="utf-8")
-        count += 1
-
-    logger.info("Indexed %d contract files", count)
+    logger.info("Indexed %d inventory pages", count)
 
 
 def build_vector_index():
