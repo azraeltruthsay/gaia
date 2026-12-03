@@ -118,6 +118,18 @@ def _get_config():
     return Config()
 
 
+_MODELS: Dict[str, Any] = {}
+
+
+def _shared_model(model_path: str):
+    """One SentenceTransformer per path for the process (each collection
+    loaded its own copy)."""
+    if model_path not in _MODELS:
+        from sentence_transformers import SentenceTransformer as _ST
+        _MODELS[model_path] = _ST(model_path, device='cpu')
+    return _MODELS[model_path]
+
+
 class VectorIndexer:
     """
     Singleton VectorIndexer wrapper expected by MCPClient.
@@ -145,28 +157,26 @@ class VectorIndexer:
         self.index_path = self.vector_store_dir / "index.json"
 
         try:
-            from sentence_transformers import SentenceTransformer as _ST
+            self.model = _shared_model(self.model_path)
         except Exception as e:
-            logger.error(f"Failed to import SentenceTransformer: {e}")
-            _ST = None
-        if _ST is not None:
-            try:
-                self.model = _ST(self.model_path, device='cpu')
-            except Exception as e:
-                logger.error(f"Failed to load SentenceTransformer model from {self.model_path}: {e}")
-                self.model = None
-        else:
+            logger.error(f"Failed to load SentenceTransformer model from {self.model_path}: {e}")
             self.model = None
+        self._index_mtime = None
+        self._matrix = None   # normalized embeddings, built on first query after a load
         self.index = self.load_vector_index()
 
     @classmethod
     def instance(cls, knowledge_base_name: str = "system"):
-        print(f"VectorIndexer.instance called with knowledge_base_name: {knowledge_base_name}")
         if knowledge_base_name not in cls._instances:
             cls._instances[knowledge_base_name] = cls(knowledge_base_name)
         return cls._instances[knowledge_base_name]
 
     def load_vector_index(self) -> Dict[str, Any]:
+        self._matrix = None
+        try:
+            self._index_mtime = self.index_path.stat().st_mtime_ns
+        except OSError:
+            self._index_mtime = None
         if self.index_path.exists():
             with open(self.index_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -190,9 +200,23 @@ class VectorIndexer:
         self.index_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.index_path, "w", encoding="utf-8") as f:
             json.dump(self.index, f)
+        # What's in memory is what's on disk now: keep it, re-score from it.
+        self._matrix = None
+        try:
+            self._index_mtime = self.index_path.stat().st_mtime_ns
+        except OSError:
+            self._index_mtime = None
 
     def refresh_index(self):
-        self.index = self.load_vector_index()
+        """Reload when the file on disk changed (another process rebuilt it).
+        rdq1.7: this re-read the whole JSON on every query, once per phrase
+        per collection: ~1.3 s of a turn's semantic probe."""
+        try:
+            mtime = self.index_path.stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        if mtime != self._index_mtime:
+            self.index = self.load_vector_index()
 
     def _infer_confidence_tier(self) -> str:
         """Map this indexer's knowledge base name to an epistemic confidence tier."""
@@ -318,20 +342,15 @@ class VectorIndexer:
                 f"Run build_index_from_docs() to populate the index."
             )
             return []
-        q_emb = self.model.encode(query)
         import numpy as np
-        try:
-            from sentence_transformers import util as _util
-            sims = [float(_util.pytorch_cos_sim(q_emb, np.array(e))[0][0]) for e in self.index["embeddings"]]
-        except Exception:
-            # Fallback: cosine via numpy
-            def _cos(a, b):
-                a = np.array(a)
-                b = np.array(b)
-                if np.linalg.norm(a) == 0 or np.linalg.norm(b) == 0:
-                    return 0.0
-                return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
-            sims = [_cos(q_emb, e) for e in self.index["embeddings"]]
+        if self._matrix is None:
+            m = np.asarray(self.index["embeddings"], dtype=np.float32)
+            norms = np.linalg.norm(m, axis=1, keepdims=True)
+            norms[norms == 0] = 1.0
+            self._matrix = m / norms
+        q = np.asarray(self.model.encode(query), dtype=np.float32)
+        qn = float(np.linalg.norm(q)) or 1.0
+        sims = (self._matrix @ (q / qn)).tolist()   # cosine, all docs at once
 
         idxs = sorted(range(len(sims)), key=lambda i: sims[i], reverse=True)[:top_k]
         results = []
