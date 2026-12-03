@@ -31,6 +31,7 @@ def gm(monkeypatch):
     m = GPUManager(stt_engine=_engine(vram=1800), nano_speaker=_engine(),
                    prime_speaker=_engine(vram=3400), espeak_fallback=_engine())
     m.start_idle_timer = AsyncMock()
+    monkeypatch.setenv("AUDIO_STT_PRELOAD", "1")
     return m
 
 
@@ -94,3 +95,52 @@ async def test_release_unloads_everything(gm):
     await gm.startup()
     await gm.release()
     assert not (gm.stt.loaded or gm.nano.loaded or gm.prime.loaded)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,loaded", [("listening", True), ("awake", False), ("focusing", False)])
+async def test_listener_preloads_only_while_listening(gm, monkeypatch, state, loaded):
+    """7f2y: booted outside LISTENING it held 1.8 GB of gear 1 until idle."""
+    monkeypatch.setenv("AUDIO_STT_PRELOAD", "auto")
+    from gaia_audio import gpu_manager as mod
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"state": state}
+
+    class Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url):
+            assert url.endswith("/lifecycle/state")
+            return Resp()
+
+    monkeypatch.setattr(mod.httpx, "AsyncClient", Client)
+    await gm.startup()
+    assert gm.stt.loaded is loaded and gm.nano.loaded
+    assert await gm.run_stt(lambda: "heard") == "heard" and gm.stt.loaded
+
+
+@pytest.mark.asyncio
+async def test_listener_not_preloaded_when_orchestrator_unreachable(gm, monkeypatch):
+    monkeypatch.setenv("AUDIO_STT_PRELOAD", "auto")
+    from gaia_audio import gpu_manager as mod
+
+    class Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): raise mod.httpx.ConnectError("down")
+        async def __aexit__(self, *a): return False
+
+    monkeypatch.setattr(mod.httpx, "AsyncClient", Client)
+    await gm.startup()
+    assert not gm.stt.loaded
+
+
+@pytest.mark.asyncio
+async def test_preload_can_be_forced_off(gm, monkeypatch):
+    monkeypatch.setenv("AUDIO_STT_PRELOAD", "0")
+    await gm.startup()
+    assert not gm.stt.loaded

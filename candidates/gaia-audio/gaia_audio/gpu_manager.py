@@ -1,12 +1,13 @@
 """Three-tier GPU manager for gaia-audio.
 
 Architecture:
-  - Listener (Qwen3-ASR 0.6B) — always on GPU, coexists with Prime LLM (~1.8GB)
+  - Listener (Qwen3-ASR 0.6B) — GPU (~1.8GB) while used or LISTENING; idle unload after 5 min
   - Nano Speaker (Qwen3-TTS 0.6B) — always on CPU, no GPU contention
   - Prime Speaker (Qwen3-TTS 1.7B) — on-demand GPU, requires Prime LLM to yield
 
 State transitions:
-    startup()  → load Listener (GPU) + Nano Speaker (CPU)
+    startup()  → load Nano Speaker (CPU); Listener (GPU) only if GAIA is
+                 LISTENING (7f2y), else it loads on first use
     run_stt()  → Listener always loaded, just run
     run_tts_nano() → Nano Speaker always loaded, just run
     run_tts_prime() → acquire GPU → load Prime Speaker → run → unload → release
@@ -60,13 +61,18 @@ class GPUManager:
         async with self._lock:
             loop = asyncio.get_event_loop()
 
-            # Load Listener (GPU) — coexists with Prime LLM
+            # Load Listener (GPU) only when GAIA is listening (7f2y): loaded
+            # at every boot, it held 1.8 GB in plain gear 1 until the idle
+            # timer let go. Otherwise run_stt / POST /wake load it on use.
             t0 = time.monotonic()
-            try:
-                await loop.run_in_executor(None, self.stt.load)
-                logger.info("Listener (Qwen3-ASR) loaded on GPU")
-            except Exception:
-                logger.error("Failed to load Listener — STT unavailable", exc_info=True)
+            if await self._preload_listener():
+                try:
+                    await loop.run_in_executor(None, self.stt.load)
+                    logger.info("Listener (Qwen3-ASR) loaded on GPU")
+                except Exception:
+                    logger.error("Failed to load Listener — STT unavailable", exc_info=True)
+            else:
+                logger.info("Listener not preloaded (GAIA not listening); loads on first use")
 
             # Load Nano Speaker (CPU) — always available
             try:
@@ -89,6 +95,24 @@ class GPUManager:
             # Start idle timer — auto-sleep after 5 min of no activity
             idle_seconds = int(os.environ.get("AUDIO_IDLE_TIMEOUT", "300"))
             await self.start_idle_timer(idle_seconds)
+
+    async def _preload_listener(self) -> bool:
+        """AUDIO_STT_PRELOAD: 1 always, 0 never, auto (default) only while the
+        orchestrator says LISTENING. Unreachable = no: a first transcription
+        loads it anyway, and a boot alongside the orchestrator is when the
+        card is busiest."""
+        mode = os.environ.get("AUDIO_STT_PRELOAD", "auto").strip().lower()
+        if mode in ("1", "true", "yes"):
+            return True
+        if mode in ("0", "false", "no"):
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                resp = await client.get(f"{self.orchestrator_endpoint}/lifecycle/state")
+                return resp.status_code == 200 and resp.json().get("state") == "listening"
+        except Exception as e:
+            logger.info("Orchestrator state unknown at boot (%s)", e)
+            return False
 
     async def run_stt(self, func, *args, **kwargs):
         """Run STT function. Auto-wakes if sleeping, resets idle timer."""
