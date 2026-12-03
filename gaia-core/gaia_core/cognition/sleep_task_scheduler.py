@@ -574,7 +574,9 @@ class SleepTaskScheduler:
         self._wake_event.clear()
         start = time.monotonic()
         try:
-            task.handler()
+            from gaia_core.utils.generation_stream_logger import generation_source
+            with generation_source(f"sleep:{task.task_id}"):
+                task.handler()
             elapsed = time.monotonic() - start
             task.last_run = datetime.now(timezone.utc)
             task.run_count += 1

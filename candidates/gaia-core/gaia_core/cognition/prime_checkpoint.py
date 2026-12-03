@@ -73,7 +73,9 @@ class PrimeCheckpointManager:
         # Clear consumed flag — new checkpoint is fresh
         self._consumed_flag.unlink(missing_ok=True)
 
-        state_summary = self._generate_checkpoint(packet, model_pool)
+        from gaia_core.utils.generation_stream_logger import generation_source
+        with generation_source("checkpoint"):
+            state_summary = self._generate_checkpoint(packet, model_pool)
         
         # Ensure directory exists before write (handles cases where /shared was transiently missing)
         try:

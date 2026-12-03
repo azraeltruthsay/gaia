@@ -187,7 +187,9 @@ class ThoughtSeedHeartbeat:
         time.sleep(60)
         while self._running:
             try:
-                self._tick()
+                from gaia_core.utils.generation_stream_logger import generation_source
+                with generation_source("heartbeat:thought-seed"):
+                    self._tick()
             except Exception:
                 logger.error("Heartbeat tick failed", exc_info=True)
             # Sleep in short increments so stop() doesn't block for 20 min

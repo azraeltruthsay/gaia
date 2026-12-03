@@ -152,7 +152,9 @@ class IdleHeartbeat:
 
         while self._running:
             try:
-                self._tick()
+                from gaia_core.utils.generation_stream_logger import generation_source
+                with generation_source("heartbeat:idle"):
+                    self._tick()
             except Exception:
                 logger.debug("Idle heartbeat tick failed", exc_info=True)
 

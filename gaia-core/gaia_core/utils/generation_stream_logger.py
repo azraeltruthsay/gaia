@@ -20,6 +20,7 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,38 @@ logger = logging.getLogger(__name__)
 _LOG_DIR = os.getenv("GAIA_GENERATION_LOG_DIR", "/logs")
 _LOG_PATH = os.path.join(_LOG_DIR, "generation_stream.jsonl")
 _MAX_BYTES = 10 * 1024 * 1024  # 10 MB rotation threshold
+
+_source = threading.local()
+
+
+@contextmanager
+def generation_source(label: str):
+    """Name the work this thread's generations are for ("heartbeat",
+    "sleep:journal_write"), when it isn't a reply in a turn."""
+    prev = getattr(_source, "label", None)
+    _source.label = label
+    try:
+        yield
+    finally:
+        _source.label = prev
+
+
+def current_source() -> dict:
+    """What a generation starting now is for (rdq1.8: gen_start carried none,
+    so a heartbeat looked like a reply): the label of the work if one is set
+    (with the turn's session, if any), else a reply on the turn's session,
+    else the thread's name."""
+    try:
+        from gaia_core.models.turn_context import turn_ids
+        session = turn_ids().get("session_id")
+    except Exception:
+        session = None
+    label = getattr(_source, "label", None)
+    if label:   # named work wins: a checkpoint written during a turn isn't a reply
+        return {"source": label, **({"session": session} if session else {})}
+    if session:
+        return {"source": "reply", "session": session}
+    return {"source": f"thread:{threading.current_thread().name}"}
 
 
 class GenerationStreamLogger:
@@ -62,6 +95,7 @@ class GenerationStreamLogger:
             "model": model,
             "role": role,
             "phase": phase,
+            **current_source(),
         })
         return gen_id
 
