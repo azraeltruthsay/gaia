@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,14 @@ _LOG_PATH = os.path.join(_LOG_DIR, "generation_stream.jsonl")
 _MAX_BYTES = 10 * 1024 * 1024  # 10 MB rotation threshold
 
 _source = threading.local()
+# The session a request is answering, for code the request runs on the event
+# loop between turn steps (the thread-local turn is set only inside each step).
+_request_session: ContextVar = ContextVar("gen_request_session", default="")
+
+
+def set_request_session(session_id: str) -> None:
+    """Called once per request; asyncio gives each request its own context."""
+    _request_session.set(session_id or "")
 
 
 @contextmanager
@@ -54,6 +63,7 @@ def current_source() -> dict:
         session = turn_ids().get("session_id")
     except Exception:
         session = None
+    session = session or _request_session.get()
     label = getattr(_source, "label", None)
     if label:   # named work wins: a checkpoint written during a turn isn't a reply
         return {"source": label, **({"session": session} if session else {})}

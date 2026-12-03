@@ -1810,6 +1810,8 @@ async def process_packet(packet_data: Dict[str, Any]):
             )
 
             _turn_id = getattr(packet.header, "packet_id", "") or ""
+            from gaia_core.utils.generation_stream_logger import set_request_session
+            set_request_session(session_id)
 
             def _next_event():
                 set_turn(session_id, _turn_id)

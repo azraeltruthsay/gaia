@@ -45,3 +45,21 @@ def test_the_label_is_undone_after_the_work(tmp_path):
         pass
     r = _starts(tmp_path, lambda log: log.start_generation("m", "core", "reply"))[0]
     assert r["source"].startswith("thread:")
+
+
+def test_event_loop_code_in_a_request_names_its_session(tmp_path):
+    """Code a request runs on the event loop, between turn steps, has no
+    thread-local turn; the request's session comes from its context."""
+    import asyncio
+    log = gsl.GenerationStreamLogger(path=str(tmp_path / "g.jsonl"))
+
+    async def request(session):
+        gsl.set_request_session(session)
+        await asyncio.sleep(0.01)          # the other request runs meanwhile
+        log.start_generation("m", "core", "reply")
+
+    async def both():
+        await asyncio.gather(request("s1"), request("s2"))
+    asyncio.run(both())
+    got = sorted(json.loads(l)["session"] for l in open(tmp_path / "g.jsonl"))
+    assert got == ["s1", "s2"]
