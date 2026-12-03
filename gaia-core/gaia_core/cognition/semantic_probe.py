@@ -892,7 +892,7 @@ def _known_person(phrase: str) -> bool:
         return False
 
 
-def _web_search_fallback(entities: List[str]) -> Dict[str, Dict]:
+def _web_search_fallback(entities: List[str], session_id: str = "") -> Dict[str, Dict]:
     """Lightweight web search for ungrounded entities.
 
     Calls gaia-mcp web_search for each entity, returns top result titles
@@ -903,6 +903,10 @@ def _web_search_fallback(entities: List[str]) -> Dict[str, Dict]:
     """
     import json as _json
     from urllib.request import Request, urlopen
+
+    # 8wom: a drill's lookups mark nothing and aren't remembered; who asked
+    # goes with them (these calls skip mcp_client).
+    from gaia_core.utils.mcp_client import turn_params
     from urllib.error import URLError
 
     MCP_ENDPOINT = "http://gaia-mcp:8765/jsonrpc"
@@ -931,7 +935,7 @@ def _web_search_fallback(entities: List[str]) -> Dict[str, Dict]:
             payload = _json.dumps({
                 "jsonrpc": "2.0",
                 "method": "palace_recall_lookup",
-                "params": {"query": entity, "top_k": 3, "min_score": 0.6},
+                "params": turn_params({"query": entity, "top_k": 3, "min_score": 0.6}, session_id),
                 "id": 1,
             }).encode()
             req = Request(MCP_ENDPOINT, data=payload,
@@ -971,7 +975,7 @@ def _web_search_fallback(entities: List[str]) -> Dict[str, Dict]:
             payload = _json.dumps({
                 "jsonrpc": "2.0",
                 "method": "web_search",
-                "params": {"query": entity, "max_results": 3},
+                "params": turn_params({"query": entity, "max_results": 3}, session_id),
                 "id": 1,
             }).encode()
             req = Request(MCP_ENDPOINT, data=payload,
@@ -1126,7 +1130,7 @@ def run_semantic_probe(
         except Exception:
             logger.debug("SemanticProbe: web gate failed", exc_info=True)
     if ungrounded:
-        web_results = _web_search_fallback(ungrounded)
+        web_results = _web_search_fallback(ungrounded, session_id)
         if web_results:
             if result.web_grounding is None:
                 result.web_grounding = {}

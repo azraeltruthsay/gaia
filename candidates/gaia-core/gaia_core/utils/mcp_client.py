@@ -51,12 +51,20 @@ def _rpc_outcome(body: Any) -> Dict:
     return {"ok": True, "response": body}
 
 
-def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int = None) -> Dict:
-    # 2nzm.2: a drill turn's calls are checked but write nothing.
+def turn_params(params: Dict, session_id: str = "") -> Dict:
+    """The call's params with what this turn adds: the drill mark (2nzm.2: a
+    drill's calls are checked but write nothing) and who asked (2nzm.7).
+
+    The session is the caller's if given, else this thread's turn, else the
+    request's (a turn's work on other threads: 8wom, the semantic probe's
+    direct calls carried neither, so drills refreshed lookup memory)."""
     try:
         from gaia_common.utils.drill import is_drill_session
         from gaia_core.models.turn_context import turn_ids
-        _sid = turn_ids().get("session_id")
+        _sid = session_id or turn_ids().get("session_id")
+        if not _sid:
+            from gaia_core.utils.generation_stream_logger import _request_session
+            _sid = _request_session.get()
         if is_drill_session(_sid):
             params = {**(params or {}), "_drill": _sid}
         # 2nzm.7: who asked, for gaia-mcp's authority check. Set here, last, so
@@ -71,6 +79,11 @@ def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int =
                                                      "id": _who.get("id"), "who": _who.get("who")}}
     except Exception:
         pass
+    return params
+
+
+def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int = None) -> Dict:
+    params = turn_params(params)
     result = _call_jsonrpc(method, params, endpoint, timeout)
     _note_for_turn(method, params, result)
     return result
