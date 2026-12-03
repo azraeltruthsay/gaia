@@ -29,7 +29,9 @@ None found.
 
 | From | Path | Route exists | Where |
 |---|---|---|---|
+| gaia-doctor | `/_cat/indices/gaia-logs-*` | ? | candidates/gaia-doctor/doctor.py |
 | gaia-doctor | `/_cluster/health` | ? | candidates/gaia-doctor/doctor.py |
+| gaia-doctor | `/{}/_close` | ? | candidates/gaia-doctor/doctor.py |
 | gaia-doctor | `/{}/_search` | ? | candidates/gaia-doctor/doctor.py |
 
 ## Environment

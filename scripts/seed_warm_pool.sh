@@ -2,13 +2,13 @@
 # seed_warm_pool.sh — Stage models to tmpfs warm pool from centralized config.
 #
 # Reads WARM_POOL config from gaia_constants.json and rsyncs models to tmpfs.
-# All tiers (Nano, Core, Prime, Embedding) load from the warm pool for
-# near-instant model swaps during GPU rotation.
+# Arch only (WSL has the page pool: scripts/wsl_page_pool). Note: no loader
+# reads /warm_pool today (rdq1.4); staging copies the files, nothing more.
 #
 # Usage:
-#   ./scripts/seed_warm_pool.sh              # Stage boot models (nano, core, embedding)
+#   ./scripts/seed_warm_pool.sh              # Stage boot models (stage_on_boot)
 #   ./scripts/seed_warm_pool.sh --all        # Stage all models including prime
-#   ./scripts/seed_warm_pool.sh --model nano # Stage a specific model
+#   ./scripts/seed_warm_pool.sh --model core # Stage a specific model
 #   ./scripts/seed_warm_pool.sh --status     # Show warm pool status
 
 set -euo pipefail
@@ -71,55 +71,70 @@ else:
 "
 }
 
-get_model_source() {
+# Sources are names in the model dir: files or directories, usually the
+# stable symlinks (core-gpu.gguf, prime-nf4, ...) so a new bake behind them is
+# picked up. The real file/dir is copied and the name is linked to it.
+get_model_sources() {
     local model_key="$1"
     python3 -c "
 import json
 with open('${CONSTANTS_FILE}') as f:
     c = json.load(f)
-models = c.get('WARM_POOL', {}).get('models', {})
-m = models.get('${model_key}', {})
-print(m.get('source', ''))
+m = c.get('WARM_POOL', {}).get('models', {}).get('${model_key}', {})
+print(' '.join(m.get('sources') or ([m['source']] if m.get('source') else [])))
 "
 }
 
-stage_model() {
-    local model_key="$1"
-    local source_name
-    source_name=$(get_model_source "$model_key")
-
-    if [ -z "$source_name" ]; then
-        log_warn "No source configured for model: ${model_key}"
+stage_one() {
+    local model_key="$1" name="$2"
+    local src real base dst
+    src="${SOURCE_PATH}/${name}"
+    if [ ! -e "$src" ]; then
+        log_warn "${model_key}: source not found: ${src}"
         return 1
     fi
-
-    local src="${SOURCE_PATH}/${source_name}"
-    local dst="${POOL_PATH}/${source_name}"
-
-    if [ ! -d "$src" ]; then
-        log_warn "Source not found: ${src}"
-        return 1
-    fi
-
-    if [ -d "$dst" ]; then
-        # Check if already up to date (compare file count + total size)
-        local src_size dst_size
-        src_size=$(du -sb "$src" 2>/dev/null | cut -f1)
-        dst_size=$(du -sb "$dst" 2>/dev/null | cut -f1)
-        if [ "$src_size" = "$dst_size" ]; then
-            log_ok "${model_key}: already staged (${source_name})"
-            return 0
+    real=$(readlink -f "$src")
+    base=$(basename "$real")
+    dst="${POOL_PATH}/${base}"
+    if [ -d "$real" ]; then
+        if [ -d "$dst" ] && [ "$(du -sb "$real" | cut -f1)" = "$(du -sb "$dst" | cut -f1)" ]; then
+            log_ok "${model_key}: ${name} already staged (${base})"
+        else
+            log_info "${model_key}: staging ${name} -> ${base} ($(du -sh "$real" | cut -f1))..."
+            rsync -a --delete "$real/" "$dst/"
         fi
-        log_info "${model_key}: updating (size changed)..."
+    else
+        if [ -f "$dst" ] && [ "$(stat -c %s "$real")" = "$(stat -c %s "$dst")" ]; then
+            log_ok "${model_key}: ${name} already staged (${base})"
+        else
+            log_info "${model_key}: staging ${name} -> ${base} ($(du -sh "$real" | cut -f1))..."
+            rsync -a "$real" "$dst"
+        fi
     fi
+    if [ "$name" != "$base" ]; then
+        local prev=""
+        [ -L "${POOL_PATH}/${name}" ] && prev=$(readlink "${POOL_PATH}/${name}")
+        ln -sfn "$base" "${POOL_PATH}/${name}"
+        # A new bake behind the name: drop the old copy (it's tmpfs).
+        if [ -n "$prev" ] && [ "$prev" != "$base" ] && [ -e "${POOL_PATH}/${prev}" ]; then
+            log_info "${model_key}: removing old ${prev}"
+            rm -rf -- "${POOL_PATH:?}/${prev}"
+        fi
+    fi
+}
 
-    local model_size
-    model_size=$(du -sh "$src" | cut -f1)
-    log_info "${model_key}: staging ${source_name} (${model_size})..."
-
-    rsync -a --delete "$src/" "$dst/"
-
-    log_ok "${model_key}: staged to ${dst}"
+stage_model() {
+    local model_key="$1" names name rc=0
+    names=$(get_model_sources "$model_key")
+    if [ -z "$names" ]; then
+        log_warn "No sources configured for model: ${model_key}"
+        return 1
+    fi
+    for name in $names; do
+        stage_one "$model_key" "$name" || rc=1
+    done
+    [ $rc = 0 ] && log_ok "${model_key}: staged to ${POOL_PATH}"
+    return $rc
 }
 
 show_status() {
@@ -131,44 +146,20 @@ show_status() {
     df -h "${POOL_PATH}" | tail -1 | awk '{printf "Size:    %s  Used: %s  Avail: %s  (%s)\n", $2, $3, $4, $5}'
     echo ""
     echo "Staged models:"
-
-    local models
-    models=$(python3 -c "
-import json
-with open('${CONSTANTS_FILE}') as f:
-    c = json.load(f)
-for k, v in c.get('WARM_POOL', {}).get('models', {}).items():
-    print(f\"{k}|{v['source']}|{v.get('description', '')}\")
-")
-
-    while IFS='|' read -r key source desc; do
-        local dst="${POOL_PATH}/${source}"
-        if [ -d "$dst" ]; then
-            local size
-            size=$(du -sh "$dst" | cut -f1)
-            echo "  ✓ ${key}: ${source} (${size}) — ${desc}"
-        else
-            echo "  ✗ ${key}: ${source} (not staged) — ${desc}"
-        fi
-    done <<< "$models"
-
-    echo ""
-    echo "Other contents:"
-    for d in "${POOL_PATH}"/*/; do
-        local dirname
-        dirname=$(basename "$d")
-        # Skip known models
-        if ! python3 -c "
-import json
-with open('${CONSTANTS_FILE}') as f:
-    c = json.load(f)
-sources = [v['source'] for v in c.get('WARM_POOL', {}).get('models', {}).values()]
-exit(0 if '${dirname}' in sources else 1)
-" 2>/dev/null; then
-            local size
-            size=$(du -sh "$d" | cut -f1)
-            echo "  ? ${dirname} (${size})"
-        fi
+    local key name want got
+    for key in $(get_models_for_mode all); do
+        echo "  ${key}:"
+        for name in $(get_model_sources "$key"); do
+            want=$(basename "$(readlink -f "${SOURCE_PATH}/${name}")")
+            got=$(basename "$(readlink -f "${POOL_PATH}/${name}" 2>/dev/null)" 2>/dev/null)
+            if [ -e "${POOL_PATH}/${name}" ] && [ "$got" = "$want" ]; then
+                echo "    ✓ ${name} (${want}, $(du -shL "${POOL_PATH}/${name}" | cut -f1))"
+            elif [ -e "${POOL_PATH}/${name}" ]; then
+                echo "    ! ${name}: pool has ${got}, model dir has ${want} (re-stage)"
+            else
+                echo "    ✗ ${name} (not staged)"
+            fi
+        done
     done
 }
 

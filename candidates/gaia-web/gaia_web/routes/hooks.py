@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger("GAIA.Web.Hooks")
 
-CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core-candidate:6415")
+CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
 
 router = APIRouter(prefix="/api/hooks", tags=["hooks"])
 

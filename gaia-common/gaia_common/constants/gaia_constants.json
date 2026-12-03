@@ -704,15 +704,15 @@
     "size_gb": 40,
     "models": {
       "core": {
-        "source": "Gemma4-E4B-GAIA-Core-Multimodal-CORE_IDENTITY_V3",
-        "description": "Core (Gemma4-E4B) \u2014 operator, triage, tools, vision"
+        "sources": ["core-gpu.gguf", "core-mmproj.gguf", "core-assistant.gguf", "core.gguf"],
+        "description": "Core: GPU Q6_K + projector + MTP draft, CPU Q4_K_M (stable names in the model dir; a new bake behind them is picked up)"
       },
       "prime": {
-        "source": "Qwen3-VL-8B-GAIA-Prime-v1-abliterated",
-        "description": "Prime (Qwen3-VL-8B) \u2014 deep reasoning, code, planning"
+        "sources": ["prime-nf4", "prime.gguf"],
+        "description": "Prime: GPU NF4, CPU Q4_K_M"
       },
       "embedding": {
-        "source": "all-MiniLM-L6-v2",
+        "sources": ["all-MiniLM-L6-v2"],
         "description": "Sentence embedding for vector search"
       }
     },

@@ -38,7 +38,7 @@ _gpu_state = {
 def _prime_endpoint() -> str:
     """Resolve gaia-prime's base URL."""
     return (
-        os.getenv("PRIME_ENDPOINT", "http://gaia-prime-candidate:7777")
+        os.getenv("PRIME_ENDPOINT", "http://gaia-prime:7777")
         .rstrip("/")
     )
 

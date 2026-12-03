@@ -55,8 +55,6 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - OBSERVER_MODE=warn
       - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - GROQ_MODEL=${GROQ_MODEL:-llama-3.3-70b-versatile}
-      - PRIME_MODEL=${PRIME_MODEL:-/models/Qwen3-8B-AWQ}
 
     deploy:
       resources: {}  # No GPU reservation — inference via live prime

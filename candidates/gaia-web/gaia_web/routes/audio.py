@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/audio", tags=["audio"])
 
 CONTROL_PATH = Path("/logs/listener_control.json")
 STATUS_PATH = Path("/logs/listener_status.json")
-CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core-candidate:6415")
+CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
 CORE_FALLBACK_ENDPOINT = os.environ.get("CORE_FALLBACK_ENDPOINT", "")
 
 

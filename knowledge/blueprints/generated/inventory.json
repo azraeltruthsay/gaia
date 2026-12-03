@@ -311,7 +311,21 @@
   {
    "exists": null,
    "from": "gaia-doctor",
+   "path": "/_cat/indices/gaia-logs-*",
+   "to": "elasticsearch",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": null,
+   "from": "gaia-doctor",
    "path": "/_cluster/health",
+   "to": "elasticsearch",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": null,
+   "from": "gaia-doctor",
+   "path": "/{}/_close",
    "to": "elasticsearch",
    "where": "candidates/gaia-doctor/doctor.py"
   },
@@ -780,6 +794,34 @@
    "where": "gaia-web/gaia_web/routes/conversations.py"
   },
   {
+   "exists": false,
+   "from": "gaia-web",
+   "path": "/codex/search",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/gpu/reclaim",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/gpu/release",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/gpu/status",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
    "exists": true,
    "from": "gaia-web",
    "path": "/health",
@@ -803,9 +845,58 @@
   {
    "exists": true,
    "from": "gaia-web",
+   "path": "/process_packet",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/audio.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/process_packet",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/consent.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/process_packet",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/config",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/deep",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
    "path": "/sleep/distracted-check",
    "to": "gaia-core",
    "where": "gaia-web/gaia_web/main.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/force",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/shutdown",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
   },
   {
    "exists": true,
@@ -817,9 +908,51 @@
   {
    "exists": true,
    "from": "gaia-web",
+   "path": "/sleep/status",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/toggle",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
    "path": "/sleep/wake",
    "to": "gaia-core",
    "where": "gaia-web/gaia_web/main.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/wake",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/wake-activity",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/wake-config",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
+   "path": "/sleep/wake-toggle",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/hooks.py"
   },
   {
    "exists": true,
@@ -1315,6 +1448,16 @@
       "gaia-audio/gaia_audio/gpu_manager.py"
      ]
     },
+    "AUDIO_STT_PRELOAD": {
+     "candidate": null,
+     "code": [
+      "'auto'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/gpu_manager.py"
+     ]
+    },
     "GAIA_AUDIO_PROCESSED_DIR": {
      "candidate": null,
      "code": [
@@ -1716,11 +1859,11 @@
      ]
     },
     "CORE_CPU_CTX": {
-     "candidate": "16384",
+     "candidate": "8192",
      "code": [
       "'4096'"
      ],
-     "compose": "16384",
+     "compose": "8192",
      "where": [
       "gaia-core/gaia_core/model_server.py",
       "gaia-core/gaia_core/models/_model_pool_impl.py"
@@ -2728,7 +2871,7 @@
      ]
     },
     "GROQ_MODEL": {
-     "candidate": "llama-3.3-70b-versatile",
+     "candidate": null,
      "code": [
       "'qwen/qwen3.8-27b'"
      ],
@@ -3201,7 +3344,6 @@
     "PRIME_ENDPOINT": {
      "candidate": "http://gaia-prime:7777",
      "code": [
-      "'http://gaia-prime-candidate:7777'",
       "'http://gaia-prime:7777'",
       "None"
      ],
@@ -3224,7 +3366,7 @@
      ]
     },
     "PRIME_MODEL": {
-     "candidate": "/models/Qwen3-8B-AWQ",
+     "candidate": "/models/prime",
      "code": [
       "None"
      ],
@@ -4655,6 +4797,26 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "LOG_OPEN_DAYS": {
+     "candidate": null,
+     "code": [
+      "'30'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "LOG_WINDOW_INTERVAL": {
+     "candidate": null,
+     "code": [
+      "'21600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "MAINTENANCE_ALARM_THRESHOLD": {
      "candidate": null,
      "code": [
@@ -5422,6 +5584,16 @@
      "compose": null,
      "where": [
       "gaia-mcp/gaia_mcp/web_tools.py",
+      "gaia-mcp/gaia_mcp/web_tools.py"
+     ]
+    },
+    "WEB_SEARCH_FALLBACK_BACKENDS": {
+     "candidate": null,
+     "code": [
+      "'bing,google'"
+     ],
+     "compose": null,
+     "where": [
       "gaia-mcp/gaia_mcp/web_tools.py"
      ]
     }
@@ -8220,7 +8392,6 @@
     "CORE_ENDPOINT": {
      "candidate": "http://gaia-core-candidate:6415",
      "code": [
-      "'http://gaia-core-candidate:6415'",
       "'http://gaia-core:6415'"
      ],
      "compose": "http://gaia-core:6415",

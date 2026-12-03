@@ -27,7 +27,7 @@ _security_middleware = SecurityScanMiddleware()
 
 router = APIRouter(prefix="/api/consent", tags=["consent"])
 
-CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core-candidate:6415")
+CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
 CORE_FALLBACK_ENDPOINT = os.environ.get("CORE_FALLBACK_ENDPOINT", "")
 
 LIBRARY_PATH = Path("/knowledge/consent/test_library.json")

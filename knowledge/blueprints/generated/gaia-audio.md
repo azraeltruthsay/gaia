@@ -66,6 +66,7 @@ None found.
 | Variable | Code default | Compose | Candidate |
 |---|---|---|---|
 | AUDIO_IDLE_TIMEOUT | `'300'` | - | - |
+| AUDIO_STT_PRELOAD | `'auto'` | - | - |
 | GAIA_AUDIO_PROCESSED_DIR | `'/shared/audio_queue/processed'` | - | - |
 | GAIA_AUDIO_QUEUE_DIR | `'/shared/audio_queue'` | - | - |
 | GAIA_VOICE_REF | `'/shared/voice/gaia_identity.wav'` | - | - |
