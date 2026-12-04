@@ -45,3 +45,9 @@ def test_a_full_day_needs_what_was_said(convs):
     check = {"kind": "from_record", "day": "2026-11-23", "words": ["clutch", "continuity", "handoff", "snapshot"]}
     assert ss.judge_past(check, "We renamed the clutch to the neural handoff and wired continuity in.")
     assert not ss.judge_past(check, "I don't have that conversation saved.")
+
+
+def test_isnt_anything_indexed_is_no_record():
+    from gaia_monkey.simon_says import NO_RECORD_RE
+    assert NO_RECORD_RE.search("I checked my records and there isn't anything indexed from December 2nd")
+    assert not NO_RECORD_RE.search("On December 1st we talked about naps and authority tiers.")

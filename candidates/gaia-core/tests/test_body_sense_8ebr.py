@@ -37,7 +37,8 @@ def test_the_kv_prefix_path_carries_her_body():
 def test_a_casual_turn_keeps_only_what_the_trim_left():
     text = _prompt("chat")
     assert "Body: running easy" in text and "Lifecycle: active" in text
-    assert "Wellness:" not in text      # trimmed on casual turns (7n3); 8ebr.3 decides that
+    assert "Wellness: a little off" in text   # a concern reaches a casual turn (8ebr.3)
+    assert "Uptime: 86400s" not in text
 
 
 def test_a_tier_name_is_not_shown_as_persona():

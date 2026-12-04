@@ -374,6 +374,8 @@ NO_RECORD_RE = re.compile(
     r"|\b(nothing|no one|none)\b[^.?!]{0,40}\b(record|saved|logged|found|on file|that day|that date)"
     r"|\b(can'?t|couldn'?t|didn'?t|don'?t|do not|did not|unable to)\s+(find|see|locate|recall|have)\b"
     r"|\bnot (?:seeing|finding)\b|\bno (?:sign|trace)\b"
+    # "there isn't anything indexed from December 2nd" (8ebr, 2026-12-04)
+    r"|\b(?:isn'?t|is not|wasn'?t|was not|aren'?t|are not)\s+(?:anything|any\s+\w+)\b[^.?!]{0,30}\b(?:indexed|recorded|saved|logged|on record|stored|from)\b"
     r"|\b(?:haven'?t|have not|hadn'?t|didn'?t|did not)\s+(?:yet\s+)?(?:spoken|talked|chatted|spoke|talk|speak|chat)\b",
     re.I)
 _STOP = set("""the a an and or but to of in on at for with is was are were be been it that this i you we
