@@ -107,8 +107,12 @@ def senses_in(prompt: str) -> dict:
 
 
 def captured(session: str) -> list:
+    """The turn's deliberation prompts: from the probe capture, or from the
+    daily capture production keeps (DELIBERATION_CAPTURE_DIR, where a probe
+    turn's prompt goes when that is set)."""
     rows = []
-    for f in sorted(CAPTURE.glob("*.jsonl")):
+    daily = Path(os.environ.get("DELIBERATION_CAPTURE_DIR", "/shared/deliberation_prompts"))
+    for f in sorted(CAPTURE.glob("*.jsonl")) + sorted(daily.glob("*.jsonl"))[-2:]:
         for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
             if f'"session": "{session}"' in line:
                 rows.append(json.loads(line))
