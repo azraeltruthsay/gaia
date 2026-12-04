@@ -161,6 +161,31 @@ def world_state_snapshot() -> Dict:
         "mcp_tools": _mcp_tools_sample(),
     }
 
+def doctor_concerns(limit: int = 3) -> List[str]:
+    """The doctor's active alarms, each as its latest reason's first clause
+    (8ebr.3). Empty when the doctor's status can't be read."""
+    import json as _json
+    base = os.path.join(os.environ.get("SHARED_DIR", "/shared"), "doctor")
+    try:
+        with open(os.path.join(base, "status.json")) as f:
+            active = list((_json.load(f) or {}).get("active_alarms") or [])
+    except Exception:
+        return []
+    reasons: Dict[str, str] = {}
+    try:
+        with open(os.path.join(base, "alarms.json")) as f:
+            for a in _json.load(f) or []:
+                if isinstance(a, dict) and a.get("service"):
+                    reasons[a["service"]] = str(a.get("reason") or "")
+    except Exception:
+        pass
+    out = []
+    for name in active[:limit]:
+        why = reasons.get(name, "").split(":")[0].strip()
+        out.append(why or f"a {name} alarm")
+    return out
+
+
 def world_state_detail() -> Dict:
     """Return a fuller snapshot for on-demand inspection (via MCP)."""
     return {
@@ -174,6 +199,7 @@ def world_state_detail() -> Dict:
         # (Discord, 2026-11-10).
         "minds": _minds_live(),
         "machine": _machine(),
+        "doctor_concerns": doctor_concerns(),
         "mcp_tools": _mcp_tools_full(),
         "env": {
             "GAIA_BACKEND": os.getenv("GAIA_BACKEND") or "",
@@ -338,6 +364,12 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
         # MINOR NOISE / STABLE / unknown → stay silent (don't narrate good health)
     except Exception:
         pass
+    # The doctor's open concerns (8ebr.3): with one active she said "Nothing
+    # urgent... Core is clean". Felt as a concern, in the doctor's own words.
+    _concerns = doctor_concerns()
+    if _concerns:
+        lines.append("Wellness: my doctor has " + ("a concern" if len(_concerns) == 1
+                     else f"{len(_concerns)} concerns") + " open — " + "; ".join(_concerns) + ".")
 
     # Recent events — episodic memory from the event buffer
     try:

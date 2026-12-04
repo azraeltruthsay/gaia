@@ -30,6 +30,13 @@
   },
   {
    "exists": true,
+   "from": "gaia-common",
+   "path": "/consciousness/gear",
+   "to": "gaia-orchestrator",
+   "where": "gaia-common/gaia_common/utils/body_changes.py"
+  },
+  {
+   "exists": true,
    "from": "gaia-core",
    "path": "/hear",
    "to": "gaia-audio",
@@ -2465,6 +2472,7 @@
      ],
      "compose": "596925786208993283",
      "where": [
+      "gaia-core/gaia_core/cognition/knowledge_router.py",
       "gaia-core/gaia_core/cognition/told_facts.py"
      ]
     },
@@ -2477,7 +2485,7 @@
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/told_facts.py",
+      "gaia-core/gaia_core/cognition/knowledge_router.py",
       "gaia-core/gaia_core/cognition/told_facts.py"
      ]
     },
@@ -2519,6 +2527,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/models/_model_pool_impl.py"
+     ]
+    },
+    "GAIA_PRIMER_PATH": {
+     "candidate": null,
+     "code": [
+      "'/knowledge/primer/gaia_primer.md'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/memory/primer.py"
      ]
     },
     "GAIA_PRIME_GGUF": {
@@ -3448,7 +3466,7 @@
       "gaia-core/gaia_core/cognition/ambient_interject.py",
       "gaia-core/gaia_core/cognition/approval_reply.py",
       "gaia-core/gaia_core/cognition/channel_review.py",
-      "gaia-core/gaia_core/cognition/drive_nav.py"
+      "gaia-core/gaia_core/cognition/deliberation.py"
      ]
     },
     "SLEEP_CPU_INFERENCE_TIMEOUT": {
@@ -5553,6 +5571,16 @@
       "gaia-monkey/gaia_monkey/simon_says.py"
      ]
     },
+    "GAIA_USER_TZ": {
+     "candidate": null,
+     "code": [
+      "'America/Los_Angeles'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/simon_says.py"
+     ]
+    },
     "LOG_LEVEL": {
      "candidate": null,
      "code": [
@@ -5625,6 +5653,16 @@
       "gaia-monkey/gaia_monkey/scheduler.py",
       "gaia-monkey/gaia_monkey/scheduler.py",
       "gaia-monkey/gaia_monkey/serenity_manager.py"
+     ]
+    },
+    "SIMON_CONVERSATIONS_DIR": {
+     "candidate": null,
+     "code": [
+      "'/conversations'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/simon_says.py"
      ]
     }
    },
@@ -5795,6 +5833,12 @@
      "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
+     "source": "/gaia/gaia-instance/knowledge/mempalace/conversations",
+     "target": "/conversations",
      "type": "bind"
     }
    ]

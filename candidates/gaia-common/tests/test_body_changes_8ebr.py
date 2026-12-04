@@ -35,3 +35,20 @@ def test_world_state_keeps_her_body_over_the_cap():
     capped = format_world_state_snapshot(max_lines=8)
     if any(ln.startswith("Minds:") for ln in full) and "Recent Events:" in full:
         assert "Recent Events:" not in capped
+
+
+def test_doctor_concerns_reach_wellness(tmp_path, monkeypatch):
+    import json
+    from gaia_common.utils import world_state
+    d = tmp_path / "doctor"
+    d.mkdir()
+    (d / "status.json").write_text(json.dumps({"active_alarms": ["inventory"]}))
+    (d / "alarms.json").write_text(json.dumps([{"service": "inventory", "reason":
+        "the generated service inventory no longer matches the code: run scripts/x.py"}]))
+    monkeypatch.setenv("SHARED_DIR", str(tmp_path))
+    assert world_state.doctor_concerns() == ["the generated service inventory no longer matches the code"]
+    snap = world_state.format_world_state_snapshot(max_lines=40)
+    assert "Wellness: my doctor has a concern open — the generated service inventory" in snap
+    assert world_state.world_state_detail()["doctor_concerns"]
+    (d / "status.json").write_text(json.dumps({"active_alarms": []}))
+    assert "my doctor" not in world_state.format_world_state_snapshot(max_lines=40)
