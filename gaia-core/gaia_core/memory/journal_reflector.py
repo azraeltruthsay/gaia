@@ -143,7 +143,9 @@ def _build_reflection_prompt(
     )
 
     blocks = [_format_entry_for_reflection(e) for e in entries]
+    from gaia_core.memory.primer import primer_block
     user = (
+        primer_block() +
         f"You are reflecting on {len(entries)} entries from your own journal "
         f"(sampled with weight toward higher-significance entries).\n\n"
         + "\n\n".join(blocks)

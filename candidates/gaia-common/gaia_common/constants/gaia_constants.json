@@ -864,7 +864,7 @@
           "blueprints": "Design blueprints of your systems: how and why they work",
           "tools": "Every tool you can call and its actions",
           "services": "Each of your services as its code and compose describe it: what it serves, what it calls, how it runs (generated, so it can't drift)",
-          "core_documents": "Your constitution, identity and cognitive protocol"
+          "core_documents": "Your constitution, identity, cognitive protocol, and your history"
         }
       }
     },
@@ -873,7 +873,8 @@
       "library/blueprints": [{"glob": "/knowledge/blueprints/*.md"}],
       "library/tools": [{"generator": "domain_tools"}],
       "library/services": [{"glob": "/knowledge/blueprints/generated/*.md"}],
-      "library/core_documents": [{"glob": "/knowledge/system_reference/core_documents/*.md"}]
+      "library/core_documents": [{"glob": "/knowledge/system_reference/core_documents/*.md"},
+                                 {"glob": "/knowledge/primer/*.md"}]
     },
     "type_to_room": {
       "decision": "technical/architecture",

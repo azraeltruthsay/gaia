@@ -207,7 +207,9 @@ def _build_consolidator_prompt(
         "If the window contains only routine maintenance ticks, write a "
         "short, honest entry. Don't pad."
     )
+    from gaia_core.memory.primer import primer_block
     user = (
+        primer_block() +
         f"Window: {window_start.isoformat()} → {window_end.isoformat()}\n"
         f"Source: {n_lite} LiteJournal ticks, {n_samvega} samvega artifact(s)\n\n"
         f"LiteJournal ticks (oldest first):\n{lite_block}\n"
