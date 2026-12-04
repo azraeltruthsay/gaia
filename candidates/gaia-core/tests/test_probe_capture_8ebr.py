@@ -48,3 +48,13 @@ def test_no_flag_file_no_capture(tmp_path, monkeypatch):
     finally:
         tc.clear_turn()
     assert not (tmp_path / "deliberation_capture").exists()
+
+
+def test_the_callers_session_is_enough(tmp_path, monkeypatch):
+    """Deliberation runs where no turn is set; it passes its session_id."""
+    monkeypatch.setenv("SHARED_DIR", str(tmp_path))
+    monkeypatch.delenv("DELIBERATION_CAPTURE_DIR", raising=False)
+    (tmp_path / "deliberation_capture").mkdir()
+    (tmp_path / "deliberation_capture" / "sessions").write_text("probe-body-\n")
+    d._capture_prompt([{"role": "user", "content": "hi"}], "core", None, False, session_id="probe-body-2-g1")
+    assert [r["session"] for r in _captured(tmp_path)] == ["probe-body-2-g1"]

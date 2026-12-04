@@ -672,7 +672,7 @@ def deliberate(
     except Exception:
         logger.debug("Deliberation: tool schema injection skipped (non-fatal)", exc_info=True)
 
-    _capture_prompt(messages, model_role, adapter_name, native_thinking)
+    _capture_prompt(messages, model_role, adapter_name, native_thinking, session_id=session_id or "")
 
     model = None
     raw = ""
@@ -796,17 +796,20 @@ def deliberate(
     )
 
 
-def _capture_prompt(messages, model_role, adapter_name, native_thinking) -> None:
+def _capture_prompt(messages, model_role, adapter_name, native_thinking, session_id: str = "") -> None:
     """With DELIBERATION_CAPTURE_DIR set, keep each deliberation prompt as
     sent (w6in/b9mp: the thinking adapters must train on what live sends).
     Off by default; capped at DELIBERATION_CAPTURE_MAX lines a day."""
     root = os.environ.get("DELIBERATION_CAPTURE_DIR", "").strip()
-    session = ""
-    try:
-        from gaia_core.models.turn_context import current_session
-        session = current_session() or ""
-    except Exception:
-        pass
+    # The caller's session: deliberation runs where no turn is set (8ebr's
+    # first probe captured nothing).
+    session = session_id
+    if not session:
+        try:
+            from gaia_core.models.turn_context import current_session
+            session = current_session() or ""
+        except Exception:
+            pass
     if not root:
         # 8ebr: a probe's own turns only, switched on by a file, no restart:
         # /shared/deliberation_capture/sessions lists session-id prefixes.
