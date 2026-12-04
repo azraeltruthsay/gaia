@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import time
 from dataclasses import dataclass, field
@@ -800,8 +801,25 @@ def _capture_prompt(messages, model_role, adapter_name, native_thinking) -> None
     sent (w6in/b9mp: the thinking adapters must train on what live sends).
     Off by default; capped at DELIBERATION_CAPTURE_MAX lines a day."""
     root = os.environ.get("DELIBERATION_CAPTURE_DIR", "").strip()
+    session = ""
+    try:
+        from gaia_core.models.turn_context import current_session
+        session = current_session() or ""
+    except Exception:
+        pass
     if not root:
-        return
+        # 8ebr: a probe's own turns only, switched on by a file, no restart:
+        # /shared/deliberation_capture/sessions lists session-id prefixes.
+        # Never a real person's prompt: prefixes are drill/probe sessions.
+        flag = Path(os.environ.get("SHARED_DIR", "/shared")) / "deliberation_capture" / "sessions"
+        try:
+            from gaia_common.utils.drill import is_drill_session
+            prefixes = [x.strip() for x in flag.read_text().split() if x.strip()]
+        except (OSError, ImportError):
+            return
+        if not (session and is_drill_session(session) and any(session.startswith(x) for x in prefixes)):
+            return
+        root = str(flag.parent)
     try:
         path = os.path.join(root, time.strftime("%Y%m%d") + ".jsonl")
         os.makedirs(root, exist_ok=True)
@@ -810,7 +828,7 @@ def _capture_prompt(messages, model_role, adapter_name, native_thinking) -> None
                 if sum(1 for _ in f) >= int(os.environ.get("DELIBERATION_CAPTURE_MAX", "500")):
                     return
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "model_role": model_role, "adapter": adapter_name,
+            f.write(json.dumps({"ts": time.time(), "session": session, "model_role": model_role, "adapter": adapter_name,
                                 "native_thinking": bool(native_thinking), "messages": messages},
                                default=str) + "\n")
     except Exception:
