@@ -197,8 +197,10 @@ def sha(p: Path) -> str:
 
 
 def dest_for(p: Path, layer: str) -> Path:
-    base = PALACE if str(p).startswith(str(PALACE)) else SHARED
-    return ARCHIVE / layer / p.relative_to(base)
+    for base in (PALACE, SHARED, Path("/knowledge")):
+        if p.is_relative_to(base):
+            return ARCHIVE / layer / p.relative_to(base)
+    raise ValueError(f"no archive place for {p}")
 
 
 def report(results: dict, kg: list) -> str:
