@@ -39,7 +39,8 @@ def _clock(ts: float) -> str:
         except Exception:
             tz = None
     dt = _dt.datetime.fromtimestamp(ts, tz=tz)
-    return dt.strftime("%I:%M %p").lstrip("0")
+    # With its zone: without one she said "8:18 AM UTC" of a Pacific time (kisc).
+    return dt.strftime("%I:%M %p %Z").lstrip("0").strip()
 
 
 def _process_start() -> Optional[float]:

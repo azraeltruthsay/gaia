@@ -101,6 +101,18 @@ def _top_items(axis_dict: dict, k: int = _MAX_ITEMS_PER_AXIS) -> list[tuple[str,
     return items[:k]
 
 
+def _topics(curious: dict) -> dict:
+    """Stored curiosity that is still a topic by today's test (kisc/8ebr.4):
+    a fragment stored before the test tightened, 'and you re saying it leaves
+    you slightly less than whole bec', stayed her inner weather for a day."""
+    try:
+        from gaia_core.cognition.affect_appraiser import curiosity_topic
+    except Exception:
+        return curious or {}
+    return {n: v for n, v in (curious or {}).items()
+            if curiosity_topic(str(n).replace("_", " "))}
+
+
 def affect_state_lines(snapshot: Optional[dict] = None) -> list[str]:
     """Render the affect snapshot as a short list of system-prompt lines.
 
@@ -137,7 +149,7 @@ def affect_state_lines(snapshot: Optional[dict] = None) -> list[str]:
             + ", ".join(_fmt_kv(n, v) for n, v in drives)
         )
 
-    curious = _top_items(snapshot.get("curious_about", {}))
+    curious = _top_items(_topics(snapshot.get("curious_about", {})))
     if curious:
         lines.append(
             "Current Affect (focus): "
@@ -217,7 +229,7 @@ def affect_felt_line(snapshot: Optional[dict] = None) -> str:
         if phrase:
             clauses.append(phrase[0] if v >= 0.40 else phrase[1])
             break  # one drive clause keeps the felt-line brief
-    focus = _top_items(snapshot.get("curious_about", {}))
+    focus = _top_items(_topics(snapshot.get("curious_about", {})))
     if focus:
         n, v = focus[0]
         verb = "keenly drawn toward" if v >= 0.66 else "drawn toward"

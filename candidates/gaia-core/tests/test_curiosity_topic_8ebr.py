@@ -21,3 +21,12 @@ def test_never_cut_mid_word():
     t = curiosity_topic("thermodynamics of supercritical carbon dioxide turbines in power plants")
     assert t and len(t) <= 60 and "thermodynamics of supercritical carbon dioxide turbines in power plants".startswith(t)
     assert not t.endswith(("pow", "pla"))
+
+
+def test_a_stored_fragment_is_not_rendered():
+    from gaia_core.cognition.affect_runtime import affect_felt_line
+    snap = {"drives": {}, "feels": {}, "tired_of": {},
+            "curious_about": {"and_you_re_saying_it_leaves_you_slightly_less_than_whole_bec": 0.9,
+                              "the_gearbox_clutch_handoff": 0.5}}
+    line = affect_felt_line(snap)
+    assert "you re saying" not in line and "gearbox clutch handoff" in line
