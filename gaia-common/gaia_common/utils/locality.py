@@ -180,6 +180,29 @@ def _sensed_machine() -> str:
     return f"this workstation ({body})" if body else "this workstation"
 
 
+_US_STATES = dict(x.split("=") for x in (
+    "AL=Alabama AK=Alaska AZ=Arizona AR=Arkansas CA=California CO=Colorado CT=Connecticut "
+    "DE=Delaware FL=Florida GA=Georgia HI=Hawaii ID=Idaho IL=Illinois IN=Indiana IA=Iowa "
+    "KS=Kansas KY=Kentucky LA=Louisiana ME=Maine MD=Maryland MA=Massachusetts MI=Michigan "
+    "MN=Minnesota MS=Mississippi MO=Missouri MT=Montana NE=Nebraska NV=Nevada NH=New_Hampshire "
+    "NJ=New_Jersey NM=New_Mexico NY=New_York NC=North_Carolina ND=North_Dakota OH=Ohio "
+    "OK=Oklahoma OR=Oregon PA=Pennsylvania RI=Rhode_Island SC=South_Carolina SD=South_Dakota "
+    "TN=Tennessee TX=Texas UT=Utah VT=Vermont VA=Virginia WA=Washington WV=West_Virginia "
+    "WI=Wisconsin WY=Wyoming DC=District_of_Columbia").split())
+
+
+def place_names(city: Optional[str] = None) -> str:
+    """The configured place with its region spelled out: 'Richland, WA' is
+    also 'Richland, Washington' (8ebr.6: the second mind doubted
+    'Washington' because the fact said 'WA')."""
+    city = _locale_city() if city is None else city
+    if not city:
+        return ""
+    head, _, region = city.rpartition(",")
+    full = _US_STATES.get(region.strip().upper(), "").replace("_", " ")
+    return f"{city} ({head.strip()}, {full})" if head and full else city
+
+
 def locality_snapshot() -> Dict[str, Any]:
     """Structured locality data (for callers that want the parts, not prose)."""
     dt_local = _local_now()

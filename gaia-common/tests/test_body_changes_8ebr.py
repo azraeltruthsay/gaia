@@ -52,3 +52,10 @@ def test_doctor_concerns_reach_wellness(tmp_path, monkeypatch):
     assert world_state.world_state_detail()["doctor_concerns"]
     (d / "status.json").write_text(json.dumps({"active_alarms": []}))
     assert "my doctor" not in world_state.format_world_state_snapshot(max_lines=40)
+
+
+def test_place_names_spell_out_the_state():
+    from gaia_common.utils.locality import place_names
+    assert place_names("Richland, WA") == "Richland, WA (Richland, Washington)"
+    assert place_names("Paris") == "Paris"
+    assert place_names("") == ""

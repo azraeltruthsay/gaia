@@ -155,6 +155,8 @@ def _self_facts_for_observer(history: list, reply: str = "") -> str:
         parts.append(format_world_state_snapshot(max_lines=4))
         from gaia_common.utils.locality import locality_snapshot
         parts.append(json.dumps(locality_snapshot(), default=str))
+        from gaia_common.utils.locality import place_names
+        parts.append(place_names())
         from gaia_common.utils.host_facts import host_facts_text
         parts.append(host_facts_text())
         from gaia_common.utils.self_model import lineage_of, minds
