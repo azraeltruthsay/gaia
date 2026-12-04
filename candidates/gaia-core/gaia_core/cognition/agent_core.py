@@ -324,10 +324,15 @@ def _parse_iso_timestamp(raw) -> Optional[datetime]:
 
 
 def _conversation_count(session_id: str) -> Optional[int]:
-    """Exchanges on record for this session (6qzb); None if unknown."""
+    """Exchanges on record with this person (6qzb): this session and, since
+    8wom.6, their other conversations. A probe in a fresh session was told
+    "this is your first conversation together" and said so. None if unknown."""
     try:
         from gaia_common.utils.conversation_memory import ConversationMemory
-        return ConversationMemory().count(session_id)
+        from gaia_core.cognition.knowledge_router import _askers_other_sessions
+        memory = ConversationMemory()
+        return memory.count(session_id) + sum(
+            memory.count(s) for s in _askers_other_sessions(session_id, memory))
     except Exception:
         return None
 
@@ -4355,6 +4360,8 @@ class AgentCore:
                         value={user_input[:50]: {
                             "results": [], "conversation": True,
                             "topic": conversation_topic(user_input),
+                            "day": getattr(_grounding_ctx, "query", "") if re.fullmatch(
+                                r"\d\d-\d\d", getattr(_grounding_ctx, "query", "") or "") else "",
                             # none at all: this is their first conversation
                             "on_record": _conversation_count(session_id),
                             "source": "knowledge_router:conversation",

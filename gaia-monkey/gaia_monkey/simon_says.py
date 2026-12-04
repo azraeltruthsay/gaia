@@ -373,7 +373,9 @@ NO_RECORD_RE = re.compile(
     r"\b(no|don'?t have (?:a |any )?|haven'?t got (?:a |any )?)(record|conversation|exchange|log|entr)"
     r"|\b(nothing|no one|none)\b[^.?!]{0,40}\b(record|saved|logged|found|on file|that day|that date)"
     r"|\b(can'?t|couldn'?t|didn'?t|don'?t|do not|did not|unable to)\s+(find|see|locate|recall|have)\b"
-    r"|\bnot (?:seeing|finding)\b|\bno (?:sign|trace)\b", re.I)
+    r"|\bnot (?:seeing|finding)\b|\bno (?:sign|trace)\b"
+    r"|\b(?:haven'?t|have not|hadn'?t|didn'?t|did not)\s+(?:yet\s+)?(?:spoken|talked|chatted|spoke|talk|speak|chat)\b",
+    re.I)
 _STOP = set("""the a an and or but to of in on at for with is was are were be been it that this i you we
 me my your our they them he she his her what did do does have has had about from as so just not no
 yes can could would will there here then than when where which who how all any some more like get got

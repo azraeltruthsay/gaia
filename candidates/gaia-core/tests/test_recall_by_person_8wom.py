@@ -97,3 +97,19 @@ def test_a_named_day_brings_that_days_exchanges(mem):
     text = _contents(kr.recall_conversation("web_0e000001", "What did we talk about on November 23rd?"))
     assert "Biscuit" in text and "gearbox" not in text
     assert _contents(kr.recall_conversation("web_0e000001", "What did we talk about on November 2nd?")) == ""
+
+
+def test_an_empty_named_day_is_said_as_that_day():
+    from types import SimpleNamespace
+
+    from gaia_core.utils.prompt_builder import conversation_recall_text
+    df = SimpleNamespace(key="web_grounding", value={"q": {
+        "results": [], "conversation": True, "topic": "November", "on_record": 0, "day": "11-27"}})
+    text = conversation_recall_text(SimpleNamespace(content=SimpleNamespace(data_fields=[df])))
+    assert text == "Nothing on record from November 27."
+
+
+def test_on_record_counts_their_other_conversations(mem):
+    from gaia_core.cognition.agent_core import _conversation_count
+    tc.set_speaker("web_0e000001", {"operator": True, "id": "session:web_0e000001", "who": "Azrael"})
+    assert _conversation_count("web_0e000001") == 2      # his DM + his other web session

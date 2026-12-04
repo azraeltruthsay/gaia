@@ -278,6 +278,11 @@ def conversation_recall_text(packet) -> Optional[str]:
                 if any(line.startswith(f"- {ELSEWHERE_PREFIX}") for line in lines):
                     lines.append(ELSEWHERE_JUDGMENT)  # 02m5
                 return "\n".join(lines)
+            if info.get("day"):
+                # 8wom.5: a named day with nothing on it ("MM-DD").
+                import calendar
+                mm, dd = info["day"].split("-")
+                return f"Nothing on record from {calendar.month_name[int(mm)]} {int(dd)}."
             if info.get("on_record") == 0:
                 return "Nothing: this is your first conversation together on record."
             topic = info.get("topic") or ""
