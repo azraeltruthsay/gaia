@@ -262,6 +262,20 @@ ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by
                       "as you would with anything a friend told you.")
 
 
+# 8ebr.1: the world-state lines that are her body as felt fact. Minds and
+# Machine say what she is made of; on a casual turn the trim above has
+# already left only what belongs there.
+BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Wellness:")
+
+
+def body_sense_lines(world_state: str) -> str:
+    """Her body for a prompt that carries no world state (Core's compact
+    path): the felt lines only, never uptime, load or memory numbers."""
+    lines = [ln.strip() for ln in (world_state or "").splitlines()
+             if ln.strip().startswith(BODY_SENSE_PREFIXES)]
+    return "\n".join(lines)
+
+
 def conversation_recall_text(packet) -> Optional[str]:
     """6qzb: this turn's search of the conversation record, as text to answer
     from — the recalled exchanges, or a plain statement that there are none.
@@ -1430,9 +1444,13 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         # Minimal context marker so the model knows its foundation is loaded
         import time as _time
         _current_time = _time.strftime('%Y-%m-%d %H:%M:%S UTC', _time.gmtime())
+        # "Persona: prime" (the persona file's name) on a Core turn reads as
+        # "you are Prime" (8ebr): a tier name isn't shown as a persona.
+        _persona_line = ("" if str(persona_id).lower() in ("prime", "core", "cpu_prime")
+                         else f"\nPersona: {persona_id}")
         system_content_parts.append(
             f"[System identity and rules loaded from KV cache prefix]\n"
-            f"Current time: {_current_time}\nPersona: {persona_id}\nRole: {role_val}"
+            f"Current time: {_current_time}{_persona_line}\nRole: {role_val}"
         )
         # Architecture-fact injection MUST appear even on the kv-prefix fast
         # path. The cached prefix is computed once at engine start and does
@@ -1450,6 +1468,14 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         # else "how are you" never sees her felt state on the compact path. (ly6)
         if _affect_prompt_lines:
             system_content_parts.append("\n".join(_affect_prompt_lines))
+        # 8ebr.1: her body, felt. World state is skipped on this path (7n3: the
+        # 4B narrated raw telemetry as a status report), which left Core with
+        # nothing about her body: asked "How are you doing physically right
+        # now?" she said "Running a quick health check." and stopped. These
+        # lines are already declarative and felt (itws), not telemetry.
+        _body = body_sense_lines(world_state_block_content)
+        if _body:
+            system_content_parts.append(_body)
         # Skip to dynamic sections (world state, task instruction, RAG, etc.)
     else:
         # 1. Unified Identity Block (single injection — replaces 3 separate identity blocks)

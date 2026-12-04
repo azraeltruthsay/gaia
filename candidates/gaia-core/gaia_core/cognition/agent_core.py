@@ -1209,8 +1209,19 @@ class AgentCore:
                 # Fetch auditory context from metadata if available (TCP)
                 _metadata.get("auditory_environment") if _metadata else None
                 
+                # 8ebr: with her sleep/wake state, so the Lifecycle line exists
+                # (no prompt had one: only the prompt builder's fallback passed it).
+                _sleep_status = None
+                try:
+                    import gaia_core.main as _core_main
+                    _swm = getattr(getattr(getattr(_core_main, "app", None), "state", None),
+                                   "sleep_wake_manager", None)
+                    if _swm:
+                        _sleep_status = _swm.get_status()
+                except Exception:
+                    _sleep_status = None
                 world_state_text = format_world_state_snapshot(
-                    output_context=output_context
+                    output_context=output_context, sleep_manager_status=_sleep_status
                 )
             except Exception:
                 self.logger.exception("AgentCore: Failed to format world state snapshot; world state will be missing from packet.")
