@@ -48,3 +48,69 @@ def _shared_is_scratch(tmp_path, monkeypatch):
         monkeypatch.setattr(AgentCore, "_TURN_TIMINGS", str(shared / "turn_timings.jsonl"), raising=False)
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def _live_stores_are_scratch(tmp_path, monkeypatch, _shared_is_scratch):
+    """Her other stores are scratch too (8wom). Measured 2026-12-03: one doctor
+    test run in the live gaia-core wrote 3 Samvega findings (684 in total came
+    from test sessions), drive rows in her knowledge graph, outcome-ledger and
+    second-mind lines, prompt captures, chat logs, and through the real gaia-mcp
+    5 lookup records and palace entries. These paths are fixed at import, so
+    SHARED_DIR alone didn't reach them."""
+    root = tmp_path / "_stores"
+    monkeypatch.delenv("DELIBERATION_CAPTURE_DIR", raising=False)
+    monkeypatch.setenv("GAIA_CHAT_HISTORY_DIR", str(root / "chat_history"))
+    patches = [
+        ("gaia_common.utils.knowledge_graph", "DEFAULT_KG_PATH", root / "kg.sqlite3"),
+        ("gaia_common.utils.host_facts", "GPU_SEEN_PATH", root / "gpu.json"),
+        ("gaia_core.cognition.samvega", "SAMVEGA_DIR", root / "samvega"),
+        ("gaia_core.cognition.drift_detector", "SAMVEGA_DIR", root / "samvega"),
+        ("gaia_core.memory.journal_writer", "SAMVEGA_DIR", root / "samvega"),
+        ("gaia_core.cognition.outcome_ledger", "_DEFAULT_PATH", root / "ledger.jsonl"),
+        ("gaia_core.cognition.knowledge_router", "_UTILITY_SCORES_PATH", root / "utility_scores.json"),
+        ("gaia_core.cognition.second_mind", "LOG_PATH", root / "second_mind.jsonl"),
+    ]
+    import importlib
+    from pathlib import Path
+    for mod, name, path in patches:
+        try:
+            m = importlib.import_module(mod)
+        except Exception:
+            continue
+        old = getattr(m, name, None)
+        if old is not None:
+            monkeypatch.setattr(m, name, type(old)(path) if isinstance(old, Path) else str(path))
+    try:
+        from gaia_core.cognition import affect_runtime
+        monkeypatch.setattr(affect_runtime, "_affect_kg", None)
+    except Exception:
+        pass
+    try:
+        from gaia_core.config import get_config
+        monkeypatch.setattr(get_config(), "LOGS_DIR", str(root / "logs"), raising=False)
+    except Exception:
+        pass
+
+    # The real gaia-mcp is out of reach: a test that needs it mocks it.
+    import urllib.request
+
+    import requests
+
+    def _refuse(url):
+        u = str(getattr(url, "full_url", url))
+        if "gaia-mcp" in u or ":8765" in u:
+            raise requests.exceptions.ConnectionError(f"tests don't reach the live gaia-mcp ({u})")
+
+    _orig_request = requests.sessions.Session.request
+    _orig_urlopen = urllib.request.urlopen
+
+    def _request(self, method, url, *a, **k):
+        _refuse(url)
+        return _orig_request(self, method, url, *a, **k)
+
+    def _urlopen(url, *a, **k):
+        _refuse(url)
+        return _orig_urlopen(url, *a, **k)
+    monkeypatch.setattr(requests.sessions.Session, "request", _request)
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)

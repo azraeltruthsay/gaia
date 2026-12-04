@@ -13,6 +13,7 @@ Storage lives on the shared Docker volume for persistence across restarts.
 
 from __future__ import annotations
 
+import os
 import logging
 import re
 import shutil
@@ -66,7 +67,10 @@ class LiteJournal:
         self._timeline = timeline_store
         self._swm = sleep_wake_manager
 
-        shared_dir = getattr(config, "SHARED_DIR", "/shared")
+        # A config without SHARED_DIR (a test's) gets the environment's, not
+        # the live /shared: tests appended "unknown for unknown" entries to her
+        # real Lite.md on every doctor run (8wom).
+        shared_dir = getattr(config, "SHARED_DIR", None) or os.environ.get("SHARED_DIR", "/shared")
         self.journal_dir = Path(shared_dir) / "lite_journal"
         self.journal_file = self.journal_dir / self.JOURNAL_FILENAME
         self.history_dir = self.journal_dir / self.HISTORY_DIR_NAME
