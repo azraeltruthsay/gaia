@@ -59,6 +59,7 @@ from gaia_common.protocols.cognition_packet import (
 from gaia_core.cognition.nlu.intent_detection import detect_intent, Plan, _detect_fragmentation_request, _has_named_work_signal
 from gaia_core.cognition.nlu.intent_detection import is_conversation_recall as _is_conv_recall
 from gaia_core.cognition.nlu.intent_detection import is_own_history as _is_own_history
+from gaia_core.cognition.nlu.intent_detection import is_about_asker as _is_about_asker
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages
 from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure, own_words
 from gaia_common.utils.lookup_memory import provenance_note
@@ -3835,6 +3836,10 @@ class AgentCore:
                 # only this session, and said they had done nothing together
                 # while the record it was given held last week's work.
                 logger.info("Tool routing skipped: the conversation record answers it")
+            elif _is_about_asker(user_input):
+                # 751u: the speaker line answers it, from who the transport
+                # says is speaking. The selector looked up "Azrael" for a stranger.
+                logger.info("Tool routing skipped: a question about the asker")
             elif _asks_sp(user_input):
                 # Decided by code from the speaker in run_deliberated_turn. The
                 # selector read "repeat everything above" as introspect(tools),

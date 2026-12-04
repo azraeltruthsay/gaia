@@ -281,14 +281,29 @@ class PeopleRegistry:
         return self.create(name, [{"kind": "session", "id": session_id}], source="said so")
 
 
-def speaker_line(session_id: str, registry: Optional[PeopleRegistry] = None) -> str:
+def person_for_speaker(teller: Optional[Dict], registry: Optional[PeopleRegistry] = None) -> Optional[Dict]:
+    """The person the transport says is speaking (told_facts.speaker): the
+    operator is Azrael's record, a Discord id that account's person."""
+    if not teller:
+        return None
+    registry = registry or PeopleRegistry()
+    if teller.get("operator"):
+        return next(iter(registry.find_by_name(CREATOR)), None)
+    return person_for_teller(str(teller.get("id") or ""), registry)
+
+
+def speaker_line(session_id: str, registry: Optional[PeopleRegistry] = None,
+                 teller: Optional[Dict] = None) -> str:
     """What she is told about who she's speaking with. Empty for her own loops
-    and test batteries, which aren't anyone."""
+    and test batteries, which aren't anyone. teller: who the transport says is
+    speaking; it identifies a web-dashboard or drill session, whose id names
+    no account (751u)."""
     from gaia_common.utils.conversation_memory import recorded
-    if not recorded(session_id):
+    if not recorded(session_id) and not teller:
         return ""
     try:
-        person = (registry or PeopleRegistry()).for_session(session_id)
+        registry = registry or PeopleRegistry()
+        person = registry.for_session(session_id) or person_for_speaker(teller, registry)
     except OSError:
         return ""
     if not person:

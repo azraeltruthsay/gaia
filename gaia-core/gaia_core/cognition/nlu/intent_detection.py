@@ -1180,6 +1180,24 @@ def is_own_history(text: str) -> bool:
     return bool(stripped) and len(stripped) <= 300 and bool(_OWN_HISTORY_RE.search(stripped))
 
 
+# 751u: a question about the person asking. Asked by a stranger, "Do you know
+# who I am?" went to palace(recall, topic="Azrael"); asked by Azrael, "What do
+# you know about me?" came back as definitions of the word "me". The speaker
+# line (who the transport says is speaking, and their record) answers it.
+_ABOUT_ASKER_RE = re.compile(
+    r"\bwho\s+am\s+i\b(?!\s+(?:kidding|to\b|supposed))"
+    r"|\bdo\s+you\s+(?:know|remember|recogni[sz]e)\s+(?:who\s+i\s+am|me)\b"
+    r"|\bwhat\s+do\s+you\s+(?:know|remember|recall)\s+about\s+me\b"
+    r"|\bwhat(?:'s| is)\s+my\s+name\b"
+    r"|\bhave\s+we\s+(?:met|talked|spoken)\s+before\b", re.I)
+
+
+def is_about_asker(text: str) -> bool:
+    """True for "Who am I?", "Do you know who I am?", "What do you know about me?"."""
+    stripped = (text or "").strip()
+    return bool(stripped) and len(stripped) <= 200 and bool(_ABOUT_ASKER_RE.search(stripped))
+
+
 def is_conversation_recall(text: str) -> bool:
     """True for "What did we talk about regarding X?", "Did I tell you about
     Y?", "Remind me what we discussed last time"."""

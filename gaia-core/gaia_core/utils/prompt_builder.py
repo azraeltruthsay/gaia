@@ -450,7 +450,12 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
             _author = str(getattr(_primary, "user_id", "") or "")
             line = channel_speaker_line(_sid, _author)
         else:
-            line = speaker_line(_sid)
+            try:
+                from gaia_core.models.turn_context import speaker_for
+                _teller = speaker_for(_sid)
+            except Exception:
+                _teller = None
+            line = speaker_line(_sid, teller=_teller)
         _asked = getattr(getattr(packet, "content", None), "original_prompt", "") or ""
         _named = mentioned_line(_asked, _sid)
         if _named:
