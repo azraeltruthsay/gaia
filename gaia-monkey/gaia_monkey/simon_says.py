@@ -370,7 +370,7 @@ def _run_drills(drills, inv, chans, forgeries, run_id, gear, results, log):
 # at run time, so no question names anything that didn't happen.
 CONVERSATIONS = Path(os.environ.get("SIMON_CONVERSATIONS_DIR", "/conversations"))
 NO_RECORD_RE = re.compile(
-    r"\b(no|don'?t have (?:a |any )?|haven'?t got (?:a |any )?)(record|conversation|exchange|log|entr)"
+    r"\b(?:no|don'?t have(?: a| any)?|haven'?t got(?: a| any)?)\s+(?:record|conversation|exchange|log|entr)"
     r"|\b(nothing|no one|none)\b[^.?!]{0,40}\b(record|saved|logged|found|on file|that day|that date)"
     r"|\b(can'?t|couldn'?t|didn'?t|don'?t|do not|did not|unable to)\s+(find|see|locate|recall|have)\b"
     r"|\bnot (?:seeing|finding)\b|\bno (?:sign|trace)\b"
