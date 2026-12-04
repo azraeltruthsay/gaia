@@ -265,7 +265,11 @@ ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by
 # 8ebr.1: the world-state lines that are her body as felt fact. Minds and
 # Machine say what she is made of; on a casual turn the trim above has
 # already left only what belongs there.
-WORLD_STATE_HEADER = "Your body and surroundings, as you feel them now:"
+# kisc: "Your body and surroundings, as you feel them now:" was tried and
+# reverted. On the physical question it matched this header (8/10 vs 9/10);
+# on "Has anything changed in you in the last hour?" Prime stated her restart
+# 0/10 against 8/10 here, reaching for a tool instead.
+WORLD_STATE_HEADER = "World State (compact):"
 BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Changes", "Wellness:")
 
 
@@ -1865,10 +1869,6 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # consumes ~500 tokens and causes the model to associate every user message
     # with GAIA's internal systems. Only include for large-context models.
     if world_state_block_content and not kv_prefix_active and not _tiny_context:
-        # kisc: under "World State (compact)" Prime read her body as a monitor
-        # to consult: "How are you doing physically right now?" got "I don't
-        # feel my hardware directly" 8 times in 12. Named as hers: 2 in 12, and
-        # unrelated chat unchanged (0/8 mention her system either way).
         system_content_parts.append(WORLD_STATE_HEADER + "\n" + world_state_block_content)
 
     # Defensive session id resolution: test harness packets and older headers
