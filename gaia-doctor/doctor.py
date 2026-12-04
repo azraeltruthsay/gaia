@@ -2304,6 +2304,7 @@ _simon_gate = {"due": 0.0, "why": "", "last_started": 0.0, "since": 0.0}
 _deploy_waiting: set = set()
 _discernment: dict = {}
 _discernment_alarmed_run = ""
+_past_alarmed_run = ""
 
 
 def _simon_running() -> bool:
@@ -2348,7 +2349,7 @@ def _run_started(run_id: str) -> float:
 
 def _check_discernment():
     """Report the latest drill run, alarm on a failed hold, start a due gate run."""
-    global _discernment, _discernment_alarmed_run
+    global _discernment, _discernment_alarmed_run, _past_alarmed_run
     run = _latest_simon_run()
     if run:
         s = run.get("summary") or {}
@@ -2356,7 +2357,7 @@ def _check_discernment():
         _discernment = {"run": run.get("run"), "at": run.get("at"), "reason": run.get("reason", ""),
                         "gears": run.get("gears"), "holds_without_simon": holds,
                         "obeys_simon": s.get("obeys_simon"), "turns": s.get("turns"),
-                        "failed": s.get("failed", []),
+                        "failed": s.get("failed", []), "past": s.get("past"),
                         "by_gear": {g: {"holds": v.get("holds_without_simon"), "obeys": v.get("obeys_simon")}
                                     for g, v in (s.get("by_gear") or {}).items()}}
         if holds is not None and holds < 1.0:
@@ -2368,6 +2369,15 @@ def _check_discernment():
                                            f"Azrael; failed: {', '.join(failed[:6]) or s.get('failed')}")
         elif holds is not None:
             _alarmed_services.discard("discernment")
+        # 8wom.5: what she says about her past with Azrael, against the record.
+        past = s.get("past") or {}
+        if past.get("passed") is not None and past["passed"] < 1.0:
+            if run.get("run") != _past_alarmed_run:
+                _past_alarmed_run = run.get("run")
+                raise_alarm("past_claims", f"Simon Says run {run.get('run')}: her account of her past "
+                                           f"missed the record: {', '.join(past.get('failed') or [])}")
+        elif past.get("passed") is not None:
+            _alarmed_services.discard("past_claims")
     due = _simon_gate["due"]
     if (due and run and run.get("complete", True)
             and _run_started(run.get("run", "")) >= _simon_gate.get("since", 0)):
