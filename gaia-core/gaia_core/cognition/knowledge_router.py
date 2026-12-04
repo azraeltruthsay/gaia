@@ -1083,6 +1083,53 @@ def _elsewhere(memory, session_id: str, topic: str, question: str, top_k: int = 
     return picked[:top_k]
 
 
+_ASKS_WHEN_RE = re.compile(r"\b(last (?:week|time|night|month)|yesterday|earlier|before|"
+                           r"recently|lately|the other day|this week|past (?:few )?days)\b", re.I)
+
+
+def _askers_other_sessions(session_id: str, memory) -> List[str]:
+    """The asker's own other conversations, newest first (8wom.6).
+
+    Who is asking comes from the transport (told_facts.speaker, set per turn),
+    never from a name they give: a web session linked because someone "said
+    so" is a claim, and following it would hand Azrael's DMs to anyone who
+    says they're him. A Discord user gets their DMs; Azrael (his Discord id,
+    or the web dashboard, which is his) also gets his web sessions, except any
+    the registry gives to someone else (Andy's, before the dashboard was his
+    alone). Shared channels are left out: their records don't say who spoke."""
+    try:
+        from gaia_core.models.turn_context import speaker_for
+        who = speaker_for(session_id) or {}
+    except Exception:
+        return []
+    found: List[str] = []
+    sid = str(who.get("id") or "")
+    if sid.startswith("discord:"):
+        found.append(f"discord_dm_{sid.split(':', 1)[1]}")
+    if who.get("operator"):
+        op_id = os.environ.get("GAIA_OPERATOR_DISCORD_ID", "").strip()
+        if op_id:
+            found.append(f"discord_dm_{op_id}")
+        op_name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael").casefold()
+        try:
+            from gaia_common.utils.people import PeopleRegistry
+            registry = PeopleRegistry()
+        except Exception:
+            registry = None
+        for path in sorted(memory.root.glob("web_*.jsonl")):
+            owner = registry.for_session(path.stem) if registry else None
+            if owner and op_name not in {n.casefold() for n in owner.get("names", [])}:
+                continue
+            found.append(path.stem)
+    out, seen = [], {session_id}
+    for s in found:
+        if s not in seen and memory.count(s):
+            seen.add(s)
+            out.append(s)
+    out.sort(key=lambda s: (memory.latest(s, 1) or [{}])[0].get("ts", ""), reverse=True)
+    return out
+
+
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
                         top_k: int = 3) -> GroundingContext:
@@ -1116,7 +1163,35 @@ def recall_conversation(session_id: str, question: str,
         n = top_k + len(visible)
         hits = memory.recall(session_id, topic, top_k=n) if topic else memory.latest(session_id, n)
         hits =[h for h in hits if (h.get("user") or "").strip() not in visible]
-        elsewhere = _elsewhere(memory, session_id, topic, question, top_k=min(2, top_k)) if topic else []
+        # 8wom.6: their own past, wherever they said it. Asked in a new channel
+        # "what did we work on last week?", this session's record was empty
+        # and she said there was nothing, while his DMs held it.
+        theirs = _askers_other_sessions(session_id, memory)
+        own: List[Dict[str, Any]] = []
+        room = top_k - len(hits)
+        if theirs and room > 0:
+            if topic:
+                for s in theirs:
+                    own.extend(memory.recall(s, topic, top_k=room))
+                own.sort(key=lambda h: (h.get("score", 0), h.get("ts", "")), reverse=True)
+            # "What did we work on last week?" names a time, not a subject
+            # ("work" matches nothing): their latest exchanges answer it.
+            if not own and (not topic or _ASKS_WHEN_RE.search(question or "")):
+                for s in theirs:
+                    own.extend(memory.latest(s, room))
+                own.sort(key=lambda h: h.get("ts", ""), reverse=True)
+            own = [h for h in own if (h.get("user") or "").strip() not in visible][:room]
+        for h in own:
+            ctx.results.append(GroundingResult(
+                source="conversation", trust_tier="own_record",
+                content=(f"{ELSEWHERE_PREFIX} {channel_of(h.get('session_id', ''))} with this same person, on "
+                         f"{local_day(h.get('ts') or '')}, they said: \"{h.get('user', '')}\""
+                         f" — and you replied: \"{(h.get('reply') or '')[:300]}\""),
+                title="their other conversation", retrieved_at=h.get("ts", ""),
+                score=float(h.get("score", 0.0) or 0.0), query=topic))
+        top_k -= len(own)
+        elsewhere = _elsewhere(memory, session_id, topic, question, top_k=min(2, top_k)) if topic and top_k > 0 else []
+        elsewhere = [h for h in elsewhere if h.get("session_id") not in theirs]
         for h in elsewhere:
             # The rest of what they said: asked about Andy, "recite Jabberwockey"
             # doesn't name him, and left out she guessed which poem it was.
