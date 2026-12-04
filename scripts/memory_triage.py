@@ -65,7 +65,8 @@ KG_TEST_SOURCES = {"appraiser:task:1234", "manual:probe", "live_verify", "clear_
                    "proc_test", "cleanup"}
 # A person's channel: Discord DM or channel, or the web dashboard. Her own
 # heartbeat session and named test runs (sovereign_review, slim, ...) aren't.
-PERSON_SESSION_RE = re.compile(r"^(discord_dm_\d+|discord_channel_\d+|web_[0-9a-f]{8})$")
+# Real Discord ids are snowflakes (17-20 digits); tests use discord_channel_1.
+PERSON_SESSION_RE = re.compile(r"^(discord_dm_\d{15,}|discord_channel_\d{15,}|web_[0-9a-f]{8})$")
 KG_ANSWER_RE = re.compile(r"^[a-z_]+\|[a-z_]+\|util=")
 KG_SHORT_RE = re.compile(r"^[a-z0-9]{1,8}$")
 
@@ -154,8 +155,29 @@ def drill_lookups(real: set):
             yield p, "archive", f"searched for a drill's words ({str(hit)[:40]!r})"
 
 
+def samvega(real: set):
+    """Findings from test, probe and drill sessions, and empty ones. Her own
+    audits (heartbeat, cross-tier, sovereign review) and real people's stay."""
+    test = re.compile(r"^(smoke-test|cogtest|probe|preeval|simon|test|rel_test|corr_|ap_test|"
+                      r"newstest|debug|fl-|lm-|fu-|fact-|const-|g-|p2v2|ledger-|default$|"
+                      r"discord_(channel|dm)_\d{1,14}$|web_pr0n)")
+    for p in sorted((Path("/knowledge") / "samvega").glob("*.json")):
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            yield p, "archive", "unreadable"
+            continue
+        sid = rec.get("session_id") or ""
+        if test.match(sid):
+            yield p, "archive", "test or drill session"
+        elif not (rec.get("what_went_wrong") or rec.get("original_output_summary")):
+            yield p, "archive", "empty finding"
+        else:
+            yield p, "keep", "her own audit or a real session"
+
+
 LAYERS = {"checkpoints": checkpoints, "self_journal": self_journal,
-          "lite_history": lite_history, "palace": palace, "lookups": drill_lookups}
+          "lite_history": lite_history, "palace": palace, "lookups": drill_lookups, "samvega": samvega}
 
 
 def kg_rows(con):
