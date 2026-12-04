@@ -265,7 +265,7 @@ ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by
 # 8ebr.1: the world-state lines that are her body as felt fact. Minds and
 # Machine say what she is made of; on a casual turn the trim above has
 # already left only what belongs there.
-BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Wellness:")
+BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Changes", "Wellness:")
 
 
 def body_sense_lines(world_state: str) -> str:
@@ -1177,7 +1177,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             # as chat ("Wasn't it a 4090?") still has it (2026-11-30).
             _keep = ["Clock:", "User's local time", "Context:", "Machine:"]
             if os.environ.get("CASUAL_SOMATIC_ENABLED", "1").lower() in ("1", "true", "yes", "on"):
-                _keep.extend(["Body:", "Lifecycle:"])
+                _keep.extend(["Body:", "Lifecycle:", "Changes"])
             _trimmed = [l for l in world_state_block_content.splitlines() if l.strip().startswith(tuple(_keep))]
             world_state_block_content = "\n".join(_trimmed)
             logger.info("PromptBuilder: trimmed world-state to %s for personal intent '%s'", _keep, _ws_intent)

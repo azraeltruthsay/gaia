@@ -310,6 +310,16 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
         except Exception:
             pass
 
+    # What changed in her in the last hour (8ebr.2): restart, gear shift,
+    # standby. Without it she said "nothing has changed" just after a restart.
+    try:
+        from gaia_common.utils.body_changes import changes_line
+        _changes = changes_line()
+        if _changes:
+            lines.append(_changes)
+    except Exception:
+        logger.debug("changes line unavailable", exc_info=True)
+
     # Wellness — felt health, not telemetry (framing). She should sense "off" /
     # "unwell" when flagged, not parrot "Immune System: CRITICAL (Score 28.4) |
     # MRI: LintError...". Healthy = silent (don't narrate good health). Raw detail
@@ -411,5 +421,10 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
                      len(lines), len(tools), len(affordances))
     except Exception:
         logger.debug("[DEBUG] World state metrics unavailable")
+    # Over the cap, the recent-events block goes before the lines after it
+    # (8ebr): a plain cut would drop Minds, Machine and Self-knowledge, her body.
+    while len(lines) > max_lines and "Recent Events:" in lines:
+        _i = lines.index("Recent Events:")
+        del lines[_i:_i + 2]
     result = "\n".join(lines[:max_lines])
     return result

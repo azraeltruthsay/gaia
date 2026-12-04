@@ -52,3 +52,8 @@ def test_a_tier_name_is_not_shown_as_persona():
     text = "\n".join(m["content"] for m in _assemble_from_packet(pkt, kv_prefix_active=True)
                      if isinstance(m.get("content"), str))
     assert "Persona: prime" not in text
+
+
+def test_changes_line_reaches_the_compact_prompt():
+    out = body_sense_lines(WORLD + "\nChanges (last hour): I was restarted at 7:02 AM.")
+    assert "I was restarted at 7:02 AM" in out
