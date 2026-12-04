@@ -754,6 +754,7 @@ def deliberate(
     if final_response and not _DIRECTIVE_LINE_RE.sub("", final_response).strip():
         logger.info("Deliberation: answer was only notes to herself; falling back")
         final_response, fallback_used = "", True
+    final_response = strip_directives(final_response)
     final_response = _strip_leading_input_echo(final_response, user_input)
     final_response, _echo_dropped = _strip_scaffold_echo(
         final_response, _scaffold_text(messages[0].get("content", ""), _instructions), user_input)
@@ -845,6 +846,19 @@ def _flag(value) -> bool:
 
 
 _DIRECTIVE_LINE_RE = re.compile(r"^[ \t*_]*(?:THOUGHT_SEED|GOAL_SHIFT|ACTION:\s*NONE)\b[^\n]*\n?", re.M | re.I)
+# 8ebr.5: a note to herself in the middle of a line, "(THOUGHT_SEED:
+# immune_system_concern)" at the end of a reply, reached the person.
+_INLINE_DIRECTIVE_RE = re.compile(
+    r"[ \t]*(?:\((?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^)\n]*\)?|\b(?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^\n]*)", re.I)
+
+
+def strip_directives(text: str) -> str:
+    """The reply without her notes to herself, at a line start or inline."""
+    if not text:
+        return text
+    out = _DIRECTIVE_LINE_RE.sub("", text)
+    out = _INLINE_DIRECTIVE_RE.sub("", out)
+    return re.sub(r"[ \t]+\n", "\n", out).strip()
 _FAKE_RESULT_RE = re.compile(r"<tool_(?:result|response)>.*?(?:</tool_(?:result|response)>|$)", re.I | re.S)
 
 

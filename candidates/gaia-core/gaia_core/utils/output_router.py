@@ -401,6 +401,11 @@ def _parse_llm_output_into_packet(response_text: str, packet: CognitionPacket):
     else:
         # If no explicit RESPONSE, use the whole text, minus directives.
         clean_text = re.sub(r"^[ \t*_]*(THOUGHT_SEED:|GOAL_SHIFT:|EXECUTE:|RESPONSE:|<<<|>>>).*\n?", "", cleaned_response, flags=re.MULTILINE).strip()
+        try:   # inline notes too (8ebr.5); the seed was already saved above
+            from gaia_core.cognition.deliberation import strip_directives
+            clean_text = strip_directives(clean_text)
+        except Exception:
+            pass
         packet.response.candidate = clean_text
 
     # Strip fabricated tool-call syntax the model may produce
