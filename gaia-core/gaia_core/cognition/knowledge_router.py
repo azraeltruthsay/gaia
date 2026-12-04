@@ -1130,6 +1130,51 @@ def _askers_other_sessions(session_id: str, memory) -> List[str]:
     return out
 
 
+_MONTHS = ("january february march april may june july august september october "
+           "november december").split()
+_MONTH_RE = "|".join(m[:3] + r"[a-z]*" for m in _MONTHS)
+_DAY_RE = re.compile(rf"\b(?:({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b"
+                     rf"|(\d{{1,2}})(?:st|nd|rd|th)?\s+of\s+({_MONTH_RE})\b)", re.I)
+
+
+def _named_day(question: str) -> str:
+    """"MM-DD" for a day the question names ("November 23rd", "the 23rd of
+    November"), else ""."""
+    m = _DAY_RE.search(question or "")
+    if not m:
+        return ""
+    month, day = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+    idx = next((i for i, name in enumerate(_MONTHS) if name.startswith(month[:3].lower())), -1)
+    if idx < 0 or not 1 <= int(day) <= 31:
+        return ""
+    return f"{idx + 1:02d}-{int(day):02d}"
+
+
+def _recall_day(memory, session_id: str, day: str, visible: set, top_k: int) -> List[GroundingResult]:
+    """What was said on a named day, here and in the asker's other
+    conversations (8wom.5). Asked "what did we talk about on November 23rd?",
+    the topic was "November" and the record gave November's exchanges; she said
+    there was nothing for the 23rd. An empty list is the answer for a day with
+    nothing in the record."""
+    from gaia_common.utils.conversation_memory import ELSEWHERE_PREFIX, channel_of, local_day
+    found = []
+    for s in [session_id, *_askers_other_sessions(session_id, memory)]:
+        for h in memory.latest(s, 100000):
+            if local_day(h.get("ts") or "")[5:] == day and (h.get("user") or "").strip() not in visible:
+                found.append(h)
+    found.sort(key=lambda h: h.get("ts", ""), reverse=True)
+    out = []
+    for h in found[:top_k]:
+        where = ("" if h.get("session_id") == session_id else
+                 f"{ELSEWHERE_PREFIX} {channel_of(h.get('session_id', ''))} with this same person, ")
+        out.append(GroundingResult(
+            source="conversation", trust_tier="own_record",
+            content=(f"{where}On {local_day(h.get('ts') or '')}, they said: \"{h.get('user', '')}\""
+                     f" — and you replied: \"{(h.get('reply') or '')[:300]}\""),
+            title="conversation that day", retrieved_at=h.get("ts", ""), score=1.0, query=day))
+    return out
+
+
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
                         top_k: int = 3) -> GroundingContext:
@@ -1161,6 +1206,14 @@ def recall_conversation(session_id: str, question: str,
         visible = {(h.get("content") or "").strip() for h in (history or [])
                    if isinstance(h, dict) and h.get("role") == "user"}
         n = top_k + len(visible)
+        day = _named_day(question)
+        if day:
+            ctx.query = day
+            ctx.results.extend(_recall_day(memory, session_id, day, visible, top_k))
+            ctx.elapsed_ms = (time.time() - t0) * 1000
+            logger.info("KnowledgeRouter: conversation recall of day %s in %s → %d exchange(s)",
+                        day, session_id, len(ctx.results))
+            return ctx
         hits = memory.recall(session_id, topic, top_k=n) if topic else memory.latest(session_id, n)
         hits =[h for h in hits if (h.get("user") or "").strip() not in visible]
         # 8wom.6: their own past, wherever they said it. Asked in a new channel

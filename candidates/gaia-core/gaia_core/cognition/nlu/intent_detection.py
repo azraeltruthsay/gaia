@@ -1081,6 +1081,15 @@ _CONV_PAST_RE = re.compile(
     r"\b(we|i|you)\s+(talked|discussed|chatted|spoke|said|mentioned|told|covered|went over)\b"
     r"|\b(our|the|that)\s+(last|previous|earlier|past|other)\s+(conversation|chat|discussion|talk)s?\b",
     re.I)
+# 8wom.5: work done together is the record too: "What did you and I work on
+# together last week?" went to no recall and she said they'd done nothing.
+# Past or ongoing only; "what should we work on?" is planning, not recall.
+_CONV_WORKED_RE = re.compile(
+    r"\bdid\s+(?:we|you\s+and\s+(?:i|me)|i\s+and\s+you)\s+(?:\w+\s+){0,2}?"
+    r"(?:work|do|build|make|fix|finish|try|test)\b"
+    r"|\b(?:we|you\s+and\s+i)\s*(?:have|'ve)\s+been\s+(?:work|build|mak|do|test|fix)ing\b"
+    r"|\bhave\s+(?:we|you\s+and\s+i)\s+been\s+(?:work|build|mak|do|test|fix)ing\b"
+    r"|\b(?:we|you\s+and\s+i)\s+(?:worked|built|made|fixed|finished|tested)\b", re.I)
 _CONV_PROMPT_RE = re.compile(r"^\s*(do you\s+)?(remember|recall|remind me)\b", re.I)
 # 02m5: "Do you remember Andy from yesterday?" names someone or a time, and
 # "You spoke with him on the web chat" points at a conversation without asking.
@@ -1157,6 +1166,9 @@ def is_conversation_recall(text: str) -> bool:
     if not stripped or len(stripped) > 300:
         return False
     if _CONV_ASKED_RE.search(stripped) or mentions_a_conversation(stripped):
+        return True
+    if _CONV_WORKED_RE.search(stripped) and (stripped.endswith("?") or _CONV_PROMPT_RE.search(stripped)
+                                             or re.match(r"^\s*tell\s+me\s+about\b", stripped, re.I)):
         return True
     if _CONV_REMEMBER_RE.search(stripped) and (
             conversation_names(stripped) or _CONV_WHEN_RE.search(stripped)):

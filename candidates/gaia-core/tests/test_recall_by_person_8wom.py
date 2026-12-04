@@ -66,3 +66,34 @@ def test_a_discord_user_gets_their_own_dms(mem):
     tc.set_speaker("discord_channel_9", {"id": "discord:222222222222222222", "who": "Nick"})
     text = _contents(kr.recall_conversation("discord_channel_9", "What did we do before?"))
     assert "heist" in text and "gearbox" not in text
+
+
+@pytest.mark.parametrize("q,want", [
+    ("What did you and I work on together last week?", True),
+    ("What have we been working on lately?", True),
+    ("Tell me about the Dungeons and Dragons campaign we've been working on.", True),
+    ("What should we work on today?", False),
+    ("Can we build a birdhouse?", False),
+    ("What did you do last night?", False),
+])
+def test_work_done_together_is_recalled(q, want):
+    from gaia_core.cognition.nlu.intent_detection import is_conversation_recall
+    assert is_conversation_recall(q) is want
+
+
+@pytest.mark.parametrize("q,day", [
+    ("What did we talk about on November 23rd?", "11-23"),
+    ("Remember the 4th of Nov?", "11-04"),
+    ("What did we talk about in November?", ""),
+])
+def test_named_day(q, day):
+    assert kr._named_day(q) == day
+
+
+def test_a_named_day_brings_that_days_exchanges(mem):
+    mem.record_exchange(f"discord_dm_{OP}", "Name the new cat Biscuit", "Biscuit it is.",
+                        ts="2026-11-24T02:00:00+00:00")   # Nov 23 evening, Pacific
+    tc.set_speaker("web_0e000001", {"operator": True, "id": "session:web_0e000001", "who": "Azrael"})
+    text = _contents(kr.recall_conversation("web_0e000001", "What did we talk about on November 23rd?"))
+    assert "Biscuit" in text and "gearbox" not in text
+    assert _contents(kr.recall_conversation("web_0e000001", "What did we talk about on November 2nd?")) == ""
