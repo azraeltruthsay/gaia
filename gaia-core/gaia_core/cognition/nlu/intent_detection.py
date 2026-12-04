@@ -1159,6 +1159,27 @@ def names_in_context(text: str, history=None) -> List[str]:
     return []
 
 
+# 8wom.5: a question about her own past, which the primer answers. Core made up
+# "a long article about the Hundred Years' War" for October and "a voice
+# assistant using the sonar model" as her own project.
+_OWN_HISTORY_RE = re.compile(
+    r"\bwhat\s+(?:has\s+)?happen(?:ed|ing)\s+(?:with|to)\s+you\b"
+    r"|\b(?:changes?|happened)\b[^.?!]{0,30}\bto\s+you\b"
+    r"|\bhave\s+you\s+been\s+(?:working|building|doing|learning|making)\b[^.?!]{0,40}"
+    r"\b(?:own|lately|recently|these days)\b"
+    r"|\bprojects?\s+of\s+your\s+own\b"
+    r"|\byour\s+(?:own\s+)?(?:history|past|story|life so far|early days)\b"
+    r"|\bwhen\s+were\s+you\s+(?:born|made|created|first)\b", re.I)
+
+
+def is_own_history(text: str) -> bool:
+    """True for "What happened with you back in October?", "What big changes
+    have happened to you lately?", "Have you been working on any projects of
+    your own?". Not for her past with the asker (is_conversation_recall)."""
+    stripped = (text or "").strip()
+    return bool(stripped) and len(stripped) <= 300 and bool(_OWN_HISTORY_RE.search(stripped))
+
+
 def is_conversation_recall(text: str) -> bool:
     """True for "What did we talk about regarding X?", "Did I tell you about
     Y?", "Remind me what we discussed last time"."""

@@ -1175,6 +1175,41 @@ def _recall_day(memory, session_id: str, day: str, visible: set, top_k: int) -> 
     return out
 
 
+def recall_own_history(question: str, max_chars: int = 3500) -> GroundingContext:
+    """Her own past from the primer Azrael approved (8wom.5): the sections the
+    question points at. A month gets its section; "lately", "recently" or "the
+    last couple of months" the latest two; "who" the people; otherwise the
+    latest months. No primer, no results: she says she has no record."""
+    from gaia_core.memory.primer import primer_text
+    t0 = time.time()
+    ctx = GroundingContext(query=question, sources_queried=["history"])
+    text = primer_text()
+    sections = [s for s in re.split(r"(?m)^## ", text)[1:] if s.strip()]
+    if not sections:
+        return ctx
+    title = lambda s: s.split("\n", 1)[0].strip().lower()   # noqa: E731
+    months = [s for s in sections if any(m in title(s) for m in _MONTHS)]
+    q = (question or "").lower()
+    named = [s for s in months if any(m in q and m in title(s) for m in _MONTHS)]
+    if named:
+        picked = named
+    elif re.search(r"\bwho\b|\bpeople\b", q):
+        picked = [s for s in sections if "people" in title(s)]
+    else:
+        picked = months[-2:]
+    for s in picked:
+        body = s.strip()
+        ctx.results.append(GroundingResult(
+            source="history", trust_tier="own_record", content=f"From your history ({body[:max_chars]})",
+            title=f"your history: {title(s)}", score=1.0, query=question))
+        max_chars -= len(body)
+        if max_chars <= 200:
+            break
+    ctx.elapsed_ms = (time.time() - t0) * 1000
+    logger.info("KnowledgeRouter: own history %r → %d section(s)", question[:60], len(ctx.results))
+    return ctx
+
+
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
                         top_k: int = 3) -> GroundingContext:

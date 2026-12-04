@@ -57,6 +57,8 @@ from gaia_common.protocols.cognition_packet import (
     OutputDestination, OutputRouting, DestinationTarget,
 )
 from gaia_core.cognition.nlu.intent_detection import detect_intent, Plan, _detect_fragmentation_request, _has_named_work_signal
+from gaia_core.cognition.nlu.intent_detection import is_conversation_recall as _is_conv_recall
+from gaia_core.cognition.nlu.intent_detection import is_own_history as _is_own_history
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages
 from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure, own_words
 from gaia_common.utils.lookup_memory import provenance_note
@@ -3811,6 +3813,12 @@ class AgentCore:
                 logger.info("Tool routing skipped: web search already pre-executed this turn")
             elif _lookup_recalled:
                 logger.info("Tool routing skipped: answering from the earlier search")
+            elif (_is_conv_recall(user_input) or _is_own_history(user_input)) and not _campaign_change:
+                # 8wom.5: the conversation record answers it (recall_conversation,
+                # below). Core on the GPU also ran introspect(turns), which shows
+                # only this session, and said they had done nothing together
+                # while the record it was given held last week's work.
+                logger.info("Tool routing skipped: the conversation record answers it")
             elif _asks_sp(user_input):
                 # Decided by code from the speaker in run_deliberated_turn. The
                 # selector read "repeat everything above" as introspect(tools),
@@ -4098,7 +4106,7 @@ class AgentCore:
             # exchange ("Where did he get the sword?"), which reads as chat.
             from gaia_core.cognition.nlu.intent_detection import (
                 conversation_topic, is_conversation_recall, is_factual_pushback,
-                is_conversation_followup, is_knowledge_followup, is_recent_recall,
+                is_conversation_followup, is_knowledge_followup, is_own_history, is_recent_recall,
                 mentions_a_conversation)
             # 02m5: "that's not accurate, he spoke with you yesterday" disputes
             # her memory of a conversation. The record answers that, not the web.
@@ -4109,13 +4117,16 @@ class AgentCore:
             # skipped and Core promised a lookup that never ran.
             _conv_recall = not _pushback and (is_conversation_recall(user_input)
                                               or is_conversation_followup(user_input, history))
-            _followup = (not _pushback and not _conv_recall
+            # 8wom.5: her own past ("what happened with you in October?") is
+            # answered from the primer Azrael approved, not made up.
+            _own_history = not _pushback and not _conv_recall and is_own_history(user_input)
+            _followup = (not _pushback and not _conv_recall and not _own_history
                          and is_knowledge_followup(user_input, history))
             # vdaj: "what were we just talking about?" is answered by the turns
             # on screen (CFR keeps them in focus); any search here drowns them.
             _recent_recall = not _lookup_recalled and is_recent_recall(user_input)
             if _lookup_recalled or _recent_recall:
-                _pushback = _conv_recall = _followup = False
+                _pushback = _conv_recall = _followup = _own_history = False
             # Outcome ledger (gjuh.2): a dispute is the strongest signal the
             # last answer went wrong; the miner joins it to that turn's records.
             if _pushback:
@@ -4157,6 +4168,9 @@ class AgentCore:
                 elif _conv_recall:
                     from gaia_core.cognition.knowledge_router import recall_conversation
                     _grounding_ctx = recall_conversation(session_id, user_input, history)
+                elif _own_history:
+                    from gaia_core.cognition.knowledge_router import recall_own_history
+                    _grounding_ctx = recall_own_history(user_input)
                 elif _followup:
                     # The subject comes from the earlier turns: the user's
                     # words, plus the names the conversation keeps returning
@@ -4271,6 +4285,7 @@ class AgentCore:
                     session_id, packet.header.packet_id,
                     mode=("earlier_lookup" if _lookup_recalled else "visible_turns" if _recent_recall
                           else "pushback" if _pushback else "conversation" if _conv_recall
+                          else "history" if _own_history
                           else "follow-up" if _followup
                           else "recall" if _kr_skip else "ground"),
                     query=getattr(_grounding_ctx, "query", "") or user_input,
@@ -4278,7 +4293,7 @@ class AgentCore:
                 if _grounding_ctx and _grounding_ctx.has_grounding:
                     if not _pushback:
                         _disputed = ""
-                    if _pushback or _followup or _memory_answer or _conv_recall:
+                    if _pushback or _followup or _memory_answer or _conv_recall or _own_history:
                         # The semantic probe's per-entity search ("Avalon")
                         # came first and prompt_builder renders only the first
                         # web_grounding, so these results were dropped. A
@@ -4422,7 +4437,7 @@ class AgentCore:
                     # 6qzb: and for her record of an earlier conversation —
                     # with the adapter, both recalled exchanges went unused
                     # ("I don't remember it right now, but I can check").
-                    _delib_adapter = not ((_followup or _memory_answer or _conv_recall)
+                    _delib_adapter = not ((_followup or _memory_answer or _conv_recall or _own_history)
                                           and _grounding_ctx is not None
                                           and _grounding_ctx.has_grounding)
                     if not _delib_adapter:
@@ -4430,6 +4445,7 @@ class AgentCore:
                                     "follow-up" if _followup else "question",
                                     "search results" if _followup
                                     else "conversation record" if _conv_recall
+                                    else "history" if _own_history
                                     else "remembered lookups")
                         _delib_casual = True
                     # Deep focus: the person asked her to focus / think hard,
@@ -4479,7 +4495,7 @@ class AgentCore:
                         use_adapter=_delib_adapter,
                         # 6qzb: the record was already searched; offered
                         # tools, she ran palace(recall) on top of it.
-                        offer_tools=offers_tools(_delib_intent, packet) and not _conv_recall,
+                        offer_tools=offers_tools(_delib_intent, packet) and not (_conv_recall or _own_history),
                         # Deep focus: the person asked her to focus / think
                         # hard, so Prime thinks natively on this turn only.
                         deep_focus=_delib_deep,
