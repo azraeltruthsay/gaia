@@ -51,6 +51,7 @@ SENSES = {
     "minds": r"^Minds:",
     "machine": r"^Machine:",
     "lifecycle": r"^Lifecycle:",
+    "changes": r"^Changes",
     "wellness": r"^Wellness:",
     "inner_weather": r"Inner weather:",
     "self_knowledge": r"^Self-knowledge:",

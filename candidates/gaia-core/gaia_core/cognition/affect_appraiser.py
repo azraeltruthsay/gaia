@@ -143,7 +143,30 @@ def curiosity_topic(topic: str):
             return None
     except Exception:
         return None   # unsure: no curiosity rather than an injected one
-    return " ".join(topic.split())[:60]
+    # A topic is a thing in the world, a short phrase (8ebr.4): "and you re
+    # saying it leaves you slightly less than whole bec" became her inner
+    # weather. Words about the two people talking, or a whole sentence, aren't
+    # a topic; and it is never cut mid-word.
+    words = re.findall(r"[\w'-]+", topic)
+    if not words or len(words) > 10:
+        return None
+    low = [w.lower() for w in words]
+    if low[0] in _OPENS_A_CLAUSE or any(w in _FIRST_PERSON for w in low):
+        return None
+    out = ""
+    for w in " ".join(topic.split()).split(" "):
+        if len(out) + len(w) + (1 if out else 0) > 60:
+            break
+        out = f"{out} {w}" if out else w
+    return out.strip(" ,;:-") or None
+
+
+# What someone says about themselves, or a clause cut from the middle of a
+# sentence ("and you re saying…", "you working on"), is not a topic. A "you"
+# later in a question can be the topic ("Echo, who made you").
+_FIRST_PERSON = frozenset("i i'm im me my mine myself we we're us our ours".split())
+_OPENS_A_CLAUSE = frozenset("and but so or because as then you you're youre your u it it's "
+                            "that this they he she".split())
 
 
 def _set_curious(topic: str, weight: float, *, source: str) -> None:
