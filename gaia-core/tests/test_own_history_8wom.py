@@ -60,3 +60,19 @@ def test_lately_gets_the_latest_months(with_primer):
 def test_no_primer_no_results(tmp_path, monkeypatch):
     monkeypatch.setattr(primer, "PRIMER_PATH", str(tmp_path / "none.md"))
     assert kr.recall_own_history("What happened with you in October?").results == []
+
+
+def test_a_history_section_reaches_the_prompt_whole():
+    """8wom.7: cut to 200 characters, a month was its first sentence and Core
+    filled the rest with projects she never had."""
+    from gaia_common.protocols.cognition_packet import CognitionPacket, Content, DataField, Intent
+    from gaia_core.utils.prompt_builder import HISTORY_HEADER, build_from_packet
+    q = "Have you been working on any projects of your own lately?"
+    section = "From your history (November\n" + "You spent the month on recall. " * 12 + "LAST LINE OF THE MONTH.)"
+    pkt = CognitionPacket(content=Content(original_prompt=q), intent=Intent(user_intent="chat"))
+    pkt.content.data_fields.append(DataField(key="web_grounding", type="json", source="knowledge_router", value={
+        q[:50]: {"source": "knowledge_router:history", "results": [
+            {"title": "your history: november", "snippet": section, "url": "", "history": True,
+             "trust": "own_record"}]}}))
+    text = "\n".join(m["content"] for m in build_from_packet(pkt))
+    assert HISTORY_HEADER in text and "LAST LINE OF THE MONTH." in text

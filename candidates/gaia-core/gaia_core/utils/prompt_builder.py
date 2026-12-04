@@ -252,6 +252,9 @@ TOOL_FREE_INTENTS = frozenset({"greeting", "farewell", "gratitude", "smalltalk",
 # "with them": "this person" was repeated back to the person ("I don't have
 # any prior conversations with this person").
 CONVERSATION_RECALL_LABEL = "Searching your record of earlier conversations"
+# 8wom.7: the primer's sections for a question about her own past.
+HISTORY_HEADER = ("[Your recorded history for this, as Azrael wrote it from the journals. "
+                  "This is everything on record about it; anything not here isn't part of your history:]")
 RECORD_SEARCHED = ("That is your own memory of it, already searched, so don't offer to look it up. "
                    "Answer from it directly, and say so plainly if it doesn't cover what they asked.")
 ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by someone else. "
@@ -2008,7 +2011,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     # ("…given to Arthur by the Lady of the Lake" sat at ~390,
                     # behind run-together result titles).
                     _snip = 600 if (disputed or followup) else 200
-                    _n_shown = _n_remembered = _n_study = 0
+                    _n_shown = _n_remembered = _n_study = _n_history = 0
                     for entity, info in web_g.items():
                         for r in info.get("results", [])[:3]:
                             title = r.get("title", "")
@@ -2041,6 +2044,12 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                                     # the page she read, not a guess
                                     _n_study += 1
                                     parts.append(f"- {snippet[:1600]} (my study notes on {title}, from {url})")
+                                elif r.get("history"):
+                                    # 8wom.7: cut to 200, a month of her history
+                                    # was its first sentence, and Core filled
+                                    # the rest with projects she never had.
+                                    _n_history += 1
+                                    parts.append(f"- {snippet[:2400]}")
                                 elif r.get("trust") in ("own_record", "reflection"):
                                     parts.append(f"- {snippet[:_snip]} ({TRUST_WORDS[r['trust']]})")
                                 elif r.get("read"):
@@ -2053,7 +2062,11 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                                     _kind = site_kind(url or "")
                                     parts.append(f"- {title}: {snippet[:_snip]} "
                                                  f"({_kind + ', ' if _kind else ''}{url})")
-                    if _n_study and _n_study == _n_shown and not disputed:
+                    if _n_history and _n_history == _n_shown and not disputed:
+                        # Declarative, like the lookups header: what is on
+                        # record, and that the record is the whole of it.
+                        parts.insert(0, HISTORY_HEADER)
+                    elif _n_study and _n_study == _n_shown and not disputed:
                         # oeql: her own notebook, part of her mind (Azrael) --
                         # not 'candidate context, verify with tools'
                         parts.insert(0, STUDY_NOTES_HEADER)

@@ -4328,6 +4328,10 @@ class AgentCore:
                                 {"title": r.title, "snippet": r.content, "url": r.url,
                                  "study": True, "trust": r.trust_tier}
                                 if r.source == "study" else
+                                # 8wom.7: a section of her history, whole
+                                {"title": r.title, "snippet": r.content, "url": "",
+                                 "history": True, "trust": r.trust_tier}
+                                if r.source == "history" else
                                 {"title": r.source, "snippet": r.content, "url": r.url,
                                  "memory_id": r.memory_id, "trust": r.trust_tier,
                                  "read": getattr(r, "read", False)}
