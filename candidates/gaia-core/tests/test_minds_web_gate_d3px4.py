@@ -1,0 +1,25 @@
+"""d3px.4: the web gate reads both minds' reading where the embedding isn't sure."""
+
+import pytest
+
+from gaia_core.cognition import intent_shadow as s
+
+
+def minds(a, b, qa=0.97, qb=0.95):
+    return {"minds": 2, "readings": [{"mind": "core_gpu", "source": (a, qa)}, {"mind": "prime_cpu", "source": (b, qb)}]}
+
+
+def test_both_minds_sure_it_is_about_her_skips_the_web():
+    assert s.minds_say_no_web(minds("own", "own"), "How many minds or model tiers do you run on?")
+
+
+@pytest.mark.parametrize("m", [minds("own", "memory"), minds("own", "web"), minds("own", "own", 0.97, 0.7),
+                               {"minds": 1, "readings": [{"source": ("own", 0.99)}]}, None])
+def test_disagreement_doubt_or_one_mind_leaves_it_to_the_rest(m):
+    assert not s.minds_say_no_web(m, "How many minds do you run on?")
+
+
+@pytest.mark.parametrize("text", ["Try this www.LinkedIn.com/in/someone", "Didn't he get it from the lady in the lake?",
+                                  "No, I'm pretty sure it's Sydney.", "Who is the UK prime minister?"])
+def test_links_pushback_and_world_questions_keep_the_web(text):
+    assert not s.minds_say_no_web(minds("own", "own"), text)

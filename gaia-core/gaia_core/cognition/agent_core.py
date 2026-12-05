@@ -4262,6 +4262,13 @@ class AgentCore:
                                 _not_the_webs = True
                                 logger.info("KnowledgeRouter: no web — read as %s (rule=%s, sim=%s)",
                                             _reading["label"], _reading.get("rule"), _reading.get("embed_sim"))
+                            else:
+                                # d3px.4: both minds' reading, where the embedding's isn't sure.
+                                _minds = _intent_reading.wait_minds(timeout=1.0)
+                                if intent_shadow.minds_say_no_web(_minds, user_input or "", history):
+                                    _not_the_webs = True
+                                    logger.info("KnowledgeRouter: no web — both minds read source=%s",
+                                                _minds["readings"][0]["source"][0])
                     except Exception:
                         logger.debug("intent web check failed", exc_info=True)
                     # Her own heartbeat notes ("Investigate why the samvega

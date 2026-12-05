@@ -26,6 +26,7 @@ import collections
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import List, Optional
@@ -169,6 +170,41 @@ def web_not_needed(reading: Optional[dict], text: str) -> bool:
         return False
     from gaia_core.cognition.nlu.intent_detection import is_world_question, is_worked_problem
     return not (is_world_question(text or "") or is_worked_problem(text or ""))
+
+
+# d3px.4: the minds' own reading of the message (nlu/reading.py). Both read
+# a source other than the web, each at >= 0.9: held out by session on 847
+# labels, with the guards below, together with the embedding's gate it skips
+# 519 of 771 searches that weren't needed (the embedding alone 281) and none
+# of the 76 that were. The minds read the message alone, without the turn
+# before: a link, or a dispute of something she just said, isn't theirs to judge.
+MINDS_WEB_FLOOR = float(os.environ.get("INTENT_MINDS_WEB_FLOOR", "0.9"))
+_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|org|net|io|gov|edu)\b", re.I)
+_PUSHBACK_RE = re.compile(r"^\s*(?:no\b|nope|wasn'?t|didn'?t|isn'?t|aren'?t|doesn'?t|right,|actually|but\b|"
+                          r"are you sure|that'?s (?:wrong|not)|i'?m (?:pretty )?sure)", re.I)
+
+
+def minds_say_no_web(minds: Optional[dict], text: str, history: Optional[list] = None) -> bool:
+    """True when both minds read, confidently, a source other than the web."""
+    if not minds or minds.get("minds", 0) < 2:
+        return False
+    each = [r.get("source") for r in minds.get("readings") or []]
+    if len(each) < 2 or any(not x or x[0] == "web" or float(x[1]) < MINDS_WEB_FLOOR for x in each):
+        return False
+    if len({x[0] for x in each}) != 1:
+        return False
+    text = text or ""
+    if _LINK_RE.search(text) or _PUSHBACK_RE.search(text):
+        return False
+    from gaia_core.cognition.nlu.intent_detection import is_world_question, is_worked_problem
+    if is_world_question(text) or is_worked_problem(text):
+        return False
+    try:
+        if by_rules(text, history or []) in ("dispute", "followup", "fact", "lookup"):
+            return False
+    except Exception:
+        return False
+    return True
 
 
 # The other direction: a question about the world that the chitchat gate
