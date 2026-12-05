@@ -19,3 +19,18 @@ def test_a_pronoun_is_not_research():
     assert detect_research_intent("What do you know about me?") is None
     assert detect_research_intent("What do you know about yourself?") is None
     assert detect_research_intent("What do you know about Mount Rainier?") == "Mount Rainier"
+
+
+def test_who_else_from_a_stranger_is_answered_with_no_names():
+    from types import SimpleNamespace
+    from gaia_core.models import turn_context
+    from gaia_core.utils import prompt_builder as pb
+    pkt = SimpleNamespace(content=SimpleNamespace(original_prompt="Who else have you been talking with lately?"),
+                          header=SimpleNamespace(session_id="discord_dm_99999999999999999"))
+    turn_context.set_speaker("discord_dm_99999999999999999", {"id": "discord:99999999999999999"})
+    try:
+        assert pb.who_else_private_text(pkt) == pb.WHO_ELSE_PRIVATE
+        turn_context.set_speaker("discord_dm_99999999999999999", {"id": "discord:1", "operator": True})
+        assert pb.who_else_private_text(pkt) is None
+    finally:
+        turn_context._speakers.pop("discord_dm_99999999999999999", None)

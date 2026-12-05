@@ -281,6 +281,31 @@ def body_sense_lines(world_state: str) -> str:
     return "\n".join(lines)
 
 
+WHO_ELSE_LABEL = "Checking who else you have talked with"
+WHO_ELSE_PRIVATE = ("Your conversations with other people are private to them, so the record isn't "
+                    "opened for anyone but Azrael. No names came back. You do talk with other people; "
+                    "who they are and what you talk about is theirs to share.")
+
+
+def who_else_private_text(packet) -> Optional[str]:
+    """751u: "who else have you been talking with?" from anyone but Azrael.
+    Told in the prompt not to name anyone, she named people anyway, 3 of 3,
+    some made up ("Alex, Saffron"); answered like a lookup that returned no
+    names, there is nothing to repeat."""
+    try:
+        from gaia_common.utils.people import is_who_else
+        from gaia_core.models.turn_context import speaker_for
+        asked = getattr(packet.content, "original_prompt", "") or ""
+        if not is_who_else(asked):
+            return None
+        who = speaker_for(getattr(packet.header, "session_id", "") or "")
+        if who is None or who.get("operator"):
+            return None
+        return WHO_ELSE_PRIVATE
+    except Exception:
+        return None
+
+
 def conversation_recall_text(packet) -> Optional[str]:
     """6qzb: this turn's search of the conversation record, as text to answer
     from — the recalled exchanges, or a plain statement that there are none.
@@ -1383,6 +1408,10 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 break
     except Exception:
         logger.debug("Could not extract tool_result from packet.content.data_fields")
+    if not _routed_answer:
+        _private = who_else_private_text(packet)
+        if _private:
+            _routed_answer = (WHO_ELSE_LABEL, _private)
     if not _routed_answer:
         _recall_text = conversation_recall_text(packet)
         if _recall_text is not None:
