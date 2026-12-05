@@ -2818,6 +2818,15 @@ class AgentCore:
                     packet.intent.user_intent = _early_intent
                 except Exception:
                     logger.debug("early intent attach to packet failed", exc_info=True)
+            # d3px.5: the turn's one reading, for what reads the packet (the
+            # prompt builder, deliberation, the Observer). Stage 0 already
+            # waited for it; no further wait here.
+            try:
+                _m = _intent_reading.minds if _intent_reading is not None else None
+                if _m:
+                    packet.intent.reading = {k: _m.get(k) for k in ("act", "sources", "depth", "agreed", "minds")}
+            except Exception:
+                logger.debug("reading attach to packet failed", exc_info=True)
             if _stakes_result is not None:
                 try:
                     packet.content.data_fields.append(DataField(
@@ -7163,6 +7172,21 @@ class AgentCore:
                 return "I'm not confident in my answer to that. Let me be honest: I don't have reliable information about this topic. Could you provide more context, or would you like me to try a different approach?"
             return initial_response
 
+        # The results must answer the question before she's asked to answer
+        # from them. Told "the answer is in the reference data … cite the
+        # source URL", Core gave tungsten's boiling point as 59300 °C from a
+        # page about sintering, citing a URL no result had (2026-12-05).
+        # Asked of the results alone, no claim shown (pre_send_check).
+        try:
+            from gaia_core.cognition import finding_grounding as _fg
+            from gaia_core.cognition.pre_send_check import source_answers
+            _gen = _fg._core_generate(self.model_pool)
+            if _gen is not None and not source_answers(user_input, grounding_text, _gen):
+                self.logger.info("Epistemic grounding: the results don't answer it; her reply kept")
+                return initial_response
+        except Exception:
+            self.logger.debug("Epistemic grounding: answer check failed", exc_info=True)
+
         # Step 2: Regenerate with grounded context
         try:
             # Invalidate stale KV cache
@@ -7175,11 +7199,10 @@ class AgentCore:
             _trunc_ground = grounding_text[:800]
             grounded_messages = [
                 {"role": "system", "content":
-                    "You are GAIA. The answer to the user's question is in the "
-                    "reference data below. Read it and answer directly. "
-                    "Do NOT say 'I don't have access' — the data is right here. "
-                    "Be concise. Cite the source URL. Don't quote section "
-                    "labels verbatim; integrate naturally."},
+                    "You are GAIA. Answer the user's question from the reference "
+                    "data below. Be concise and name the source it came from. "
+                    "If the data doesn't give the answer, say so plainly. "
+                    "Don't quote section labels verbatim; integrate naturally."},
                 {"role": "user", "content":
                     f"Reference data:\n{_trunc_ground}\n\n"
                     f"Based on the data above, answer this: {user_input}"},
@@ -7199,6 +7222,13 @@ class AgentCore:
             content = _re.sub(r'\s*\b(?:user|assistant|system)\s*$', '', content,
                              flags=_re.IGNORECASE).strip()
 
+            # A source she names must be one the results had.
+            _cited = _re.findall(r"https?://[^\s)\]>,]+", content)
+            _unseen = [u.rstrip(".") for u in _cited if u.rstrip(".") not in grounding_text]
+            if _unseen:
+                self.logger.info("Epistemic grounding: regeneration cites %s, not in the results; her reply kept",
+                                 _unseen[0][:80])
+                return initial_response
             if content and len(content) > 10:
                 self.logger.info("Epistemic grounding: regenerated grounded response (%d chars)", len(content))
                 return content

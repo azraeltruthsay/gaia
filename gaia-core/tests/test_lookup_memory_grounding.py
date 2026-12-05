@@ -3,7 +3,7 @@ strong fresh memory without searching, revalidating on pushback — and the
 prompt cites where each remembered fact came from. 6afh: "strong" means
 confirmed for this question by an earlier answer that held up."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from gaia_core.cognition import knowledge_router as kr
 from gaia_core.cognition.knowledge_router import GroundingResult
@@ -352,3 +352,46 @@ def test_epistemic_grounding_does_not_web_search_questions_about_the_user():
                                                "Your favorite color is cerulean, I think.", "hedging_detected")
     rpc.assert_not_called()
     assert out == "Your favorite color is cerulean, I think."
+
+
+def _core_for_grounding():
+    from gaia_core.cognition.agent_core import AgentCore
+    import logging
+    core = object.__new__(AgentCore)
+    core.logger = logging.getLogger("test")
+    core.model_pool = MagicMock()
+    core.model_pool.get.return_value = None
+    return core
+
+
+_SINTERING = {"results": [{"title": "Tungsten - Wikipedia", "url": "https://en.wikipedia.org/wiki/Tungsten",
+                           "snippet": "Most materials based on tungsten are formed by sintering tungsten powder."}]}
+
+
+def test_epistemic_grounding_keeps_her_reply_when_the_results_dont_answer():
+    """2026-12-05: told 'the answer is in the reference data … cite the source
+    URL', Core gave 59300 °C from a page about sintering, with a made-up URL."""
+    from gaia_core.cognition import finding_grounding as fg, pre_send_check
+    from gaia_core.cognition.agent_core import AgentCore
+    core = _core_for_grounding()
+    with patch("gaia_core.utils.mcp_client.call_jsonrpc", return_value=_SINTERING), \
+            patch.object(fg, "_core_generate", return_value=lambda m: "no"), \
+            patch.object(pre_send_check, "source_answers", return_value=False):
+        out = AgentCore._ground_and_regenerate(core, "core", "What's the boiling point of tungsten?",
+                                               "I think it's around 5,500 °C.", "hedging_detected")
+    core.model_pool.forward_to_model.assert_not_called()
+    assert out == "I think it's around 5,500 °C."
+
+
+def test_epistemic_grounding_rejects_a_source_the_results_didnt_have():
+    from gaia_core.cognition import finding_grounding as fg, pre_send_check
+    from gaia_core.cognition.agent_core import AgentCore
+    core = _core_for_grounding()
+    core.model_pool.forward_to_model.return_value = {"choices": [{"message": {"content":
+        "It boils at 59300 °C (Source: https://www.periodicrushes.com/tungsten-boiling-point)."}}]}
+    with patch("gaia_core.utils.mcp_client.call_jsonrpc", return_value=_SINTERING), \
+            patch.object(fg, "_core_generate", return_value=lambda m: "yes"), \
+            patch.object(pre_send_check, "source_answers", return_value=True):
+        out = AgentCore._ground_and_regenerate(core, "core", "What's the boiling point of tungsten?",
+                                               "I think it's around 5,500 °C.", "hedging_detected")
+    assert out == "I think it's around 5,500 °C."
