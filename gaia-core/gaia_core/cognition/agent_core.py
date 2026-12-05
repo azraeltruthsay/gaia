@@ -4052,6 +4052,11 @@ class AgentCore:
             if not _kr_skip and is_relational(user_input or ""):
                 _kr_skip = True
                 logger.info("KnowledgeRouter: skipped — about them and her, not the world")
+            if not _kr_skip and _is_about_asker(user_input or ""):
+                # 751u: "What do you know about me?" grounded on a saved
+                # Wikipedia page for the pronoun "me".
+                _kr_skip = True
+                logger.info("KnowledgeRouter: skipped — a question about the asker")
             if not _kr_skip:
                 from gaia_core.cognition.nlu.intent_detection import is_creative_request
                 if is_creative_request(user_input or ""):
