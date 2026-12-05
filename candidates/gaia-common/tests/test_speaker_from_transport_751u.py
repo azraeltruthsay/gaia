@@ -67,3 +67,14 @@ def test_who_else_names_and_topics_for_azrael_only(tmp_path):
     assert "Can you explain" not in line                                 # no quotes
     other = who_else_line(asked, "discord_dm_99999999999999999", {"id": "discord:9"}, registry=r, memory=mem)
     assert "Sam" not in other and "private" in other
+
+
+def test_a_question_about_someone_she_knows_is_the_people_wings(tmp_path):
+    from gaia_common.utils.people import asks_about_known_person, people_answer
+    r = _reg(tmp_path)
+    assert asks_about_known_person("Who's Robin?", r)
+    assert asks_about_known_person("what do you know about robin", r)
+    assert not asks_about_known_person("Who's Robin Williams?", r)
+    assert not asks_about_known_person("Who is the mayor?", r)
+    assert not asks_about_known_person("What do you know about me?", r)
+    assert people_answer("Has anyone else been talking to you?", r)

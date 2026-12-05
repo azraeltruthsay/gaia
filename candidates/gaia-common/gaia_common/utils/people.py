@@ -772,3 +772,30 @@ def who_else_line(text: str, session_id: str = "", teller: Optional[Dict] = None
     except Exception:
         logger.debug("who_else_line failed", exc_info=True)
         return ""
+
+
+_ASKS_WHO_RE = re.compile(
+    r"^\s*(?:hey\s+|so\s+)?(?:who(?:'s|’s|\s+is|\s+was)|tell\s+me\s+about|what\s+do\s+you\s+know\s+about|"
+    r"do\s+you\s+(?:know|remember))\s+(.+?)\s*[?.!]*\s*$", re.I)
+
+
+def asks_about_known_person(text: str, registry: Optional["PeopleRegistry"] = None) -> bool:
+    """"Who's Andy?" when Andy is someone she knows by exactly that name: the
+    people wing answers it (751u). A palace lookup brought the web's Andys
+    (a film character, a mayor) ahead of him."""
+    m = _ASKS_WHO_RE.match(text or "")
+    if not m:
+        return False
+    asked = m.group(1).casefold().strip()
+    if asked in {"me", "you", "i", "him", "her", "them", "it", "that", "this", "us"}:
+        return False
+    try:
+        return any(asked == n.casefold() for p in (registry or PeopleRegistry()).everyone()
+                   for n in p.get("names", []) if n)
+    except Exception:
+        return False
+
+
+def people_answer(text: str, registry: Optional["PeopleRegistry"] = None) -> bool:
+    """The people wing's lines answer this, not a lookup (751u)."""
+    return is_who_else(text) or asks_about_known_person(text, registry)

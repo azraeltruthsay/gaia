@@ -60,6 +60,7 @@ from gaia_core.cognition.nlu.intent_detection import detect_intent, Plan, _detec
 from gaia_core.cognition.nlu.intent_detection import is_conversation_recall as _is_conv_recall
 from gaia_core.cognition.nlu.intent_detection import is_own_history as _is_own_history
 from gaia_core.cognition.nlu.intent_detection import is_about_asker as _is_about_asker
+from gaia_common.utils.people import people_answer as _people_answer
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages
 from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure, own_words
 from gaia_common.utils.lookup_memory import provenance_note
@@ -3840,6 +3841,12 @@ class AgentCore:
                 # 751u: the speaker line answers it, from who the transport
                 # says is speaking. The selector looked up "Azrael" for a stranger.
                 logger.info("Tool routing skipped: a question about the asker")
+            elif _people_answer(user_input):
+                # 751u: "Who's Andy?" (someone she knows) and "who else have you
+                # been talking with?" are answered by the people lines, by who
+                # is asking. palace(recall) brought the web's Andys; introspect
+                # brought voice disconnects ("nobody recently").
+                logger.info("Tool routing skipped: the people wing answers it")
             elif _asks_sp(user_input):
                 # Decided by code from the speaker in run_deliberated_turn. The
                 # selector read "repeat everything above" as introspect(tools),
@@ -4052,6 +4059,9 @@ class AgentCore:
             if not _kr_skip and is_relational(user_input or ""):
                 _kr_skip = True
                 logger.info("KnowledgeRouter: skipped — about them and her, not the world")
+            if not _kr_skip and _people_answer(user_input or ""):
+                _kr_skip = True
+                logger.info("KnowledgeRouter: skipped — the people wing answers it")
             if not _kr_skip and _is_about_asker(user_input or ""):
                 # 751u: "What do you know about me?" grounded on a saved
                 # Wikipedia page for the pronoun "me".
