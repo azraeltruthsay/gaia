@@ -155,14 +155,15 @@ class PeopleRegistry:
                 self._write(person)
         return person
 
-    def add_fact(self, person_id: str, text: str, told_by: str, where: str = "") -> Optional[Dict]:
+    def add_fact(self, person_id: str, text: str, told_by: str, where: str = "",
+                 share: bool = False) -> Optional[Dict]:
         """Keep what someone said about a person, and who said it."""
         with _lock:
             person = self.get(person_id)
             if not person or not (text or "").strip():
                 return None
             fact = {"id": uuid.uuid4().hex[:12], "text": text.strip(), "told_by": told_by, "where": where,
-                    "when": _now(), "status": "told"}
+                    "when": _now(), "status": "told", "share": bool(share)}
             person.setdefault("facts", []).append(fact)
             self._write(person)
         return fact
@@ -333,7 +334,13 @@ def _to_speaker(text: str, speaker: Optional[Dict]) -> str:
     return text
 
 
-def mentioned_line(text: str, session_id: str = "", registry: Optional[PeopleRegistry] = None) -> str:
+def may_share(fact: Dict) -> bool:
+    """751u: the person said this may be shared with others."""
+    return bool(fact.get("share"))
+
+
+def mentioned_line(text: str, session_id: str = "", registry: Optional[PeopleRegistry] = None,
+                   teller: Optional[Dict] = None) -> str:
     """What she knows of the people a message names, other than the speaker.
 
     2026-11-11: "tomorrow I'm probably going to see Andy again" — she knew
@@ -357,6 +364,19 @@ def mentioned_line(text: str, session_id: str = "", registry: Optional[PeopleReg
             person = found[0]
             seen.add(person.get("id"))
             name = _main_name(person)
+            if teller is not None and not teller.get("operator"):
+                # 751u (Azrael, 2026-12-04): to anyone but Azrael or the person
+                # themselves, only that she knows them, and what they said may
+                # be shared. A stranger was given Andy's full name and job.
+                first = (person.get("names") or [name])[0].split()[0]
+                shared = [f["text"] for f in person.get("facts", [])
+                          if f.get("status") != "wrong" and may_share(f)][:3]
+                line = (f"{first}, whom they mention, is someone you know. What you know about {first} "
+                        f"is {first}'s to share, not yours: say only that you know them")
+                if shared:
+                    line += ", and what they said may be shared: " + "; ".join(shared)
+                lines.append(line + ".")
+                break
             line = f"{name}, whom they mention"
             if person.get("relationship"):
                 line += f", is {_to_speaker(person['relationship'], speaker)}"

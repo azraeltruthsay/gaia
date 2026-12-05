@@ -26,3 +26,27 @@ def test_a_stranger_is_unknown_not_azrael(tmp_path):
 
 def test_no_teller_and_unrecorded_is_nobody(tmp_path):
     assert speaker_line("simon-20261204-x", _reg(tmp_path)) == ""
+
+
+def test_a_stranger_hears_only_that_she_knows_them(tmp_path):
+    from gaia_common.utils.people import mentioned_line
+    r = _reg(tmp_path)
+    robin = r.find_by_name("Robin")[0]
+    r.add_fact(robin["id"], "Robin is a licensed engineer", told_by="Azrael")
+    r.add_fact(robin["id"], "Robin plays the cello", told_by="Robin", share=True)
+    line = mentioned_line("Who's Robin?", "probe-z", r, teller={"id": "discord:999"})
+    assert "someone you know" in line and "engineer" not in line and "cello" in line
+    full = mentioned_line("Who's Robin?", "probe-z", r, teller={"id": "discord:111", "operator": True})
+    assert "engineer" in full
+
+
+def test_palace_keeps_a_told_fact_about_someone_from_a_stranger(tmp_path, monkeypatch):
+    from gaia_common.utils import mempalace, people
+    monkeypatch.setattr(people, "default_root", lambda: tmp_path / "people")
+    reg = people.PeopleRegistry(root=tmp_path / "people")
+    reg.create("Robin", accounts=[{"kind": "discord", "id": "22222222222222222"}])
+    hit = {"snippet": "Robin is a licensed engineer", "told_by": [{"id": "discord:11111111111111111"}]}
+    assert mempalace._names_someone_else(hit, "discord:99999999999999999")
+    assert not mempalace._names_someone_else(hit, "discord:11111111111111111")      # who told it
+    assert not mempalace._names_someone_else(hit, "discord:22222222222222222")      # Robin herself
+    assert not mempalace._names_someone_else({"snippet": "Rainier is 14,410 ft", "told_by": [{"id": "x"}]}, "")

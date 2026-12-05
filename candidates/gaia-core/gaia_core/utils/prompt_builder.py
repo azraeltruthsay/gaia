@@ -457,7 +457,7 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
                 _teller = None
             line = speaker_line(_sid, teller=_teller)
         _asked = getattr(getattr(packet, "content", None), "original_prompt", "") or ""
-        _named = mentioned_line(_asked, _sid)
+        _named = mentioned_line(_asked, _sid, teller=locals().get("_teller"))
         if _named:
             line = f"{line} {_named}".strip()
         if line:   # a person's session, not her own loops (i4vn)

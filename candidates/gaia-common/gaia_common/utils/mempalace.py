@@ -88,6 +88,28 @@ def _norm_name(name) -> str:
     return re.sub(r"[\s\-]+", "_", s)
 
 
+def _names_someone_else(hit: dict, asker: str) -> bool:
+    """751u: a told fact naming a person she knows is that person's, for
+    Azrael, the person and whoever told it; not for anyone else."""
+    if not hit.get("told_by"):
+        return False
+    tellers = {t.get("id") for t in hit.get("told_by") or [] if isinstance(t, dict)}
+    if asker and asker in tellers:
+        return False
+    try:
+        from gaia_common.utils.people import PeopleRegistry, person_for_teller
+        me = (person_for_teller(asker) or {}).get("id") if asker else None
+        text = str(hit.get("snippet") or "").lower()   # the title is "Told by <teller>"
+        for person in PeopleRegistry().everyone():
+            if person.get("id") == me:
+                continue
+            if any(re.search(rf"\b{re.escape(n.lower())}\b", text) for n in person.get("names", []) if n):
+                return True
+    except Exception:
+        return True   # unsure whose it is: kept back
+    return False
+
+
 class MemPalace:
     """Structured memory palace for GAIA — spatial memory with compression and KG."""
 
@@ -595,7 +617,7 @@ class MemPalace:
         try:
             lookups = [compact_lookup(h) for h in self.lookups.recall(
                 query, top_k=top_k, include_archive=include_archive, asker=asker,
-                touch=touch)] if include_lookups else []
+                touch=touch) if asker_operator or not _names_someone_else(h, asker)] if include_lookups else []
         except Exception as e:
             logger.warning("MemPalace: lookup recall failed for %r: %s", query[:80], e)
             lookups = []
