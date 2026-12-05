@@ -2104,8 +2104,21 @@ class AgentCore:
             # this chat/greeting/identity/time/status/recitation, skip the
             # probe entirely. This makes the previously-broken skip-set check
             # actually fire (see aba).
+            # d3px.5: the turn's one reading decides; the embed label only
+            # when the minds haven't read it in time.
             _stage0_skip_for_intent = False
-            if _early_intent in ("chat", "greeting", "identity", "time", "status", "recitation"):
+            _s0_minds = None
+            try:
+                if _intent_reading is not None:
+                    from gaia_core.cognition import intent_shadow as _is0
+                    _s0_minds = _is0.minds_say_no_lookup(_intent_reading.wait_minds(timeout=1.2))
+            except Exception:
+                logger.debug("Stage 0 minds reading failed", exc_info=True)
+            if _s0_minds is not None:
+                _stage0_skip_for_intent = _s0_minds
+                if _s0_minds:
+                    logger.info("Stage 0 Grounding skipped: both minds read a source that needs no lookup")
+            elif _early_intent in ("chat", "greeting", "identity", "time", "status", "recitation"):
                 _stage0_skip_for_intent = True
                 logger.info(
                     "Stage 0 Grounding skipped: early intent estimate '%s' is conversational",

@@ -223,6 +223,26 @@ def minds_say_look_up(minds: Optional[dict]) -> bool:
                                   for x in each)
 
 
+# d3px.5, Stage 0 grounding (the early KG/vector/web probe): skipped when
+# both minds read the same source that needs no lookup, each at >= 0.9.
+# Held out on 847 labels: 425 skipped, 6 of 161 that needed a lookup (the
+# KnowledgeRouter still grounds later). The embed label it replaces skipped
+# 102, 25 of them wrongly.
+MINDS_STAGE0_FLOOR = float(os.environ.get("INTENT_MINDS_STAGE0_FLOOR", "0.9"))
+
+
+def minds_say_no_lookup(minds: Optional[dict]) -> Optional[bool]:
+    """Whether both minds read, confidently, a source that needs no lookup.
+    None when there is no two-mind reading to go by."""
+    if not minds or minds.get("minds", 0) < 2:
+        return None
+    each = [r.get("source") for r in minds.get("readings") or []]
+    if len(each) < 2 or any(not x for x in each):
+        return None
+    return (len({x[0] for x in each}) == 1 and each[0][0] not in _LOOKUP_SOURCES
+            and all(float(x[1]) >= MINDS_STAGE0_FLOOR for x in each))
+
+
 # The other direction: a question about the world that the chitchat gate
 # would leave ungrounded ("What is the boiling point of water at sea
 # level?" read as chat by intent, as fact here at 0.42). Fact/lookup

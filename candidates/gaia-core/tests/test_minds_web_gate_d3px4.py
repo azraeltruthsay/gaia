@@ -30,3 +30,12 @@ def test_both_minds_reading_a_lookup_rescues_it_from_the_chitchat_skip():
     assert not s.minds_say_look_up(minds("web", "own"))
     assert not s.minds_say_look_up(minds("web", "web", 0.9, 0.6))
     assert not s.minds_say_look_up(None)
+
+
+def test_stage0_skips_when_both_minds_read_no_lookup():
+    assert s.minds_say_no_lookup(minds("own", "own")) is True
+    assert s.minds_say_no_lookup(minds("own", "memory")) is False
+    assert s.minds_say_no_lookup(minds("web", "web")) is False
+    assert s.minds_say_no_lookup(minds("own", "own", 0.95, 0.7)) is False
+    assert s.minds_say_no_lookup({"minds": 1, "readings": [{"source": ("own", 0.99)}]}) is None
+    assert s.minds_say_no_lookup(None) is None
