@@ -727,8 +727,9 @@ def who_else_line(text: str, session_id: str = "", teller: Optional[Dict] = None
     if teller is None or not is_who_else(text):
         return ""
     if not teller.get("operator"):
-        return ("Who else you talk with is private to them: say you talk with other people too, "
-                "and that who they are and what you talk about is theirs to share, not yours.")
+        return ("Who else you talk with is private to them. Say you talk with other people too, "
+                "and that who they are and what you talk about is theirs to share, not yours. "
+                "Name no one, not even to give an example.")
     try:
         from gaia_common.utils.conversation_memory import ConversationMemory, local_day, recorded
         memory = memory or ConversationMemory()
