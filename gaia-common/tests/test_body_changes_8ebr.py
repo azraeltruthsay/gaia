@@ -59,3 +59,12 @@ def test_place_names_spell_out_the_state():
     assert place_names("Richland, WA") == "Richland, WA (Richland, Washington)"
     assert place_names("Paris") == "Paris"
     assert place_names("") == ""
+
+
+def test_world_detail_says_the_time_in_words():
+    """A bare epoch was read as 2025-03-29T14:23:31Z (2026-12-05)."""
+    import time as _t
+    from gaia_common.utils.world_state import world_state_detail
+    d = world_state_detail()
+    assert d["clock_utc"] == _t.strftime("%Y-%m-%d %H:%M:%S UTC", _t.gmtime(d["ts"]))
+    assert any(k.startswith("user_local_time") for k in d)

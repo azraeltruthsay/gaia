@@ -186,10 +186,30 @@ def doctor_concerns(limit: int = 3) -> List[str]:
     return out
 
 
+def _readable_times(ts: int) -> Dict[str, str]:
+    """The clock as words, UTC and the user's local time. A bare epoch in
+    introspect(world) was read as 2025-03-29T14:23:31Z (2026-12-05)."""
+    out = {"clock_utc": time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(ts))}
+    try:
+        tz = (os.environ.get("GAIA_USER_TZ") or "").strip()
+        if tz:
+            from zoneinfo import ZoneInfo
+            import datetime as _dt
+            out[f"user_local_time ({tz})"] = _dt.datetime.fromtimestamp(ts, tz=ZoneInfo(tz)).strftime(
+                '%Y-%m-%d %H:%M:%S %Z (UTC%z), %A')
+        else:
+            out["user_local_time"] = time.strftime('%Y-%m-%d %H:%M:%S %Z (UTC%z), %A', time.localtime(ts))
+    except Exception:
+        pass
+    return out
+
+
 def world_state_detail() -> Dict:
     """Return a fuller snapshot for on-demand inspection (via MCP)."""
+    _ts = int(time.time())
     return {
-        "ts": int(time.time()),
+        **_readable_times(_ts),
+        "ts": _ts,
         "uptime_s": int(_uptime_seconds()),
         "load": _load_avg(),
         "mem": _mem_summary(),
