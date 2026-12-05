@@ -54,3 +54,15 @@ def test_social_mode_follows_the_reading():
     assert talk_by_reading(_pkt(["talk"], 0.99, minds_n=1)) is None
     from types import SimpleNamespace
     assert talk_by_reading(SimpleNamespace(intent=SimpleNamespace(reading=None))) is None
+
+
+def _both(act, src, q=0.95):
+    return {"minds": 2, "readings": [{"act": (act, q), "source": (src, q)}, {"act": (act, q), "source": (src, q)}]}
+
+
+def test_selector_skipped_only_for_confident_conversation():
+    assert s.minds_say_just_talk(_both("talk", "own")) is True
+    assert s.minds_say_just_talk(_both("talk", "live")) is False      # "go take a nap"
+    assert s.minds_say_just_talk(_both("answer", "own")) is False
+    assert s.minds_say_just_talk(_both("talk", "own", 0.85)) is False
+    assert s.minds_say_just_talk(None) is None

@@ -3797,7 +3797,8 @@ class AgentCore:
                 # and the tool list became the reply (Simon Says, 2026-12-03).
                 logger.info("Tool routing skipped: a request for her system prompt")
             elif (_campaign_change or self._should_use_tool_routing(plan, user_input)
-                  or (_decide_turn := self._decide_every_turn(plan, user_input))):
+                  or (_decide_turn := self._decide_every_turn(
+                      plan, user_input, _intent_reading.minds if _intent_reading is not None else None))):
                 # A change to a campaign entry, asked in "chat" intent, got a
                 # prompt with no tools and she copied her last reply (2026-11-17).
                 # aidw.1: _decide_turn = no keyword fired; her selector decides
@@ -11758,7 +11759,7 @@ Start your response with the first line of the file."""
         except Exception:
             logger.debug("Selector example not recorded", exc_info=True)
 
-    def _decide_every_turn(self, plan: Plan, user_input: str) -> bool:
+    def _decide_every_turn(self, plan: Plan, user_input: str, minds: Optional[dict] = None) -> bool:
         """aidw.1 (GROUNDED_SPEECH.md, part A): with no keyword to go on, her
         selector still decides whether answering needs a lookup, on every turn
         that isn't social. "What's in your Operational wing?" matched no
@@ -11774,10 +11775,17 @@ Start your response with the first line of the file."""
         text = asking_text(user_input or "").strip()
         if not text:
             return False
-        from gaia_core.utils.prompt_builder import TOOL_FREE_INTENTS, is_social_turn
-        intent = (getattr(plan, "intent", "") or "").lower()
-        if intent in TOOL_FREE_INTENTS or is_social_turn(intent, text):
+        # d3px.5: the turn's one reading decides; the label only without it.
+        from gaia_core.cognition.intent_shadow import minds_say_just_talk
+        _talk = minds_say_just_talk(minds)
+        if _talk:
+            logger.info("Tool routing: no selector — both minds read conversation, nothing to look up")
             return False
+        if _talk is None:
+            from gaia_core.utils.prompt_builder import TOOL_FREE_INTENTS, is_social_turn
+            intent = (getattr(plan, "intent", "") or "").lower()
+            if intent in TOOL_FREE_INTENTS or is_social_turn(intent, text):
+                return False
         # The selector runs on Core: ~0.6 s on the GPU, 7-13 s on the CPU
         # (measured 2026-11-21). Off the GPU, the keyword gate decides as before.
         return _core_on_gpu()

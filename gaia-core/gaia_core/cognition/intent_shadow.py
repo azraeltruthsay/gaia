@@ -243,6 +243,27 @@ def minds_say_no_lookup(minds: Optional[dict]) -> Optional[bool]:
             and all(float(x[1]) >= MINDS_STAGE0_FLOOR for x in each))
 
 
+# d3px.5, her tool selector (aidw.1, a Core call on every non-social turn):
+# not run when both minds read conversation (act=talk) from a source that
+# needs no lookup or tool, each at >= 0.9. Held out on 847 labels: 198 skipped,
+# none of the 256 that needed a tool or lookup. The label it replaces skipped
+# 71, 11 wrongly (the time, the news, "go take a nap").
+MINDS_TALK_FLOOR = float(os.environ.get("INTENT_MINDS_SELECTOR_FLOOR", "0.9"))
+_TOOL_SOURCES = frozenset({"live", "web", "memory"})
+
+
+def minds_say_just_talk(minds: Optional[dict]) -> Optional[bool]:
+    """Whether both minds read, confidently, conversation needing no lookup or
+    tool. None without a two-mind reading."""
+    if not minds or minds.get("minds", 0) < 2:
+        return None
+    rs = minds.get("readings") or []
+    if len(rs) < 2 or any(not r.get("act") or not r.get("source") for r in rs):
+        return None
+    return all(r["act"][0] == "talk" and float(r["act"][1]) >= MINDS_TALK_FLOOR
+               and r["source"][0] not in _TOOL_SOURCES and float(r["source"][1]) >= MINDS_TALK_FLOOR for r in rs)
+
+
 # The other direction: a question about the world that the chitchat gate
 # would leave ungrounded ("What is the boiling point of water at sea
 # level?" read as chat by intent, as fact here at 0.42). Fact/lookup
