@@ -800,3 +800,32 @@ def asks_about_known_person(text: str, registry: Optional["PeopleRegistry"] = No
 def people_answer(text: str, registry: Optional["PeopleRegistry"] = None) -> bool:
     """The people wing's lines answer this, not a lookup (751u)."""
     return is_who_else(text) or asks_about_known_person(text, registry)
+
+
+def about_person_text(person: Dict, memory=None) -> str:
+    """zal8: what her record holds about the person asking, for "what do you
+    know about me?". Theirs, so all of it: names, how she knows them, what
+    they told her, and what their own conversations were about."""
+    name = _main_name(person)
+    others = [n for n in person.get("names", []) if n != name]
+    parts = [f"{name}" + (f" (also {', '.join(others)})" if others else "")
+             + (f": {person['relationship'].rstrip('.')}" if person.get("relationship") else "") + "."]
+    facts = [f["text"].rstrip(".") for f in person.get("facts", []) if f.get("status") != "wrong"][:8]
+    if facts:
+        parts.append("What they've told you: " + "; ".join(facts) + ".")
+    if CREATOR.casefold() not in (n.casefold() for n in person.get("names", [])):
+        try:
+            from gaia_common.utils.conversation_memory import ConversationMemory, local_day
+            memory = memory or ConversationMemory()
+            sids = {a.get("id") for a in person.get("accounts", []) if a.get("kind") == "session"}
+            sids |= {f"discord_dm_{a.get('id')}" for a in person.get("accounts", []) if a.get("kind") == "discord"}
+            recs = [r for s in sids if s for r in memory._read(memory._path(s))]
+            if recs:
+                everyone_named = {w for n in person.get("names", []) for w in n.casefold().split()}
+                topics = _topics([str(r.get("user") or "") for r in recs], everyone_named, n=6)
+                last = max(str(r.get("ts") or "") for r in recs)
+                parts.append(f"You've talked {len(recs)} time(s), last on {local_day(last)}"
+                             + (f", about {', '.join(topics)}" if topics else "") + ".")
+        except Exception:
+            logger.debug("about_person_text: conversations unread", exc_info=True)
+    return " ".join(parts)

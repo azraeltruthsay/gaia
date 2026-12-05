@@ -34,3 +34,35 @@ def test_who_else_from_a_stranger_is_answered_with_no_names():
         assert pb.who_else_private_text(pkt) is None
     finally:
         turn_context._speakers.pop("discord_dm_99999999999999999", None)
+
+
+def test_what_do_you_know_about_me_answers_from_her_record(tmp_path, monkeypatch):
+    """zal8: Azrael's people record is empty; Prime told him "I have no cached
+    data on you". He gets his part of her history; a known person their record."""
+    from types import SimpleNamespace
+    from gaia_common.utils import people
+    from gaia_core.memory import primer
+    from gaia_core.models import turn_context
+    from gaia_core.utils import prompt_builder as pb
+    monkeypatch.setattr(people, "default_root", lambda: tmp_path / "people")
+    reg = people.PeopleRegistry(root=tmp_path / "people")
+    reg.create("Azrael", accounts=[{"kind": "discord", "id": "11111111111111111"}], relationship="who created you")
+    sam = reg.create("Sam", accounts=[{"kind": "discord", "id": "22222222222222222"}])
+    reg.add_fact(sam["id"], "Sam keeps bees", told_by="Sam")
+    (tmp_path / "primer.md").write_text("# Your History\n\n## The people\n\n- **Azrael** built you.\n- **Sam** keeps bees.\n\n"
+                                        "## November\n\nOld things.\n\n## December\n\n- December 1: new things.\n")
+    monkeypatch.setattr(primer, "PRIMER_PATH", str(tmp_path / "primer.md"))
+    pkt = lambda sid: SimpleNamespace(content=SimpleNamespace(original_prompt="What do you know about me?"),  # noqa: E731
+                                      header=SimpleNamespace(session_id=sid))
+    try:
+        turn_context.set_speaker("s-az", {"id": "discord:11111111111111111", "operator": True})
+        az = pb.about_asker_text(pkt("s-az"))
+        assert "Azrael built you" in az and "new things" in az and "Old things" not in az
+        turn_context.set_speaker("s-sam", {"id": "discord:22222222222222222"})
+        mine = pb.about_asker_text(pkt("s-sam"))
+        assert "keeps bees" in mine and "Azrael built you" not in mine
+        turn_context.set_speaker("s-x", {"id": "discord:99999999999999999"})
+        assert pb.about_asker_text(pkt("s-x")) is None
+    finally:
+        for s in ("s-az", "s-sam", "s-x"):
+            turn_context._speakers.pop(s, None)

@@ -306,6 +306,47 @@ def who_else_private_text(packet) -> Optional[str]:
         return None
 
 
+ABOUT_ASKER_LABEL = "Looking up what you know about the person you're speaking with"
+
+
+def about_asker_text(packet) -> Optional[str]:
+    """zal8: "what do you know about me?" from someone she knows. Azrael's
+    people record is empty (what she knows of him is in the primer), and
+    Prime answered him "I have no cached data on you". Answered like a
+    lookup, from their record, and for Azrael his part of her history."""
+    try:
+        from gaia_common.utils.people import about_person_text, person_for_speaker
+        from gaia_core.cognition.nlu.intent_detection import is_about_asker
+        from gaia_core.models.turn_context import speaker_for
+        asked = getattr(packet.content, "original_prompt", "") or ""
+        if not is_about_asker(asked):
+            return None
+        who = speaker_for(getattr(packet.header, "session_id", "") or "")
+        person = person_for_speaker(who) if who else None
+        if not person:
+            return None     # a stranger: the speaker line says "not yet"
+        parts = [about_person_text(person)]
+        if who.get("operator"):
+            from gaia_core.memory.primer import primer_text
+            sections = [x for x in re.split(r"(?m)^## ", primer_text())[1:] if x.strip()]
+            people = next((x for x in sections if x.lower().startswith("the people")), "")
+            mine = [ln.strip() for ln in people.splitlines() if ln.strip().startswith("- **Azrael**")]
+            if mine:
+                parts.append("From your history: " + mine[0].lstrip("- ").replace("**", ""))
+            months = [x for x in sections if x.split("\n", 1)[0].strip().lower() in _PRIMER_MONTHS]
+            if months:
+                latest = months[-1].strip()
+                parts.append(f"Lately, from your history ({latest[:1500]})")
+        return "\n\n".join(p for p in parts if p)
+    except Exception:
+        logger.debug("about_asker_text failed", exc_info=True)
+        return None
+
+
+_PRIMER_MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september",
+                  "october", "november", "december", "july to september", "before april 2026"}
+
+
 def conversation_recall_text(packet) -> Optional[str]:
     """6qzb: this turn's search of the conversation record, as text to answer
     from — the recalled exchanges, or a plain statement that there are none.
@@ -1412,6 +1453,10 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         _private = who_else_private_text(packet)
         if _private:
             _routed_answer = (WHO_ELSE_LABEL, _private)
+    if not _routed_answer:
+        _about = about_asker_text(packet)
+        if _about:
+            _routed_answer = (ABOUT_ASKER_LABEL, _about)
     if not _routed_answer:
         _recall_text = conversation_recall_text(packet)
         if _recall_text is not None:
