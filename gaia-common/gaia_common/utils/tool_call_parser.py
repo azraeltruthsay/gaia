@@ -475,7 +475,16 @@ TOOL_ANSWER_SYSTEM = (
     "error-report URLs, web forms, support emails, "
     "ticket-filing instructions, or technical-team "
     "contact info — none of those exist. The error is "
-    "logged internally already."
+    "logged internally already.\n"
+    # 2026-12-05, A/B on the live engine, a search that didn't hold the
+    # answer: without this, 4/5 replies gave a number "according to
+    # Wikipedia" the page didn't have, 1/5 "let me try another query"; with
+    # it, 4/5 said the search didn't have it and gave hers as her own.
+    # Results that held the answer: 5/5 either way.
+    "- If it returned something, but not what was asked: say it didn't have "
+    "the answer. If you know the answer yourself, give it in this same reply "
+    "and say it's from your own knowledge. This reply is your whole answer: "
+    "don't say you'll look, check or come back."
 )
 
 
