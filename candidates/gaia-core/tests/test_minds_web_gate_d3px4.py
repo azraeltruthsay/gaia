@@ -66,3 +66,9 @@ def test_selector_skipped_only_for_confident_conversation():
     assert s.minds_say_just_talk(_both("answer", "own")) is False
     assert s.minds_say_just_talk(_both("talk", "own", 0.85)) is False
     assert s.minds_say_just_talk(None) is None
+
+
+def test_router_skip_uses_its_own_floor():
+    m = minds("own", "own", 0.85, 0.85)
+    assert s.minds_say_no_lookup(m) is False                                  # Stage 0: 0.9
+    assert s.minds_say_no_lookup(m, floor=s.MINDS_ROUTER_FLOOR) is True        # router: 0.8

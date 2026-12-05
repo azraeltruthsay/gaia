@@ -231,7 +231,7 @@ def minds_say_look_up(minds: Optional[dict]) -> bool:
 MINDS_STAGE0_FLOOR = float(os.environ.get("INTENT_MINDS_STAGE0_FLOOR", "0.9"))
 
 
-def minds_say_no_lookup(minds: Optional[dict]) -> Optional[bool]:
+def minds_say_no_lookup(minds: Optional[dict], floor: Optional[float] = None) -> Optional[bool]:
     """Whether both minds read, confidently, a source that needs no lookup.
     None when there is no two-mind reading to go by."""
     if not minds or minds.get("minds", 0) < 2:
@@ -240,7 +240,14 @@ def minds_say_no_lookup(minds: Optional[dict]) -> Optional[bool]:
     if len(each) < 2 or any(not x for x in each):
         return None
     return (len({x[0] for x in each}) == 1 and each[0][0] not in _LOOKUP_SOURCES
-            and all(float(x[1]) >= MINDS_STAGE0_FLOOR for x in each))
+            and all(float(x[1]) >= (MINDS_STAGE0_FLOOR if floor is None else floor) for x in each))
+
+
+# d3px.5, the KnowledgeRouter's skip: both minds read the same source needing
+# no lookup, each at >= 0.8. With the world-question rule after it, held out
+# on 847 labels: 452 skipped, 7 of the 161 needing a lookup; the label with
+# every rescue skipped 460, 26 of them wrongly.
+MINDS_ROUTER_FLOOR = float(os.environ.get("INTENT_MINDS_ROUTER_FLOOR", "0.8"))
 
 
 # d3px.5, her tool selector (aidw.1, a Core call on every non-social turn):

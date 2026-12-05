@@ -4035,6 +4035,15 @@ class AgentCore:
                     "how are things", "how do you feel", "how you feeling",
                     "how's it going", "hows it going", "how goes it",
                 ))
+                # d3px.5: the turn's one reading decides; the label only without it.
+                try:
+                    if _intent_reading is not None:
+                        _kr_minds = intent_shadow.minds_say_no_lookup(
+                            _intent_reading.wait_minds(timeout=1.0), floor=intent_shadow.MINDS_ROUTER_FLOOR)
+                        if _kr_minds is not None:
+                            _is_personal = _kr_minds
+                except Exception:
+                    logger.debug("KnowledgeRouter minds reading failed", exc_info=True)
                 if _is_personal:
                     from gaia_core.cognition.nlu.intent_detection import is_world_question, is_worked_problem
                     if is_world_question(user_input or "") or is_worked_problem(user_input or ""):
