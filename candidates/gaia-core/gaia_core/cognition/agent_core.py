@@ -4105,6 +4105,12 @@ class AgentCore:
                             _is_personal = False
                             logger.info("KnowledgeRouter: chat by intent, but read as %s (sim=%s): grounding",
                                         _reading["label"], _reading.get("embed_sim"))
+                        else:
+                            _minds = _intent_reading.wait_minds(timeout=1.0)
+                            if intent_shadow.minds_say_look_up(_minds):
+                                _is_personal = False
+                                logger.info("KnowledgeRouter: chat by intent, but both minds read source=%s: grounding",
+                                            "/".join(r["source"][0] for r in _minds["readings"]))
                     except Exception:
                         logger.debug("intent world check failed", exc_info=True)
                 if _is_personal:

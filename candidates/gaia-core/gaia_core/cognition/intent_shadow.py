@@ -207,6 +207,22 @@ def minds_say_no_web(minds: Optional[dict], text: str, history: Optional[list] =
     return True
 
 
+# d3px.4, the chitchat gate's rescue: both minds read a lookup source (web
+# or her memory) at >= 0.8. Held out by session on 847 labels: 108 rescues,
+# 101 of them needing a lookup; the embedding's rescue finds 32 of those 161.
+MINDS_LOOKUP_FLOOR = float(os.environ.get("INTENT_MINDS_LOOKUP_FLOOR", "0.8"))
+_LOOKUP_SOURCES = frozenset({"web", "memory"})
+
+
+def minds_say_look_up(minds: Optional[dict]) -> bool:
+    """True when both minds read, confidently, that the answer is looked up."""
+    if not minds or minds.get("minds", 0) < 2:
+        return False
+    each = [r.get("source") for r in minds.get("readings") or []]
+    return len(each) >= 2 and all(x and x[0] in _LOOKUP_SOURCES and float(x[1]) >= MINDS_LOOKUP_FLOOR
+                                  for x in each)
+
+
 # The other direction: a question about the world that the chitchat gate
 # would leave ungrounded ("What is the boiling point of water at sea
 # level?" read as chat by intent, as fact here at 0.42). Fact/lookup

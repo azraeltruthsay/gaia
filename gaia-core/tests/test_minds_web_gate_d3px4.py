@@ -23,3 +23,10 @@ def test_disagreement_doubt_or_one_mind_leaves_it_to_the_rest(m):
                                   "No, I'm pretty sure it's Sydney.", "Who is the UK prime minister?"])
 def test_links_pushback_and_world_questions_keep_the_web(text):
     assert not s.minds_say_no_web(minds("own", "own"), text)
+
+
+def test_both_minds_reading_a_lookup_rescues_it_from_the_chitchat_skip():
+    assert s.minds_say_look_up(minds("web", "memory", 0.9, 0.85))
+    assert not s.minds_say_look_up(minds("web", "own"))
+    assert not s.minds_say_look_up(minds("web", "web", 0.9, 0.6))
+    assert not s.minds_say_look_up(None)
