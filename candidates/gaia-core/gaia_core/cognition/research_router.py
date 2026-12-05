@@ -50,7 +50,16 @@ def detect_research_intent(user_input: str) -> Optional[str]:
     topic = (m.group("topic") or "").strip().rstrip("?.").strip()
     if len(topic) < 2:
         return None
+    # 751u: "What do you know about me?" became research on the pronoun
+    # "me" (Wikipedia, ME/CFS). A person or herself isn't a research topic.
+    if topic.lower() in _NOT_A_TOPIC:
+        return None
     return topic
+
+
+_NOT_A_TOPIC = frozenset({
+    "me", "myself", "us", "ourselves", "you", "yourself", "yourselves", "him", "her", "them",
+    "it", "this", "that", "my name", "your name", "this conversation", "our conversation"})
 
 
 def _query_kb(kb_name: str, query: str, top_k: int) -> Tuple[str, List[Dict]]:

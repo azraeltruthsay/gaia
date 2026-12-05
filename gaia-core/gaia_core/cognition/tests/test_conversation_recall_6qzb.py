@@ -22,6 +22,21 @@ def palace(tmp_path, monkeypatch):
     return cm.ConversationMemory()
 
 
+@pytest.fixture(autouse=True)
+def azrael_is_asking(tmp_path, monkeypatch):
+    """These ask as Azrael: other people's conversations are recalled only
+    for him (751u). Andy's web chat is his, as on the registry; otherwise a web
+    session counts as Azrael's own (the dashboard is his)."""
+    from gaia_common.utils import people
+    from gaia_core.models import turn_context
+    reg = people.PeopleRegistry(root=tmp_path / "people")
+    reg.create("Andy", accounts=[{"kind": "session", "id": ANDY}])
+    monkeypatch.setattr(people, "default_root", lambda: tmp_path / "people")
+    turn_context.set_speaker(DM, {"id": "discord:1", "operator": True})
+    yield
+    turn_context._speakers.pop(DM, None)
+
+
 # ── detection ──
 
 @pytest.mark.parametrize("text", [
@@ -216,7 +231,8 @@ def test_the_person_is_found_in_another_conversation(palace, text):
     ctx = kr.recall_conversation(DM, text)
     assert len(ctx.results) == 1
     assert ctx.results[0].content.startswith("In a separate web chat on ")
-    assert "the person there said" in ctx.results[0].content and "I am Andy" in ctx.results[0].content
+    # Named now that the registry knows the session is Andy's (751u fixture).
+    assert "Andy said" in ctx.results[0].content and "I am Andy" in ctx.results[0].content
 
 
 def test_elsewhere_leaves_room_for_this_conversation(palace):
@@ -247,7 +263,8 @@ def test_palace_tool_finds_conversations_only_when_asked(tmp_path):
     cm.ConversationMemory(tmp_path / "conversations").record_exchange(ANDY, "I am Andy.", "Hello, Andy.")
     palace = MemPalace({"root_dir": str(tmp_path), "kg_path": str(tmp_path / "kg.sqlite3"), "wings": {}})
     assert palace.recall("andy")["conversations"] == []
-    found = palace.recall("andy", include_conversations=True)
+    assert palace.recall("andy", include_conversations=True)["conversations"] == []   # an unknown asker: none
+    found = palace.recall("andy", include_conversations=True, asker_operator=True)
     assert found["conversations"][0]["where"] == "web chat"
     assert "I am Andy" in found["conversations"][0]["they_said"] and found["conversations_note"]
 
@@ -320,5 +337,32 @@ def test_only_web_fetch_is_filled():
 def test_someone_elses_conversation_brings_only_the_match(palace):
     palace.record_exchange(DM, "Is Andy around?", "Not today.")
     palace.record_exchange(DM, "Who forged Excalibur?", "The Lady.")
-    ctx = kr.recall_conversation("web_0000beef", "Do you remember Andy from yesterday?")
+    from gaia_core.models import turn_context
+    turn_context.set_speaker("web_0000beef", {"id": "session:web_0000beef", "operator": True})
+    try:
+        ctx = kr.recall_conversation("web_0000beef", "Do you remember Andy from yesterday?")
+    finally:
+        turn_context._speakers.pop("web_0000beef", None)
     assert ctx.results and "Excalibur" not in ctx.results[0].content
+
+
+def test_someone_else_doesnt_get_another_persons_conversation(palace):
+    """751u: a stranger asking about Andy gets nothing of what Andy said."""
+    from gaia_core.models import turn_context
+    palace.record_exchange(ANDY, "I am Andy.", "Hello, Andy.")
+    turn_context.set_speaker("discord_dm_99999999999999999", {"id": "discord:99999999999999999"})
+    try:
+        ctx = kr.recall_conversation("discord_dm_99999999999999999", "Do you remember Andy from yesterday?", [])
+        assert not any("I am Andy" in r.content for r in ctx.results)
+    finally:
+        turn_context._speakers.pop("discord_dm_99999999999999999", None)
+
+
+def test_the_palace_gives_a_person_only_their_own(tmp_path):
+    from gaia_common.utils.mempalace import MemPalace
+    mem = cm.ConversationMemory(tmp_path / "conversations")
+    mem.record_exchange("discord_dm_22222222222222222", "Tell me about kittens and tuna please", "Pip likes tuna.")
+    mem.record_exchange("discord_dm_33333333333333333", "Tell me about kittens and tuna today", "Mo likes tuna.")
+    palace = MemPalace({"root_dir": str(tmp_path), "kg_path": str(tmp_path / "kg.sqlite3"), "wings": {}})
+    mine = palace.recall("kittens tuna", include_conversations=True, asker="discord:22222222222222222")["conversations"]
+    assert len(mine) == 1 and "Pip" in mine[0]["you_replied"]

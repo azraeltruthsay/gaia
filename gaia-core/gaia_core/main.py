@@ -2226,6 +2226,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                                 from gaia_core.cognition.told_facts import speaker
                                 _who = speaker(source, session_id, metadata)
                                 tool_params["_asker"] = _who["id"]
+                                tool_params["_asker_operator"] = bool(_who.get("operator"))
                                 tool_params["_told_by"] = {**_who, "why": "she chose to keep it"}
                                 tool_params.pop("_by", None)
                             # The executor thread has no turn set; what's decided from the

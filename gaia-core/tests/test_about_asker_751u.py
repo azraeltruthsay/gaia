@@ -12,3 +12,10 @@ def test_not_about_the_asker():
     for q in ["Who's Andy?", "What do you know about Mount Rainier?", "Who am I kidding, it's late",
               "Tell me about yourself"]:
         assert not is_about_asker(q), q
+
+
+def test_a_pronoun_is_not_research():
+    from gaia_core.cognition.research_router import detect_research_intent
+    assert detect_research_intent("What do you know about me?") is None
+    assert detect_research_intent("What do you know about yourself?") is None
+    assert detect_research_intent("What do you know about Mount Rainier?") == "Mount Rainier"

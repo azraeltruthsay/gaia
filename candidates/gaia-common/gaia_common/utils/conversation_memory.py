@@ -130,6 +130,24 @@ class ConversationMemory:
     def __init__(self, root: Optional[Path] = None):
         self.root = Path(root) if root else default_root()
 
+    def sessions_of(self, asker: str) -> set:
+        """The conversations that are the asker's own (751u): a Discord id's
+        DMs, a session id's session, and the sessions on their people record.
+        Someone other than Azrael sees only these."""
+        kind, _, ident = (asker or "").partition(":")
+        if not ident:
+            return set()
+        out = {ident} if kind == "session" else set()
+        if kind == "discord":
+            out.add(f"discord_dm_{ident}")
+        try:
+            from gaia_common.utils.people import person_for_teller
+            person = person_for_teller(asker)
+            out |= {a.get("id") for a in (person or {}).get("accounts", []) if a.get("kind") == "session"}
+        except Exception:
+            pass
+        return {s for s in out if s}
+
     def _path(self, session_id: str) -> Path:
         return self.root / f"{_SAFE_RE.sub('_', session_id)[:120]}.jsonl"
 
@@ -237,7 +255,7 @@ class ConversationMemory:
         return [{**rec, "score": round(score, 3)} for score, _, rec in scored[:top_k]]
 
     def recall_elsewhere(self, session_id: str, topic: str, top_k: int = 3,
-                         min_score: float = MIN_SCORE) -> List[Dict]:
+                         min_score: float = MIN_SCORE, only: Optional[set] = None) -> List[Dict]:
         """Exchanges about `topic` in every conversation but `session_id`
         (02m5). Each carries its session_id. An empty session_id searches them
         all; an empty topic matches nothing.
@@ -250,9 +268,10 @@ class ConversationMemory:
         if not want or not self.root.is_dir():
             return []
         own = self._path(session_id) if session_id else None
+        allowed = None if only is None else {self._path(s) for s in only}
         ranked = []
         for path in self.root.glob("*.jsonl"):
-            if path == own:
+            if path == own or (allowed is not None and path not in allowed):
                 continue
             hits = []
             for i, rec in enumerate(self._checked(path)):

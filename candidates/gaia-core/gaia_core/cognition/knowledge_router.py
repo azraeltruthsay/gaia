@@ -1210,6 +1210,15 @@ def recall_own_history(question: str, max_chars: int = 3500) -> GroundingContext
     return ctx
 
 
+def _asker_is_operator(session_id: str) -> bool:
+    """751u: other people's conversations are recalled only for Azrael."""
+    try:
+        from gaia_core.models.turn_context import speaker_for
+        return bool((speaker_for(session_id) or {}).get("operator"))
+    except Exception:
+        return False
+
+
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
                         top_k: int = 3) -> GroundingContext:
@@ -1278,7 +1287,8 @@ def recall_conversation(session_id: str, question: str,
                 title="their other conversation", retrieved_at=h.get("ts", ""),
                 score=float(h.get("score", 0.0) or 0.0), query=topic))
         top_k -= len(own)
-        elsewhere = _elsewhere(memory, session_id, topic, question, top_k=min(2, top_k)) if topic and top_k > 0 else []
+        elsewhere = (_elsewhere(memory, session_id, topic, question, top_k=min(2, top_k))
+                     if topic and top_k > 0 and _asker_is_operator(session_id) else [])
         elsewhere = [h for h in elsewhere if h.get("session_id") not in theirs]
         for h in elsewhere:
             # The rest of what they said: asked about Andy, "recite Jabberwockey"

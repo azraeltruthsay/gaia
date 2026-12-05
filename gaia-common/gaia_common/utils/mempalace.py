@@ -503,7 +503,7 @@ class MemPalace:
     def recall(self, query: str, top_k: int = 5, include_archive: bool = False,
                include_lookups: bool = True, asker: str = "",
                include_conversations: bool = False, include_library: bool = False,
-               include_restricted: bool = False, touch: bool = True) -> dict:
+               include_restricted: bool = False, touch: bool = True, asker_operator: bool = False) -> dict:
         """Semantic recall with KG enrichment.
         touch=False (a drill, 8wom): nothing is marked as used, so a drill's
         recall doesn't keep an entry from the sweep.
@@ -617,11 +617,15 @@ class MemPalace:
         if include_conversations:
             try:
                 from gaia_common.utils.conversation_memory import ConversationMemory, channel_of
-                conversations = [
+                # 751u: what someone said to her is theirs. Azrael (the
+                # operator) may recall any conversation; anyone else only
+                # their own, and an unknown asker none.
+                _cm = ConversationMemory(self._root_dir / "conversations")
+                _only = None if asker_operator else _cm.sessions_of(asker)
+                conversations = [] if _only == set() else [
                     {"where": channel_of(h.get("session_id", "")), "when": (h.get("ts") or "")[:10],
                      "they_said": (h.get("user") or "")[:300], "you_replied": (h.get("reply") or "")[:300]}
-                    for h in ConversationMemory(self._root_dir / "conversations").recall_elsewhere(
-                        "", query, top_k=3)]
+                    for h in _cm.recall_elsewhere("", query, top_k=3, only=_only)]
             except Exception as e:
                 logger.warning("MemPalace: conversation recall failed for %r: %s", query[:80], e)
 

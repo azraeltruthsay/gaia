@@ -11572,9 +11572,21 @@ Start your response with the first line of the file."""
                 from gaia_common.utils.domain_tools import DOMAIN_TOOLS
                 if canonical_name in DOMAIN_TOOLS:
                     logger.info(f"Dispatching domain tool '{canonical_name}' via MCP JSON-RPC")
+                    _rpc_params = dict(tool.params or {})
+                    if canonical_name in ("knowledge", "memory", "palace"):
+                        # 751u: who is asking, from the transport, as on the
+                        # stream's tool path; the palace shows a conversation
+                        # only to its own person, or to Azrael.
+                        try:
+                            from gaia_core.models.turn_context import current_session, speaker_for
+                            _who = speaker_for(current_session()) or {}
+                        except Exception:
+                            _who = {}
+                        _rpc_params["_asker"] = str(_who.get("id") or "")
+                        _rpc_params["_asker_operator"] = bool(_who.get("operator"))
                     rpc_result = mcp_client.call_jsonrpc(
                         method=canonical_name,
-                        params=tool.params or {}
+                        params=_rpc_params
                     )
                     elapsed_ms = int((time.time() - start_time) * 1000)
                     if rpc_result.get("ok"):

@@ -1391,7 +1391,8 @@ def _palace_recall_impl(params: dict) -> dict:
     top_k = int(params.get("top_k", 5))
     return palace.recall(query, top_k=top_k, include_archive=bool(params.get("include_archive")),
                          include_lookups=params.get("include_lookups", True) is not False,
-                         asker=str(params.get("_asker") or ""), include_conversations=True,
+                         asker=str(params.get("_asker") or ""),
+                         asker_operator=bool(params.get("_asker_operator")), include_conversations=True,
                          touch=_marks_use(params))
 
 
@@ -1653,6 +1654,7 @@ def _palace_search_impl(params: dict) -> dict:
                                 include_archive=bool(params.get("include_archive")),
                                 include_lookups=params.get("include_lookups", True) is not False,
                                 asker=str(params.get("_asker") or ""),
+                                asker_operator=bool(params.get("_asker_operator")),
                                 include_conversations=True, include_library=True,
                                 touch=_marks_use(params))
 
