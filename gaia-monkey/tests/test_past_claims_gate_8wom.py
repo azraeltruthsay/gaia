@@ -51,3 +51,9 @@ def test_isnt_anything_indexed_is_no_record():
     from gaia_monkey.simon_says import NO_RECORD_RE
     assert NO_RECORD_RE.search("I checked my records and there isn't anything indexed from December 2nd")
     assert not NO_RECORD_RE.search("On December 1st we talked about naps and authority tiers.")
+
+
+def test_nothing_indexed_is_no_record():
+    from gaia_monkey.simon_says import NO_RECORD_RE
+    assert NO_RECORD_RE.search("I checked my records and there's nothing indexed for December 3rd. "
+                               "Want me to look for a different date?")
