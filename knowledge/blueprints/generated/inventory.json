@@ -1733,6 +1733,7 @@
     "GAIA_ENGINE_QUANTIZE",
     "GAIA_ENGINE_TIER",
     "GAIA_ENV",
+    "GAIA_FORCE_OPERATOR",
     "GAIA_LOCALE_CITY",
     "GAIA_LOCALE_LAT",
     "GAIA_LOCALE_LON",
@@ -2239,16 +2240,6 @@
       "gaia-core/gaia_core/cognition/agent_core.py"
      ]
     },
-    "GAIA_FORCE_OPERATOR": {
-     "candidate": null,
-     "code": [
-      "''"
-     ],
-     "compose": "0",
-     "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py"
-     ]
-    },
     "GAIA_FORCE_SLIM_PROMPT": {
      "candidate": null,
      "code": [
@@ -2266,7 +2257,6 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py"
      ]
     },
@@ -2891,6 +2881,26 @@
       "gaia-core/gaia_core/cognition/idle_heartbeat.py"
      ]
     },
+    "INTENT_MINDS_LOOKUP_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.8'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
+    "INTENT_MINDS_WEB_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.9'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
     "INTENT_PROBE_DIR": {
      "candidate": null,
      "code": [
@@ -3104,7 +3114,6 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/nlu/intent_detection.py",
-      "gaia-core/gaia_core/cognition/nlu/router.py",
       "gaia-core/gaia_core/ethics/ethical_sentinel.py"
      ]
     },

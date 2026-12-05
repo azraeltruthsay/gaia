@@ -18,7 +18,6 @@ from gaia_core.cognition.nlu.intent_detection import (
     _detect_fragmentation_request,
     _model_intent_detection_inner,
 )
-from gaia_core.cognition.nlu.router import NeuralRouter
 from gaia_core.config import get_config
 
 
@@ -84,25 +83,6 @@ def test_fragmentation_still_detected_for_known_work():
 
 def test_fragmentation_still_detected_for_titled_recitation():
     assert _detect_fragmentation_request("recite The Raven") is True
-
-
-# ── route(): end-to-end — generic recite requests don't land on recitation ──
-
-@pytest.fixture
-def router():
-    # No model_pool/embed_model → embed stage skipped, deterministic over
-    # the heuristic/score paths (same setup as test_router_characterization.py).
-    return NeuralRouter(get_config())
-
-
-def test_route_generic_haiku_request_is_not_recitation(router):
-    r = router.route("Can you recite a haiku for me please?", source="api")
-    assert r.intent != "recitation"
-
-
-def test_route_named_work_request_is_recitation(router):
-    r = router.route("recite Jabberwocky in its entirety", source="api")
-    assert r.intent == "recitation"
 
 
 # ── detect_intent's ACTUAL live path — _model_intent_detection_inner ────────

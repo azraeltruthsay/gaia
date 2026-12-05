@@ -100,7 +100,6 @@ from gaia_common.utils.work_memory import asks_for_the_words, best_agreement, ex
 # since different Enum classes' members never compare equal. Also the
 # literal duplicate import that gaia-doctor's lint_autofix loop was
 # repeatedly (and unsuccessfully) trying to auto-fix every ~30s.
-from gaia_core.cognition.nlu.router import TargetEngine as NeuralTargetEngine
 import gaia_core.utils.gaia_rescue_helper as rescue_helper
 
 # Loop Detection System
@@ -2649,98 +2648,15 @@ class AgentCore:
                     return
     
             _mark("routing")
-            # --- Cascade Routing (Phase 5-C: NeuralRouter) ---
-            # Unified routing: embed + weighted score + Nano tiebreak in one call.
-            # v0.5: audio_payloads trigger adaptive multimodal routing (Proposal 11).
-            # Note: packet is not created until after cascade routing, so audio
-            # detection uses metadata passed via the source/metadata args instead.
-            _audio_payloads = (metadata or {}).get("_audio_payloads") or []
-            try:
-                force_operator = os.getenv("GAIA_FORCE_OPERATOR", "").lower() in ("1", "true", "yes")
-                is_forced_thinker = os.getenv("GAIA_FORCE_THINKER", "").lower() in ("1", "true", "yes") or \
-                                    any(tag in user_input.lower() for tag in ["thinker:", "[thinker]", "::thinker", "prime:", "[prime]", "::prime"])
-
-                # 8ki: when image attachments are present, NeuralRouter must
-                # not reroute to Prime — vision lives only on Core. Pin to Core.
-                # 2026-11-17: audio too. The router's audio triage sent a clip
-                # with "What is this sound?" to nano, whose slim prompt drops
-                # media: Core never got the audio, and asked for an upload.
-                if _has_inbound_image or _has_inbound_audio:
-                    logger.info("[CASCADE] %s — NeuralRouter bypassed; staying on Core",
-                                "Image attachment(s)" if _has_inbound_image else "Audio payload(s)")
-                elif selected_model_name in ("core", "nano") and not force_operator and not is_forced_thinker:
-                    # o9dh/saq3: NeuralRouter was never imported here — this
-                    # whole cascade-routing branch NameError'd on its very
-                    # first line and was caught by the except below on every
-                    # call, so it has never actually run. probe_context also
-                    # referenced a nonexistent `_probe_context` name; the
-                    # router expects a plain domain-hint string, same value
-                    # used for knowledge_base_name below (probe_result's top
-                    # matched collection).
-                    from gaia_core.cognition.nlu.router import NeuralRouter
-                    _router = NeuralRouter(self.config, model_pool=self.model_pool, embed_model=_embed_model)
-                    _route = _router.route(
-                        user_input,
-                        source=source,
-                        is_factual=is_factual,
-                        is_trivial=is_trivial,
-                        probe_context=(
-                            probe_result.primary_collection
-                            if probe_result and probe_result.has_hits else ""
-                        ),
-                        audio_payloads=_audio_payloads or None,
-                    )
-                    logger.info(
-                        "[CASCADE] NeuralRouter: target=%s intent=%s score=%.3f source=%s",
-                        _route.target.value, _route.intent, _route.score, _route.source,
-                    )
-
-                    # Map TargetEngine -> model key, with availability checks
-                    if _route.target == NeuralTargetEngine.PRIME:
-                        _escalated = False
-                        for cand in ["prime", "cpu_prime"]:
-                            if cand == "prime" and _gpu_sleeping:
-                                continue
-                            if cand not in self.model_pool.models:
-                                try:
-                                    self.model_pool.ensure_model_loaded(cand)
-                                except Exception as _load_exc:
-                                    logger.warning("NeuralRouter: preload failed for %s: %s", cand, _load_exc)
-                            if cand in self.model_pool.models:
-                                _model_obj = self.model_pool.models.get(cand)
-                                if hasattr(_model_obj, 'endpoint'):
-                                    try:
-                                        import requests as _req
-                                        _health = _req.get(f"{_model_obj.endpoint}/health", timeout=2)
-                                        if _health.status_code != 200:
-                                            logger.warning("[CASCADE] %s endpoint unhealthy (%d); skipping", cand, _health.status_code)
-                                            continue
-                                    except Exception:
-                                        logger.warning("[CASCADE] %s endpoint unreachable; skipping", cand)
-                                        continue
-                                selected_model_name = cand
-                                _escalated = True
-                                break
-                        if _escalated:
-                            # Said once Prime is actually chosen: it used to be
-                            # sent first, then Core answered anyway when Prime
-                            # wasn't reachable ("Routing to Prime..." / [Core]).
-                            yield {"type": "token", "value": "[(i) NeuralRouter: Deep reasoning required. Routing to Prime...]\n\n"}
-                        if not _escalated:
-                            selected_model_name = "core"
-                            logger.info("[CASCADE] No Prime-tier reachable; falling back to Core")
-                    elif _route.target == NeuralTargetEngine.CORE:
-                        selected_model_name = "core"
-                    else:  # NANO
-                        # x7p4: Nano is retired; "nano" is only another name
-                        # for Core's own engine. Sent there, a SIMPLE turn got
-                        # Nano's nameless few-shot prompt (no identity, no Here
-                        # & Now, no people; 'you are so small', tagged [nano]).
-                        # It now gets Core's real prompt on the same engine.
-                        selected_model_name = "core"
-                        logger.info("[CASCADE] NeuralRouter: SIMPLE request -> Core (Nano retired)")
-            except Exception:
-                logger.debug("Cascade routing failed; continuing with selected model", exc_info=True)
+            # d3px.5: the NeuralRouter (embed score + a Core "nano triage" call)
+            # is retired. In ~36 h of logs it chose Prime only for two Samvega
+            # replays, never for a person, and cost a Core call on most turns
+            # (0.4 s idle, 3.6 s busy). Prime is reached through deliberation and
+            # the gearbox. Nano is retired too: "nano" is only another name for
+            # Core's engine, and a SIMPLE turn sent there got Nano's nameless
+            # prompt (x7p4), so it is answered as Core.
+            if selected_model_name == "nano":
+                selected_model_name = "core"
 
             # Acquire the selected model. `selected_model_name` may already be a
             # concrete model key (e.g. 'gpu_prime' or 'prime') or it may be a role

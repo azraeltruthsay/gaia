@@ -74,9 +74,3 @@ def test_just_say_so_is_not_a_recitation():
 def test_recite_a_named_work_still_is():
     from gaia_core.cognition.nlu.intent_detection import _detect_fragmentation_request
     assert _detect_fragmentation_request("Recite Jabberwocky for me")
-
-
-def test_router_reflex_reads_the_ask():
-    from gaia_core.cognition.nlu.router import NeuralRouter
-    result = NeuralRouter(get_config()).route(MESSAGE, source="web")
-    assert getattr(result, "intent", None) not in {"read_file", "write_file"}
