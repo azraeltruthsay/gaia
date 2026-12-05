@@ -159,6 +159,17 @@ def drill_lookups(real: set):
         tellers = [str(t.get("id") or "") for t in rec.get("told_by") or [] if isinstance(t, dict)]
         if tellers and all(t.split(":", 1)[-1].startswith(MACHINE_PREFIXES) for t in tellers):
             yield p, "archive", f"told by a drill session ({tellers[0][:40]})"
+        elif tellers and not any(_real_teller(t, real) for t in tellers):
+            # Smoke tests and hand-made ids ("the blue mug belongs to Andy",
+            # session:shadow_live_1) came back as people she knows.
+            yield p, "archive", f"told by a test session ({tellers[0][:40]})"
+
+
+def _real_teller(teller: str, real: set) -> bool:
+    kind, _, ident = teller.partition(":")
+    if kind == "discord":
+        return bool(re.fullmatch(r"\d{17,20}", ident))
+    return ident in real or bool(re.fullmatch(r"discord_(dm|channel)_\d{17,20}|web_[0-9a-f]{8}", ident))
 
 
 def samvega(real: set):
