@@ -2977,6 +2977,19 @@ async def process_packet(packet_data: Dict[str, Any]):
             else:
                 _teller = _people.for_session(_sid)
             _pp.note_introduction(_asked, _pp._main_name(_teller) if _teller else "", _channel_of(_sid), _people)
+            # m6cu: what of theirs may be shared with others ("you can tell
+            # people that..."), or not; only ever about the one speaking.
+            if _teller:
+                try:
+                    from gaia_common.utils.conversation_memory import ConversationMemory as _CM
+                    # A channel's record doesn't say who spoke: their last message may be someone else's.
+                    _prev = "" if _pp.is_channel(_sid) else (_CM().latest(_sid, 1) or [{}])[0].get("user", "")
+                    _shared = _pp.note_sharing(_teller, _asked, _people, where=_channel_of(_sid), previous=_prev)
+                    if _shared:
+                        from gaia_core.cognition import outcome_ledger as _ol
+                        _ol.note_call(_sid, "people", _shared, True)
+                except Exception:
+                    logger.debug("note_sharing failed", exc_info=True)
             # Their last name, read from what they said (in the background: a
             # model call, only when they talk about names or she asked them).
             if _pp.might_give_last_name(_teller, _asked, _last):

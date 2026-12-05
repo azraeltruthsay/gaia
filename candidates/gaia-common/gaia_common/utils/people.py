@@ -203,6 +203,19 @@ class PeopleRegistry:
         logger.info("People: %s merged into %s (%s)", other_id, keep_id, why)
         return keep
 
+    def set_share(self, person_id: str, fact_ids: List[str], share: bool) -> int:
+        """m6cu: mark facts as theirs to share with others, or not."""
+        with _lock:
+            person = self.get(person_id)
+            n = 0
+            for fact in (person or {}).get("facts", []):
+                if fact.get("id") in fact_ids and bool(fact.get("share")) != share:
+                    fact.update(share=share, share_at=_now())
+                    n += 1
+            if n:
+                self._write(person)
+        return n
+
     def correct_fact(self, person_id: str, fact_id: str, why: str = "", by: str = "") -> bool:
         """A wrong fact stays on file, marked, and stops being said."""
         with _lock:
@@ -829,3 +842,110 @@ def about_person_text(person: Dict, memory=None) -> str:
         except Exception:
             logger.debug("about_person_text: conversations unread", exc_info=True)
     return " ".join(parts)
+
+
+
+# ── m6cu: "you can tell people that ..." ──
+
+_SHARE_RE = re.compile(
+    r"\b(?:you\s+can|you\s+may|feel\s+free\s+to|it'?s\s+(?:fine|ok(?:ay)?|cool|alright)\s+(?:for\s+you\s+)?to|"
+    r"go\s+ahead\s+and)\s+(?:tell|share|mention)\b(?P<rest>[^.!?\n]*)", re.I)
+_SHARE_TARGET_RE = re.compile(
+    r"^\s*(?:(?P<ref>that|this|it)\b)?\s*(?:(?:with|to)\s+)?(?P<target>people|anyone|anybody|others|everyone|folks|"
+    r"other\s+people|whoever)?\b\s*(?:(?:that|:)\s*)?(?P<what>.*)$", re.I)
+_UNSHARE_RE = re.compile(
+    r"\b(?:keep\s+(?:that|this|it)\s+(?:between\s+us|private|to\s+yourself)|"
+    r"don'?t\s+(?:tell|share|mention)\s+(?:that|this|it|anyone|anybody|people|others)|"
+    r"that'?s\s+(?:private|between\s+us))\b(?P<rest>[^.!?\n]*)", re.I)
+_FIRST_PERSON_RE = re.compile(r"\b(?:i|i'm|i've|my|me|myself)\b", re.I)
+RECENT_FACT_SECONDS = 1800
+
+
+def _about_them(sentence: str, name: str) -> str:
+    """'I play the cello' -> 'Robin plays the cello' is beyond a regex; 'Robin:
+    I play the cello' isn't wrong. Only the plainest forms are turned."""
+    out = re.sub(r"\bI(?:'m| am)\b", f"{name} is", sentence)
+    out = re.sub(r"\bI've\b", f"{name} has", out)
+    out = re.sub(r"\bmy\b", f"{name}'s", out, flags=re.I)
+    if re.search(r"\b(?:I|me|myself)\b", out):
+        return f"{name}: {sentence.strip()}"
+    return out.strip()
+
+
+def _sentences(text: str) -> List[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text or "") if x.strip()]
+
+
+def _same_fact(a: str, b: str) -> bool:
+    from gaia_common.utils.lookup_memory import content_terms
+    ta, tb = content_terms(a), content_terms(b)
+    return bool(ta and tb) and len(ta & tb) / min(len(ta), len(tb)) >= 0.6
+
+
+def note_sharing(person: Optional[Dict], text: str, registry: Optional["PeopleRegistry"] = None,
+                 where: str = "", previous: str = "") -> str:
+    """m6cu: a person says what of theirs may be shared ("you can tell people
+    I play the cello", "feel free to share that") or may not ("keep that
+    between us"). Only about themselves: `person` is who the transport says
+    is speaking. Returns "shared", "unshared" or ""."""
+    if not person or not (text or "").strip():
+        return ""
+    registry = registry or PeopleRegistry()
+    name = (_main_name(person) or "they").split()[0]
+    facts = [f for f in person.get("facts", []) if f.get("status") != "wrong"]
+
+    def recent() -> List[Dict]:
+        now = datetime.now(timezone.utc)
+        out = []
+        for f in facts:
+            try:
+                if (now - datetime.fromisoformat(f.get("when", ""))).total_seconds() <= RECENT_FACT_SECONDS:
+                    out.append(f)
+            except ValueError:
+                continue
+        return out
+
+    def latest() -> List[Dict]:
+        """"that": the last thing they said may be shared, not everything."""
+        rec = [f for f in recent() if f.get("share")]
+        if not rec:
+            return []
+        last = max(f.get("share_at") or f.get("when", "") for f in rec)
+        return [f for f in rec if (f.get("share_at") or f.get("when", "")) == last]
+
+    m = _UNSHARE_RE.search(text)
+    if m:
+        what = re.sub(r"^\s*(?:that|:)\s*", "", m.group("rest") or "").strip()
+        hit = [f for f in facts if what and _same_fact(f["text"], _about_them(what, name))] or latest()
+        return "unshared" if registry.set_share(person["id"], [f["id"] for f in hit], False) else ""
+
+    m = _SHARE_RE.search(text)
+    if not m:
+        return ""
+    t = _SHARE_TARGET_RE.match(m.group("rest") or "")
+    what = (t.group("what") if t else "").strip(" ,")
+    if not t or not (t.group("target") or t.group("ref")):
+        return ""                              # "you can tell me about X": not about sharing
+    if what.lower().startswith(("me ", "me,", "us ")) or what.lower() in ("me", "us"):
+        return ""
+    if what and len(what.split()) >= 2:
+        stated = [what]
+    else:                                      # "you can share that with anyone"
+        before = text[:m.start()]
+        stated = [x for x in _sentences(before) if _FIRST_PERSON_RE.search(x)]
+        if not stated and previous:
+            stated = [x for x in _sentences(previous) if _FIRST_PERSON_RE.search(x)]
+        if not stated:
+            ids = [f["id"] for f in recent()]
+            return "shared" if ids and registry.set_share(person["id"], ids, True) else ""
+    changed = False
+    for said in stated:
+        fact_text = _about_them(said.rstrip(".!? "), name)
+        same = [f for f in facts if _same_fact(f["text"], fact_text)]
+        if same:
+            changed |= bool(registry.set_share(person["id"], [f["id"] for f in same], True))
+        else:
+            changed |= bool(registry.add_fact(person["id"], fact_text, told_by=name, where=where, share=True))
+    if changed:
+        logger.info("People: %s said what may be shared (%d statement(s))", person.get("id"), len(stated))
+    return "shared" if changed else ""
