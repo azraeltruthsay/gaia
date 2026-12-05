@@ -39,3 +39,18 @@ def test_stage0_skips_when_both_minds_read_no_lookup():
     assert s.minds_say_no_lookup(minds("own", "own", 0.95, 0.7)) is False
     assert s.minds_say_no_lookup({"minds": 1, "readings": [{"source": ("own", 0.99)}]}) is None
     assert s.minds_say_no_lookup(None) is None
+
+
+def _pkt(acts, conf, minds_n=2):
+    from types import SimpleNamespace
+    return SimpleNamespace(intent=SimpleNamespace(reading={"minds": minds_n, "each": {"act": acts}, "conf": {"act": conf}}))
+
+
+def test_social_mode_follows_the_reading():
+    from gaia_core.utils.prompt_builder import talk_by_reading
+    assert talk_by_reading(_pkt(["talk", "talk"], 0.95)) is True
+    assert talk_by_reading(_pkt(["talk", "answer"], 0.95)) is False      # "What's the boiling point of tungsten?"
+    assert talk_by_reading(_pkt(["talk", "talk"], 0.5)) is False
+    assert talk_by_reading(_pkt(["talk"], 0.99, minds_n=1)) is None
+    from types import SimpleNamespace
+    assert talk_by_reading(SimpleNamespace(intent=SimpleNamespace(reading=None))) is None

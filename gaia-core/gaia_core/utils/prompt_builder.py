@@ -162,6 +162,23 @@ def recent_work_fact(text: str, now=None) -> str:
             + "; ".join(_COMMIT_PREFIX_RE.sub("", e["subject"]) for e in recent) + ".")
 
 
+TALK_FLOOR = float(os.environ.get("INTENT_MINDS_TALK_FLOOR", "0.8"))
+
+
+def talk_by_reading(packet) -> Optional[bool]:
+    """d3px.5: whether the turn's reading is conversation (both minds read
+    act=talk, the least sure at >= TALK_FLOOR). None without a two-mind
+    reading: the label decides."""
+    r = getattr(getattr(packet, "intent", None), "reading", None)
+    if not isinstance(r, dict) or (r.get("minds") or 0) < 2:
+        return None
+    acts = (r.get("each") or {}).get("act") or []
+    conf = (r.get("conf") or {}).get("act")
+    if len(acts) < 2 or conf is None:
+        return None
+    return all(a == "talk" for a in acts) and float(conf) >= TALK_FLOOR
+
+
 def is_social_turn(intent: str, text: str) -> bool:
     """A greeting or check-in: the turns that need presence, not tools. Not all
     of intent 'chat', which covers plenty of factual questions that need search,
@@ -812,6 +829,14 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         # intent keeps it so tool use is unaffected.
         _li = (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
         _chitchat = _li in _CHITCHAT_INTENTS
+        _talk = talk_by_reading(packet)
+        if _talk is not None:
+            # d3px.5: the turn's one reading decides, not the label: "chat"
+            # covers factual questions, and on 847 labeled messages the label
+            # put 234 of 443 turns that weren't talk into social mode (92 of
+            # them needing a lookup or a tool); both minds reading talk at
+            # >= 0.8, 13 (9).
+            _chitchat = _talk
         # tr7f: prompt mode was chosen solely by the CURRENT message's intent —
         # but a CFR-admitted history snippet can carry a technical/system
         # question a stale greeting-intent turn shouldn't be allowed to

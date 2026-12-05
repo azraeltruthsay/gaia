@@ -2825,6 +2825,12 @@ class AgentCore:
                 _m = _intent_reading.minds if _intent_reading is not None else None
                 if _m:
                     packet.intent.reading = {k: _m.get(k) for k in ("act", "sources", "depth", "agreed", "minds")}
+                    # Each axis: what every mind read, and the least sure of them.
+                    packet.intent.reading["each"] = {
+                        ax: [r[ax][0] for r in _m.get("readings") or []] for ax in ("act", "source", "depth")}
+                    packet.intent.reading["conf"] = {
+                        ax: round(min(float(r[ax][1]) for r in _m["readings"]), 3)
+                        for ax in ("act", "source", "depth") if _m.get("readings")}
             except Exception:
                 logger.debug("reading attach to packet failed", exc_info=True)
             if _stakes_result is not None:
