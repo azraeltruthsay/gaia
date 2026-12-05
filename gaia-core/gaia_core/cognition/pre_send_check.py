@@ -46,6 +46,16 @@ def applies(source: str, session_id: str, intent: str, question: str, casual: bo
     if source not in PERSON_FACING and not (session_id or "").startswith("samvega-replay-"):
         return False
     try:
+        # 751u: answered from the people record, by who is asking, which no
+        # lookup can see. "He's my engineering mentor" was checked against
+        # palace(recall Andy), the web's Andys, and regrounded into them.
+        from gaia_common.utils.people import people_answer
+        from gaia_core.cognition.nlu.intent_detection import is_about_asker
+        if people_answer(question) or is_about_asker(question):
+            return False
+    except Exception:
+        pass
+    try:
         from gaia_core.utils.prompt_builder import TOOL_FREE_INTENTS, is_social_turn
         i = (intent or "").lower()
         if i in TOOL_FREE_INTENTS or is_social_turn(i, question):

@@ -100,3 +100,13 @@ def test_source_that_doesnt_answer_keeps_the_draft():
         look_up_fn=lambda q, pool, decide=True: ("introspect(action=tools)", "file, shell, web, knowledge"),
         rewrite=lambda m: pytest.fail("no rewrite from a source that doesn't answer"))
     assert (text, outcome) == (reply, "kept")
+
+
+def test_a_question_the_people_record_answers_is_not_checked_against_lookups(monkeypatch):
+    """751u: 'Who's Andy?' was checked against palace(recall Andy), the web's
+    Andys, and her true answer was regrounded into them."""
+    from gaia_common.utils import people
+    monkeypatch.setattr(people, "asks_about_known_person", lambda text, registry=None: text == "Who's Andy?")
+    assert not P.applies("discord", "discord_dm_1", "identity", "Who's Andy?", False)
+    assert not P.applies("discord", "discord_dm_1", "chat", "Who else have you been talking with?", False)
+    assert not P.applies("discord", "discord_dm_1", "identity", "What do you know about me?", False)
