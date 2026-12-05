@@ -179,6 +179,10 @@ class Intent:
     system_task: SystemTask = SystemTask.STREAM
     confidence: float = 1.0
     tags: List[str] = field(default_factory=list)
+    # d3px.5: the turn's one reading, both minds' act / sources / depth /
+    # agreed (nlu/reading.py). user_intent is the old label, kept for code
+    # not yet moved onto this. None when the minds didn't read in time.
+    reading: Optional[Dict[str, Any]] = None
 
 # --- Context ---
 @dataclass_json

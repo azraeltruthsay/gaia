@@ -48,6 +48,7 @@ CognitionPacket:
     system_task: string         # "stream" | "code" | "tool" | etc.
     confidence: float           # 0.0 - 1.0
     tags: list of string
+    reading: dict | null        # d3px.5: {act, sources, depth, agreed, minds}; user_intent is the legacy label
 
   context:
     session_history_ref:
