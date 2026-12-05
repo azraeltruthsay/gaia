@@ -688,3 +688,87 @@ def _screen_name(person: Dict) -> str:
     if shown:
         return shown[-1]
     return person["names"][0] if person.get("source", "").startswith("spoke in") and person.get("names") else ""
+
+
+# ── 751u: "who else have you been talking with?" ──
+
+_WHO_ELSE_RE = re.compile(
+    r"\bwho\s+else\b[^?.!]*\b(?:talk|talking|talked|spoke|spoken|speaking|chat|chatting|chatted|met)\b"
+    r"|\bwho\s+(?:have|are)\s+you\s+(?:been\s+)?(?:talking|speaking|chatting)\b"
+    r"|\bwho\s+(?:do|did)\s+you\s+(?:talk|speak|chat)\s+(?:to|with)\b"
+    r"|\b(?:anyone|anybody)\s+else\b[^?.!]*\b(?:talk|talking|talked|spoke|spoken|speaking|chat|chatting)\b",
+    re.I)
+_NOT_TOPIC_WORDS = frozenset("""
+hello hey hi gaia thanks thank good morning afternoon evening night doing today yes okay
+just like want need going does doesn don't i'm it's that's what's you're can't really well also
+think thought know said tell told remember make made look thing things something anything
+some much many very maybe sure right back still even here there time
+http https question questions answer explain
+""".split())
+
+
+def is_who_else(text: str) -> bool:
+    return bool(_WHO_ELSE_RE.search(text or ""))
+
+
+def _topics(said: List[str], skip: set, n: int = 4) -> List[str]:
+    from collections import Counter
+    from gaia_common.utils.lookup_memory import content_terms
+    counts = Counter(w for s in said for w in content_terms(s)
+                     if len(w) > 3 and w not in _NOT_TOPIC_WORDS and w not in skip)
+    return [w for w, _ in counts.most_common(n)]
+
+
+def who_else_line(text: str, session_id: str = "", teller: Optional[Dict] = None,
+                  registry: Optional["PeopleRegistry"] = None, memory=None, limit: int = 5) -> str:
+    """Azrael decided (2026-12-04): to him, who else she has talked with and
+    roughly what about, from the conversation record, not their words; to
+    anyone else, only that she talks with others."""
+    if teller is None or not is_who_else(text):
+        return ""
+    if not teller.get("operator"):
+        return ("Who else you talk with is private to them: say you talk with other people too, "
+                "and that who they are and what you talk about is theirs to share, not yours.")
+    try:
+        from gaia_common.utils.conversation_memory import ConversationMemory, local_day, recorded
+        memory = memory or ConversationMemory()
+        registry = registry or PeopleRegistry()
+        op_dm = f"discord_dm_{os.environ.get('GAIA_OPERATOR_DISCORD_ID', '').strip()}"
+        groups: Dict[str, Dict] = {}
+        everyone_named = {w for p in registry.everyone() for n in p.get("names", []) for w in n.casefold().split()}
+        for path in sorted(memory.root.glob("*.jsonl")):
+            sid = path.stem
+            if sid == session_id or sid == op_dm or not recorded(sid):
+                continue
+            person = registry.for_session(sid)
+            names = [n.casefold() for n in (person or {}).get("names", [])]
+            if person and CREATOR.casefold() in names:
+                continue
+            if sid.startswith("web_") and not person:
+                continue   # the dashboard is Azrael's, unless the registry says whose
+            recs = list(memory._read(path))
+            if not recs:
+                continue
+            if person:
+                label = (person.get("names") or ["someone"])[0].split()[0]
+            elif sid.startswith("discord_channel_"):
+                label = "people in a Discord server channel"
+            else:
+                label = "someone on Discord you haven't been introduced to"
+            g = groups.setdefault(label, {"last": "", "said": [], "skip": set()})
+            g["last"] = max([g["last"]] + [str(r.get("ts") or "") for r in recs])
+            g["said"] += [str(r.get("user") or "") for r in recs]
+            g["skip"] |= {w for n in names for w in n.split()}
+        if not groups:
+            return ("Who else you've talked with: your conversation record has no one besides "
+                    f"{CREATOR}.")
+        parts = []
+        for label, g in sorted(groups.items(), key=lambda kv: kv[1]["last"], reverse=True)[:limit]:
+            topics = _topics(g["said"], g["skip"] | everyone_named)
+            part = f"{label} (last on {local_day(g['last'])}"
+            parts.append(part + (f"; about {', '.join(topics)})" if topics else ")"))
+        return (f"Who else you've talked with, from your conversation record ({CREATOR} may know this; "
+                "give who and roughly what about, not their words): " + "; ".join(parts) + ".")
+    except Exception:
+        logger.debug("who_else_line failed", exc_info=True)
+        return ""

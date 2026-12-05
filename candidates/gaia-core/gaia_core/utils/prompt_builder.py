@@ -442,7 +442,7 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
     messages = _with_letter_working(packet, _assemble_from_packet(packet, *args, **kwargs))
     try:
         from gaia_common.utils.people import (channel_speaker_line, creator_line, is_channel,
-                                              mentioned_line, speaker_line)
+                                              mentioned_line, speaker_line, who_else_line)
         _sid = getattr(getattr(packet, "header", None), "session_id", "") or ""
         _author = ""
         if is_channel(_sid):   # kkij: a group channel; who wrote this message
@@ -460,6 +460,9 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
         _named = mentioned_line(_asked, _sid, teller=locals().get("_teller"))
         if _named:
             line = f"{line} {_named}".strip()
+        _others = who_else_line(_asked, _sid, teller=locals().get("_teller"))
+        if _others:
+            line = f"{line} {_others}".strip()
         if line:   # a person's session, not her own loops (i4vn)
             line = f"{line} {creator_line(_sid, _asked, author_id=_author)}".strip()
         # Last in the system prompt: mid-prompt, with her own failed palace

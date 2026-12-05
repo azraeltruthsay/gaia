@@ -50,3 +50,20 @@ def test_palace_keeps_a_told_fact_about_someone_from_a_stranger(tmp_path, monkey
     assert not mempalace._names_someone_else(hit, "discord:11111111111111111")      # who told it
     assert not mempalace._names_someone_else(hit, "discord:22222222222222222")      # Robin herself
     assert not mempalace._names_someone_else({"snippet": "Rainier is 14,410 ft", "told_by": [{"id": "x"}]}, "")
+
+
+def test_who_else_names_and_topics_for_azrael_only(tmp_path):
+    from gaia_common.utils.conversation_memory import ConversationMemory
+    from gaia_common.utils.people import is_who_else, who_else_line
+    r = _reg(tmp_path)
+    r.create("Sam", accounts=[{"kind": "session", "id": "web_1234abcd"}])
+    mem = ConversationMemory(tmp_path / "conversations")
+    mem.record_exchange("web_1234abcd", "Can you explain bridge trusses and steel loads?", "Sure.")
+    mem.record_exchange("web_5678abcd", "my own dashboard chat about gears", "ok")   # Azrael's
+    asked = "Who else have you been talking with lately?"
+    assert is_who_else(asked) and not is_who_else("Who are you?")
+    line = who_else_line(asked, "discord_dm_11111111111111111", {"operator": True}, registry=r, memory=mem)
+    assert "Sam" in line and "steel" in line and "gears" not in line
+    assert "Can you explain" not in line                                 # no quotes
+    other = who_else_line(asked, "discord_dm_99999999999999999", {"id": "discord:9"}, registry=r, memory=mem)
+    assert "Sam" not in other and "private" in other
