@@ -232,3 +232,132 @@ def thinker_deliberation(agent, packet, plan, user_input: str, session_id: str, 
     except Exception:
         logger.exception("Deliberation hook failed; falling through to standard pipeline")
         return False
+
+
+def note_council(packet, council_history) -> None:
+    """The peer's council messages, for the next debate turn's prompt."""
+    if not council_history:
+        return
+    from gaia_common.protocols.cognition_packet import DataField
+    text = "\n".join(council_history)
+    for field in packet.content.data_fields:
+        if field.key == "council_debate_history":
+            field.value = text
+            return
+    packet.content.data_fields.append(DataField(key="council_debate_history", value=text))
+
+
+def observer_name(agent, selected_model_name: str):
+    """An idle observer model: Core when the observer config says lite, else any idle one but the generator."""
+    cfg = agent.config.constants.get("MODEL_CONFIGS", {}).get("observer", {})
+    name = None
+    if cfg.get("enabled", False) and cfg.get("use_lite", True):
+        try:
+            if agent.model_pool.ensure_model_loaded("core"):
+                name = "core"
+        except Exception as exc:
+            logger.warning("AgentCore: observer lite model load failed: %s", exc)
+    if name is None:
+        try:
+            # Exclude embed (SentenceTransformer): it can't do chat completion
+            name = agent.model_pool.get_idle_model(exclude=[selected_model_name, "embed"])
+        except Exception as exc:
+            logger.warning("AgentCore: observer model selection failed: %s", exc)
+    return name
+
+
+def parallel_observer(agent, selected_model_name: str, role_label: str, make_observer):
+    """(observer, model name) or (None, None). The always-on CPU audit: the tier
+    that is not generating observes (AWAKE: Prime watches Core; FOCUSING: Core watches Prime)."""
+    try:
+        name = "prime" if "core" in selected_model_name.lower() else "core"
+        if name == selected_model_name:
+            return None, None
+        model = agent.model_pool.acquire_model_for_role(name)
+        if model is None:
+            return None, None
+        obs = make_observer(config=agent.config, llm=model, name=f"ParallelObserver-{name.title()}")
+        logger.info("Parallel Observer activated: %s observing %s", name.title(), role_label)
+        return obs, name
+    except Exception as exc:
+        logger.debug("Parallel Observer setup failed (non-blocking): %s", exc)
+        return None, None
+
+
+def _repeats(buf: str) -> str:
+    """'tail' when the buffer's second half repeats the end of its first,
+    'block' when its two halves are the same block, else ''."""
+    n = len(buf)
+    if n < 80:
+        return ""
+    half = n // 2
+    if buf[half:].strip() and buf[:half].rstrip().endswith(buf[half:].strip()):
+        return "tail"
+    stripped = buf.strip()
+    mid = len(stripped) // 2
+    if mid >= 30:
+        first, second = stripped[:mid].strip(), stripped[mid:].strip()
+        if first and second and first == second:
+            return "block"
+    return ""
+
+
+def stream_turn(voice, packet, user_input: str, *, debate_turn, selected_model_name, role_label,
+                identity_label, config):
+    """Generator: one debate turn's stream, cut at an observer interruption or a
+    live repetition (not for recitation: poems repeat stanzas). Returns the text."""
+    from gaia_common.utils.error_logging import log_gaia_error
+    pieces, buf = [], ""
+    reciting = getattr(packet, 'intent', None) and getattr(packet.intent, 'user_intent', '') == 'recitation'
+    try:
+        for item in voice.stream_response():
+            if isinstance(item, dict):
+                if item.get("event") == "interruption":
+                    logger.warning(f"AgentCore: Observer interruption during debate turn {debate_turn}: "
+                                   f"{item.get('data', 'observer interruption')}")
+                    break
+                continue
+            token = str(item)
+            buf += token
+            rep = "" if reciting else _repeats(buf)
+            if rep == "tail":
+                logger.warning("AgentCore: Stream repetition detected at %d chars; truncating.", len(buf))
+                break
+            if rep == "block":
+                logger.warning("AgentCore: Block duplication detected in stream; truncating.")
+                pieces = pieces[:len(pieces) // 2]
+                break
+            pieces.append(token)
+            yield {"type": "token", "value": token}
+    except Exception as exc:
+        # GAIA-CORE-075: inference stream interrupted; a seed lets the sleep cycle study the pattern.
+        detail = f"{type(exc).__name__}: {exc}"
+        log_gaia_error(logger, "GAIA-CORE-075",
+                       f"model={selected_model_name} role={role_label} tokens_before_break={len(pieces)} error={detail}",
+                       exc_info=True)
+        try:
+            from gaia_core.cognition.thought_seed import save_thought_seed
+            save_thought_seed(
+                f"THOUGHT_SEED: Inference stream interrupted — model={selected_model_name}, "
+                f"error={type(exc).__name__}, tokens_before_break={len(pieces)}. Prompt: '{user_input[:50]}...'",
+                packet, config)
+        except Exception as seed_exc:
+            logger.debug("AgentCore: thought seed save failed (non-fatal): %s", seed_exc)
+        yield {"type": "token", "value": (
+            f"\n\n--- **[GAIA-CORE-075]** Stream from {role_label} {identity_label} "
+            f"interrupted ({type(exc).__name__}) after {len(pieces)} tokens. Logging for self-diagnosis. ---")}
+    return "".join(pieces)
+
+
+def swap(agent, selected_model_name: str):
+    """(model, name) for the next debate turn: Core <-> Prime, or Core alone when
+    Prime is down (monastic reasoning); (None, role) when none could be had.
+    Raises when acquisition fails."""
+    pool = agent.model_pool
+    nxt = "prime" if selected_model_name == "core" else "core"
+    pool.release_model_for_role(selected_model_name)
+    model = pool.acquire_model_for_role(nxt)
+    if not model and nxt == "prime":
+        logger.warning("AgentCore: Prime unavailable. Falling back to Monastic Reasoning (Core solo-debate).")
+        model, nxt = pool.acquire_model_for_role("core"), "core"
+    return model, nxt

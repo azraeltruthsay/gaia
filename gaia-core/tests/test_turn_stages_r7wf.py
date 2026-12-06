@@ -741,3 +741,36 @@ def test_thinker_deliberation_off_falls_through():
     assert _drain(debate.thinker_deliberation(a, _dpacket(), None, "q", "s", "web", [],
                                               selected_model_name="prime", intent_reading=None,
                                               retrieved=_retrieved(), tool_already_executed=False)) == ([], False)
+
+
+def test_stream_turn_cuts_a_repeating_stream_but_not_a_recitation():
+    class V:
+        def __init__(self, toks): self.toks = toks
+        def stream_response(self): yield from self.toks
+    line = "The cat sat on the mat and looked around. "
+    pkt = _tpacket()
+    out, text = _drain(debate.stream_turn(V([line] * 6), pkt, "q", debate_turn=1, selected_model_name="core",
+                                          role_label="Operator", identity_label="Core", config=None))
+    assert len(text) < len(line) * 6 and len(out) < 6
+    pkt.intent.user_intent = "recitation"
+    out, text = _drain(debate.stream_turn(V([line] * 6), pkt, "q", debate_turn=1, selected_model_name="core",
+                                          role_label="Operator", identity_label="Core", config=None))
+    assert text == line * 6
+    out, text = _drain(debate.stream_turn(V(["Hi", {"event": "interruption", "data": "x"}, "more"]), _tpacket(), "q",
+                                          debate_turn=1, selected_model_name="core", role_label="Operator",
+                                          identity_label="Core", config=None))
+    assert text == "Hi"
+
+
+def test_swap_falls_back_to_core_alone_when_prime_is_down():
+    got = []
+    pool = SimpleNamespace(release_model_for_role=lambda r: None,
+                           acquire_model_for_role=lambda r: got.append(r) or ("M" if r == "core" else None))
+    assert debate.swap(SimpleNamespace(model_pool=pool), "core") == ("M", "core") and got == ["prime", "core"]
+
+
+def test_note_council_updates_the_one_field():
+    pkt = _tpacket()
+    debate.note_council(pkt, ["[CORE]: a"])
+    debate.note_council(pkt, ["[CORE]: a", "[PRIME]: b"])
+    assert [f.value for f in pkt.content.data_fields if f.key == "council_debate_history"] == ["[CORE]: a\n[PRIME]: b"]
