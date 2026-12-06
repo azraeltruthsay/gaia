@@ -483,3 +483,70 @@ def test_grounding_results_keep_their_provenance():
     retrieval.attach(pkt, ctx, "boiling point of ethanol?", retrieval.Kinds(), True, "", "s")
     entry = list(pkt.content.data_fields[-1].value.values())[0]["results"][0]
     assert entry["remembered"] and entry["memory_id"] == "m1"
+
+
+# --- deliberate ---------------------------------------------------------------------
+
+from gaia_core.cognition.turn import deliberate  # noqa: E402
+
+
+def _dagent(enabled=True, models=("core", "prime")):
+    a = Agent()
+    a.config = SimpleNamespace(constants={"DELIBERATION": {"enabled": enabled}})
+    a.model_pool = SimpleNamespace(models={m: 1 for m in models})
+    a.session_manager.get_session_meta = lambda *a, **k: None
+    a._she_asks_to_think = lambda reading: False
+    return a
+
+
+def _dpacket(prompt="hello", images=False):
+    pkt = _packet()
+    pkt.content.original_prompt = prompt
+    pkt.content.attachments = [SimpleNamespace(mime="image/png")] if images else []
+    pkt.intent.reading = None
+    return pkt
+
+
+def test_deliberation_gate():
+    assert deliberate.enabled(_dagent(), _dpacket(), False, "OPERATOR")
+    assert not deliberate.enabled(_dagent(enabled=False), _dpacket(), False, "OPERATOR")
+    assert not deliberate.enabled(_dagent(), _dpacket(), True, "OPERATOR")      # a tool ran
+    assert not deliberate.enabled(_dagent(), _dpacket(images=True), False, "THINKER")
+    assert not deliberate.enabled(_dagent(), _dpacket(), False, "REFLEX")
+
+
+def _retrieved(**kinds):
+    from gaia_core.cognition.turn.retrieval import Kinds, Retrieved
+    grounded = kinds.pop("grounded", False)
+    ctx = SimpleNamespace(has_grounding=grounded, results=[]) if grounded else None
+    return Retrieved(grounding_ctx=ctx, memory_answer=kinds.pop("memory", False), kinds=Kinds(**kinds))
+
+
+def test_intent_is_always_set_and_casual_follows_the_label_without_a_reading(monkeypatch):
+    """2026-12-06: the intent set on one branch only crashed every deliberation."""
+    monkeypatch.setattr(deliberate, "_engineering_kind", lambda *a: None)
+    c = deliberate.choose(_dagent(), _dpacket(), None, "hi", "s", "web",
+                          selected_model_name="core", early_intent="greeting",
+                          intent_reading=None, retrieved=_retrieved())
+    assert c.intent == "greeting" and c.role == "core" and c.adapter and not c.deep
+
+
+def test_pushback_thinks_on_prime_and_grounded_followups_go_bare(monkeypatch):
+    monkeypatch.setattr(deliberate, "_engineering_kind", lambda *a: None)
+    c = deliberate.choose(_dagent(), _dpacket(), SimpleNamespace(intent="question"), "no, that's wrong", "s",
+                          "web", selected_model_name="core", early_intent="", intent_reading=None,
+                          retrieved=_retrieved(pushback=True))
+    assert c.role == "prime" and c.casual is False
+    c = deliberate.choose(_dagent(), _dpacket(), SimpleNamespace(intent="question"), "where did he get it?",
+                          "s", "web", selected_model_name="core", early_intent="", intent_reading=None,
+                          retrieved=_retrieved(followup=True, grounded=True))
+    assert c.adapter is False and c.casual is True
+
+
+def test_a_failure_falls_through_to_the_slim_path():
+    def boom(packet):
+        raise RuntimeError("prompt builder down")
+    gen = deliberate.run(_dagent(), _dpacket(), None, "hi", "s", "web", build=boom, pipeline_depth="OPERATOR",
+                         selected_model_name="core", early_intent="", intent_reading=None,
+                         retrieved=_retrieved(), tool_already_executed=False)
+    assert _drain(gen) == ([], False)
