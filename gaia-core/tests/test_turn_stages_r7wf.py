@@ -66,3 +66,16 @@ def test_a_recitation_streams_and_ends_the_turn():
     events.extend(run())
     assert events[0] == {"type": "token", "value": "Some say the world will end in fire,"}
     assert events[-1] == ("done", True) and agent.added
+
+
+def test_early_intent_is_empty_without_an_embedder():
+    from gaia_core.cognition.turn import early_intent
+    pool = SimpleNamespace(get_embed_model=lambda timeout, lazy_load: None)
+    assert early_intent.estimate(pool, "hello", {}) == ""
+    assert early_intent.estimate(pool, "hello", {"EMBED_INTENT": {"enabled": False}}) == ""
+
+
+def test_stakes_never_raises():
+    from gaia_core.cognition.turn import stakes
+    r = stakes.classify("I broke my leg")
+    assert r is None or hasattr(r, "stakes")

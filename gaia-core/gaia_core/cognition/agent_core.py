@@ -1882,43 +1882,9 @@ class AgentCore:
                     logger.debug("Failed to get loop recovery context", exc_info=True)
 
             _mark("stakes")
-            # --- Stakes classification (GAIA_Project-6ho Phase 2) ---
-            # Multi-axis disambiguation BEFORE persona overlay: detect whether
-            # the utterance is real-world urgency, in-game, or AMBIGUOUS (the
-            # load-bearing case — "I broke my leg" during a D&D session).
-            # Phase 2 only classifies + logs + stashes on the packet; the
-            # user-facing clarification UX is a follow-up issue.
-            #
-            # o9dh/saq3: this runs before `packet` exists (created much later,
-            # at self._create_initial_packet below) — the packet-attach used
-            # to reference `packet` here and silently NameError on every call
-            # (caught by the try/except, so classification+logging still ran,
-            # but the "stash on packet" half never did). _stakes_result is
-            # carried in this local var and attached once packet exists.
-            _stakes_result = None
-            try:
-                from gaia_core.cognition.stakes_classifier import (
-                    classify_stakes, is_role_play_active,
-                    STAKES_NONE,
-                )
-                _stakes_result = classify_stakes(
-                    user_input or "",
-                    role_play_active=is_role_play_active(),
-                )
-                if _stakes_result.stakes != STAKES_NONE:
-                    logger.info(
-                        "Stakes: %s (id=%s, body=%s, clarify=%s, conf=%.2f, "
-                        "safety=%s, game=%s)",
-                        _stakes_result.stakes,
-                        _stakes_result.identity,
-                        _stakes_result.proprioceptive,
-                        _stakes_result.requires_clarification,
-                        _stakes_result.confidence,
-                        _stakes_result.matched_safety[:3],
-                        _stakes_result.matched_game[:3],
-                    )
-            except Exception:
-                logger.debug("Stakes classification failed", exc_info=True)
+            from gaia_core.cognition.turn import stakes as _t_stakes, early_intent as _t_early
+            # Attached to the packet once it exists (o9dh/saq3).
+            _stakes_result = _t_stakes.classify(user_input)
 
             _mark("semantic_probe")
             # --- Semantic Probe: pre-cognition vector lookup ---
@@ -1974,54 +1940,7 @@ class AgentCore:
                 logger.debug("SemanticProbe: probe failed, falling back to keyword routing", exc_info=True)
 
             _mark("early_intent")
-            # --- Early intent estimate (aba) ---
-            # The "real" intent classification runs ~1200 lines later in this
-            # function, AFTER grounding. The intent-based skip-set gates that
-            # decide whether to run grounding therefore evaluate against an
-            # empty intent and never fire — every chat prompt got web-searched.
-            # Run a fast, embed-only pre-classifier here so the gates have a
-            # real intent value to check. Cost: ~100ms when the embed model is
-            # ready, no extra LLM call. Falls back to "" silently if the embed
-            # path isn't available — the existing content-heuristic gates
-            # (file-path, URL, opinion-solicitation) keep working either way.
-            _early_intent = ""
-            try:
-                from gaia_core.cognition.nlu.embed_intent_classifier import EmbedIntentClassifier
-                _embed_intent_cfg = constants.get("EMBED_INTENT", {}) or {}
-                _embed_model = None
-                try:
-                    _embed_model = self.model_pool.get_embed_model(timeout=0, lazy_load=True)
-                except Exception:
-                    _embed_model = None
-                if _embed_model is not None and _embed_intent_cfg.get("enabled", True):
-                    _clf = EmbedIntentClassifier.instance()
-                    if not _clf.ready:
-                        _clf.initialise(_embed_model, config=_embed_intent_cfg)
-                    if _clf.ready:
-                        _thr = float(_embed_intent_cfg.get("confidence_threshold", 0.42))
-                        # conservative=False: this estimate only ever gates whether
-                        # grounding gets SKIPPED below. A missed skip is cheap; an
-                        # under-confident-but-correct guess discarded here isn't
-                        # (2026-11-12: "identity" at 0.293 vs. a 0.45 threshold got
-                        # thrown away, and a self-introduction got web-grounded).
-                        _ei, _es = _clf.classify(user_input, confidence_threshold=_thr, conservative=False)
-                        if _ei:
-                            _early_intent = _ei
-                            # o9dh/saq3: `packet` doesn't exist yet here either
-                            # (see the stakes-classification note above) — this
-                            # used to NameError silently every call. The real
-                            # routing/grounding gates below already read
-                            # _early_intent directly (and _detected_intent
-                            # falls back to it once packet exists), so this
-                            # was never blocking; still seeded onto packet
-                            # once created so downstream consumers that read
-                            # packet.intent.user_intent directly see it too.
-                            logger.info(
-                                "Early intent estimate (embed-only): %s (score=%.3f)",
-                                _early_intent, _es,
-                            )
-            except Exception:
-                logger.debug("Early intent estimate failed (non-blocking)", exc_info=True)
+            _early_intent = _t_early.estimate(self.model_pool, user_input, constants)
 
             _mark("grounding")
             # --- Stage 0: Neural Grounding (pre-cognition context injection) ---
