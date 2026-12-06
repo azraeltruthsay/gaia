@@ -292,3 +292,72 @@ def test_the_minds_decide_before_the_label():
     reading = SimpleNamespace(wait_minds=lambda timeout: None)
     assert grounding.intent_says_skip(reading, "chat") is True   # no minds → label
     assert grounding.intent_says_skip(None, "question") is False
+
+
+# --- persona, letters, model_select ---------------------------------------------
+
+from gaia_core.cognition.turn import letters, model_select, persona  # noqa: E402
+
+
+def test_probe_domain_picks_the_persona(monkeypatch):
+    monkeypatch.setattr(persona, "get_persona_for_knowledge_base", lambda kb: None)
+    meta = {}
+    agent = SimpleNamespace(session_manager=SimpleNamespace(set_session_meta=lambda s, k, v: meta.update({k: v})))
+    probe = SimpleNamespace(primary_collection="dnd_campaign")
+    assert persona.select(agent, "Vex?", "s", probe) == ("dev", "dnd_campaign")
+    assert not meta  # the default persona is not remembered
+
+
+def test_letters_walk_on_core(monkeypatch):
+    seen = {}
+
+    def work_it_out(ui, scratch, on_gpu):
+        return scratch([{"role": "user", "content": ui}])
+    monkeypatch.setattr("gaia_core.cognition.letter_count.work_it_out", work_it_out)
+    pool = SimpleNamespace(forward_to_model=lambda mind, **kw: seen.update(mind=mind, **kw) or
+                           {"choices": [{"message": {"content": "<think>x</think>s-t-r: 1 r"}}]})
+    assert letters.work_out(pool, "how many r in str", True) == "s-t-r: 1 r"
+    assert seen["mind"] == "core" and seen["temperature"] == 0.0
+
+
+def test_media_pins_core():
+    assert model_select.pin_for_media([{"mime": "image/png"}], {}) == "core"
+    assert model_select.pin_for_media([], {"_audio_payloads": [1]}) == "core"
+    assert model_select.pin_for_media([SimpleNamespace(mime="text/plain")], None) is None
+
+
+def test_trivial_but_not_a_followup():
+    assert model_select.is_trivial("hello there", False)
+    assert model_select.is_trivial("what is the time?", True)
+    assert not model_select.is_trivial("what was the last line of the poem?", True)
+    assert not model_select.is_trivial("Explain the gearbox in depth please", False)
+
+
+def test_roleplay_by_regex_and_stance_needs_a_kb(monkeypatch):
+    agent = SimpleNamespace(model_pool=SimpleNamespace(get_embed_model=lambda **k: None))
+    assert model_select.is_roleplay_invite(agent, "Speak in-character as Vex", None)
+    assert not model_select.is_roleplay_invite(agent, "hi", None)
+
+
+def test_kb_turn_stays_on_the_gpu_mind_when_prime_is_on_the_cpu():
+    agent = SimpleNamespace(config=SimpleNamespace(MODEL_CONFIGS={"prime": {}}), model_pool=SimpleNamespace(models={}))
+    assert model_select.escalate(agent, "dnd", False, False, gpu_sleeping=True) is None
+    assert model_select.escalate(agent, "dnd", True, False, gpu_sleeping=False) is None
+
+
+def test_backend_auto_follows_the_gear(monkeypatch):
+    monkeypatch.setenv("GAIA_BACKEND", "auto")
+    agent = SimpleNamespace(config=SimpleNamespace(), model_pool=SimpleNamespace(models={"core": 1, "prime": 1}))
+    assert model_select.by_backend(agent, gpu_sleeping=False) == "prime"
+    assert model_select.by_backend(agent, gpu_sleeping=True) == "core"
+
+
+def test_choose_falls_back_and_reports_none(monkeypatch):
+    monkeypatch.delenv("GAIA_BACKEND", raising=False)
+    monkeypatch.setattr(model_select, "is_roleplay_invite", lambda *a: False)
+    pool = SimpleNamespace(models={}, ensure_model_loaded=lambda n: False)
+    agent = SimpleNamespace(_is_prime_available=False, config=SimpleNamespace(MODEL_CONFIGS={}),
+                            model_pool=pool, session_manager=SimpleNamespace(get_history=lambda s: []))
+    assert _drain(model_select.choose(agent, "hello", "s", None, "web", None)) == ([], None)
+    pool.models["core"] = 1
+    assert _drain(model_select.choose(agent, "hello", "s", None, "web", None)) == ([], "core")
