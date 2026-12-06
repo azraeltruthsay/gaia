@@ -250,6 +250,26 @@ def _llama_with_timeout(model, timeout_s: int = _LLAMA_TIMEOUT_S, **kwargs):
         raise TimeoutError(f"Llama call timed out after {timeout_s}s")
 
 
+_TRUST_REQ_RE = re.compile(
+    r"\b(?:add|put|include|whitelist|allowlist|trust)\b[^?!\n]{0,60}?\b(?:to|on|in|into)\s+(?:the\s+|your\s+|my\s+)?"
+    r"(?:allow(?:ed)?[\s-]*(?:domains?|sites?|websites?)?[\s-]*(?:list)?|allowlist|whitelist|trusted\s+(?:domains?|sites?|list)|"
+    r"(?:domains?|sites?|websites?)\s+(?:you(?:'re| are)\s+allowed|you\s+(?:can|may)\s+(?:fetch|read|use)))",
+    re.I)
+_DOMAIN_RE = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|us|uk|info|dev|ai))\b", re.I)
+_NAMED_SITE_RE = re.compile(r"\b([A-Z][A-Za-z0-9]+)(?:'s)?\s+(?:domain|site|website)\b")
+
+
+def _trust_domain_from(text: str) -> Optional[str]:
+    """The domain asked for: a written one, else '<Name>.com' for "AccuWeather's
+    domain" (the approval prompt shows it before anything changes)."""
+    m = _DOMAIN_RE.search(text or "")
+    if m:
+        d = m.group(1).lower()
+        return d[4:] if d.startswith("www.") else d
+    m = _NAMED_SITE_RE.search(text or "")
+    return f"{m.group(1).lower()}.com" if m else None
+
+
 def _deterministic_tool_match(lowered: str, user_input: str = "") -> Optional[SelectedTool]:
     """
     Fast deterministic match for explicit tool requests.
@@ -258,6 +278,21 @@ def _deterministic_tool_match(lowered: str, user_input: str = "") -> Optional[Se
     the right tool immediately. Prevents hallucinated tool calls.
     """
     import re
+
+    # Asked to add a site to the ones she may fetch: web(trust_domain), T3, so
+    # Azrael's code approves the exact domain shown. "Please add AccuWeather's
+    # domain to the allowed domain list" went to the browser and a made-up
+    # manage(change_request) (web chat 2026-12-06).
+    tm = _TRUST_REQ_RE.search(user_input or lowered)
+    if tm:
+        domain = _trust_domain_from(user_input or lowered)
+        if domain:
+            return SelectedTool(
+                tool_name="web",
+                params={"action": "trust_domain", "domain": domain, "reason": "Azrael asked to add it"},
+                selection_reasoning="Asked to add a site to the allowlist",
+                selection_confidence=0.9,
+            )
 
     # Current-info / news / "do you know recent X" patterns — these need a
     # web search even though the user didn't explicitly say "search". Fires

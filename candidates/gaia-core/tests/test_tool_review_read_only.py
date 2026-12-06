@@ -66,3 +66,27 @@ def test_params_missing_their_closing_brace_are_closed():
 def test_gated_picks_skip_review(tool, params, gated):
     from gaia_core.cognition.tool_selector import is_gated
     assert is_gated(tool, params) is gated
+
+
+@pytest.mark.parametrize("text,domain", [
+    ("Please add AccuWeather's domain to the allowed domain list", "accuweather.com"),
+    ("Can you add accuweather.com to the sites you're allowed to fetch?", "accuweather.com"),
+    ("add www.weather.gov to your allowlist", "weather.gov"),
+    ("Please put bbc.co.uk on the trusted sites list", "bbc.co.uk"),
+])
+def test_asked_to_allow_a_site_is_trust_domain(text, domain):
+    from gaia_core.cognition.tool_selector import _deterministic_tool_match
+    t = _deterministic_tool_match(text.lower(), text)
+    assert t and t.tool_name == "web" and t.params["action"] == "trust_domain" and t.params["domain"] == domain
+
+
+@pytest.mark.parametrize("text", [
+    "Please add them :)",                                   # no site named: the selector decides
+    "What's on the allowed domain list?",
+    "Add milk to the shopping list",
+    "Can you check AccuWeather's site for the forecast?",
+])
+def test_not_a_trust_request(text):
+    from gaia_core.cognition.tool_selector import _deterministic_tool_match
+    t = _deterministic_tool_match(text.lower(), text)
+    assert not (t and t.params.get("action") == "trust_domain")
