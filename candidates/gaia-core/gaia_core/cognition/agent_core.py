@@ -10980,7 +10980,7 @@ Start your response with the first line of the file."""
         Returns the modified packet.
         """
         from gaia_core.cognition.tool_selector import (
-            select_tool, review_selection, is_read_only,
+            select_tool, review_selection, is_read_only, is_gated,
             initialize_tool_routing, inject_tool_result_into_packet,
             fixable_tool_error,
         )
@@ -11092,6 +11092,11 @@ Start your response with the first line of the file."""
             confidence = max(primary_tool.selection_confidence, confidence_threshold)
             reasoning = "Read-only pick — review skipped"
             logger.info("Tool routing: skipping review for read-only %s(%s)", primary_tool.tool_name,
+                        (primary_tool.params or {}).get("action", ""))
+        elif is_gated(primary_tool.tool_name, primary_tool.params):
+            confidence = max(primary_tool.selection_confidence, confidence_threshold)
+            reasoning = "Gated pick — the authority gate decides, review skipped"
+            logger.info("Tool routing: skipping review for gated %s(%s)", primary_tool.tool_name,
                         (primary_tool.params or {}).get("action", ""))
         else:
             logger.info(f"Tool routing: reviewing selection {primary_tool.tool_name}")

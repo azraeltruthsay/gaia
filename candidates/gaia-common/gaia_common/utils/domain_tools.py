@@ -85,7 +85,9 @@ DOMAIN_TOOLS: Dict[str, dict] = {
 
     # ── Web ────────────────────────────────────────────────────────────
     "web": {
-        "description": "Web search and page fetch",
+        # 2026-12-06: asked to add a site to her allowed list, she picked a
+        # file write, then made up manage(change_request).
+        "description": "Web search and page fetch; trust_domain asks to add a site to the ones you may fetch (your allowlist)",
         "actions": {
             "search": {
                 "params": {"query": "string", "content_type": "string?", "domain_filter": "string?", "max_results": "integer?"},

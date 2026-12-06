@@ -53,3 +53,16 @@ def test_params_missing_their_closing_brace_are_closed():
     assert _parse_params('{"action": "read", "path": "/x"}') == {"action": "read", "path": "/x"}
     assert _parse_params("") == {} and _parse_params("not json") == {}
     assert _parse_params('["a"]') == {}
+
+
+@pytest.mark.parametrize("tool,params,gated", [
+    ("web", {"action": "allowlist", "domain": "accuweather.com"}, True),   # trust_domain, T3 (2026-12-06)
+    ("shell", {"action": "run", "command": "ls"}, True),
+    ("file", {"action": "write", "path": "/sandbox/a", "content": "x"}, True),
+    ("palace", {"action": "store", "text": "x"}, False),                   # T1 write: still reviewed
+    ("web", {"action": "search", "query": "x"}, False),
+    ("nonsense", {"action": "read"}, False),
+])
+def test_gated_picks_skip_review(tool, params, gated):
+    from gaia_core.cognition.tool_selector import is_gated
+    assert is_gated(tool, params) is gated

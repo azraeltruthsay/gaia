@@ -142,6 +142,24 @@ def is_read_only(tool: str, params: Dict[str, Any]) -> bool:
     return not spec.get("writes") and authority_of(tool, action) == "T1"
 
 
+def is_gated(tool: str, params: Dict[str, Any]) -> bool:
+    """Whether gaia-mcp's authority gate stands between the pick and its
+    effect (T2 and up): approval, Azrael's code, or a refusal.
+
+    2026-12-06: such picks skip the LLM review too. Asked to add AccuWeather
+    to her sites, she picked web(allowlist) (trust_domain, T3) and the review
+    vetoed it for an 'or_allowlist tool' that doesn't exist. Replayed 5 times
+    each on live Core, the review passed the right pick 5 of 15 times and
+    vetoed the wrong one (a file write) 0 of 5; the approval prompt shows
+    Azrael the exact call."""
+    try:
+        from gaia_common.utils.domain_tools import DOMAIN_TOOLS, _canonical, authority_of
+    except ImportError:
+        return False
+    action = _canonical(tool, str((params or {}).get("action", ""))) if tool in DOMAIN_TOOLS else None
+    return action is not None and authority_of(tool, action) in ("T2", "T3", "T4")
+
+
 def _ledger(packet: CognitionPacket, **fields: Any) -> None:
     """One tool_selection record in the outcome ledger (gjuh.2)."""
     try:
