@@ -4143,6 +4143,9 @@ class AgentCore:
                     logger.debug("transmission pushback note failed", exc_info=True)
             _memory_answer = False
             try:
+                # Set on the pushback branch below and read when grounding
+                # comes back; a default for when another branch grounds it.
+                _disputed = ""
                 if _lookup_recalled:
                     _grounding_ctx = None  # answered from the earlier search (bxzc)
                 elif _recent_recall:
@@ -4428,12 +4431,13 @@ class AgentCore:
                     # felt Inner-weather line isn't diluted into a status readout.
                     # d3px.5: her reading says whether this is talk (as the
                     # prompt's casual blocks); the label only without one.
+                    # _delib_intent is read further down (offers_tools, the
+                    # Observer): always set it (2026-12-06, set only in the
+                    # else branch it crashed every deliberation with a reading).
+                    _delib_intent = str(getattr(plan, "intent", "") if plan else "").lower() or _early_intent
                     _delib_talk = talk_by_reading(packet)
-                    if _delib_talk is not None:
-                        _delib_casual = _delib_talk
-                    else:
-                        _delib_intent = str(getattr(plan, "intent", "") if plan else "").lower() or _early_intent
-                        _delib_casual = _delib_intent in _CASUAL_DELIB_INTENTS
+                    _delib_casual = (_delib_talk if _delib_talk is not None
+                                     else _delib_intent in _CASUAL_DELIB_INTENTS)
                     # Use the selected tier for deliberation so Prime's
                     # trained behavior isn't overridden by a hardcoded
                     # Core-flavored reflection pass. Sovereign Duality
