@@ -4192,7 +4192,16 @@ class AgentCore:
                     # 0vuz: skipped as chat, but if she looked this question
                     # up before, her memory of it still answers (no web).
                     # Not for something to compose (im6c).
-                    if not _kr_compose:
+                    # Not for talk either: "Thanks!" had been looked up once,
+                    # never confirmed, and was searched on the web again
+                    # (2026-12-06), while both minds read it as conversation.
+                    _talk_r = None
+                    if _intent_reading is not None:
+                        from gaia_core.cognition.intent_shadow import minds_say_just_talk
+                        _talk_r = minds_say_just_talk(_intent_reading.wait_minds(timeout=1.0))
+                    if _talk_r:
+                        logger.info("KnowledgeRouter: no recall — both minds read conversation")
+                    elif not _kr_compose:
                         from gaia_core.cognition.knowledge_router import recall_answer
                         _grounding_ctx = recall_answer(user_input)
                         _memory_answer = _grounding_ctx is not None

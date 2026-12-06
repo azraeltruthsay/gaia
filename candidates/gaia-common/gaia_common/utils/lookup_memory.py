@@ -400,6 +400,24 @@ def _may_see(rec: dict, asker: str) -> bool:
     return bool(asker) and asker in {t.get("id") for t in rec.get("told_by") or []}
 
 
+# A greeting, thanks or check-in on its own, at most naming her: not a
+# question about the world, so never a lookup to remember (2026-12-06:
+# ten such queries sat in 99 records). "Hello by Adele" still is one.
+_SOCIAL_QUERY_RE = re.compile(
+    r"^\W*(?:"
+    r"(?:thanks?|thank\s+you|thx|ty|ok(?:ay)?|cool|nice|great|awesome|perfect|got\s+it|lol|bye|goodbye)"
+    r"(?:\s+(?:so\s+much|again|you))?"
+    r"|(?:hi|hello|hey|good\s+(?:morning|afternoon|evening|night))"
+    r"|(?:how\s+are\s+you|how\s+are\s+you\s+doing|what'?s\s+new|what'?s\s+up)"
+    r")(?:[\s,.!?]+(?:gaia|there))?"
+    r"(?:[\s,.!?]+(?:how\s+are\s+you(?:\s+doing)?(?:\s+(?:today|tonight))?|really))?[\s,.!?]*$",
+    re.I)
+
+
+def is_social_query(query: str) -> bool:
+    return bool(_SOCIAL_QUERY_RE.match((query or "").strip()))
+
+
 class LookupMemory:
     """File-backed store of remembered lookups, with a searchable archive."""
 
@@ -469,6 +487,10 @@ class LookupMemory:
         retrieved_at, query added, any dispute cleared, since the web just
         corroborated it — rather than duplicated. An archived one comes back.
         """
+        if is_social_query(query):
+            # "Thanks!" was searched once, remembered, and searched on the web
+            # again as "looked up before" (2026-12-06): talk isn't a lookup.
+            return []
         now = now or _now()
         days = VOLATILE_DAYS if is_volatile(query) else STABLE_DAYS
         ids: List[str] = []

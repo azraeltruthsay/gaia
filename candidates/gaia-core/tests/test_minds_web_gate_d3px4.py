@@ -205,3 +205,10 @@ def test_goal_fast_path_follows_her_reading():
     assert st.current_goal and st.current_goal.goal_id == "casual_conversation"
     gd.detect(pkt("greeting", "answer", "think"), None, "s", None, inference=None)
     assert calls  # not the fast path: carried / inferred
+
+
+def test_no_lookup_recall_when_both_minds_read_talk():
+    src = open("/app/gaia_core/cognition/agent_core.py").read()
+    a = src.index("KnowledgeRouter: no recall — both minds read conversation")
+    block = src[a - 900:a + 400]
+    assert "minds_say_just_talk" in block and "recall_answer(user_input)" in block

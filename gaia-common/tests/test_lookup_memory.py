@@ -427,3 +427,17 @@ def test_a_forecast_page_goes_stale_even_when_the_query_didnt_say_weather(tmp_pa
     later = T0 + timedelta(days=VOLATILE_DAYS + 1)
     assert m.recall("Richland weather forecast snow", now=later)[0]["stale"] is True
     assert m.recall("King Arthur sword lady of the lake", now=later)[0]["stale"] is False
+
+
+def test_talk_is_never_remembered_as_a_lookup(tmp_path):
+    """2026-12-06: 'Thanks!' was remembered, then searched again on the web."""
+    from gaia_common.utils.lookup_memory import LookupMemory, is_social_query
+    for q in ("Thanks!", "Good evening, GAIA.", "Hey GAIA, how are you doing today?", "what's new?"):
+        assert is_social_query(q), q
+    for q in ("Hello by Adele", "How are you built?", "What is new in Python 3.13?",
+              "Thanks for the tungsten answer, what about iron?"):
+        assert not is_social_query(q), q
+    lm = LookupMemory(tmp_path)
+    assert lm.remember("Thanks!", [{"title": "t", "url": "https://x.example/a",
+                                    "snippet": "Thanks is an expression of gratitude used widely in English."}]) == []
+    assert not list(tmp_path.glob("*.json"))
