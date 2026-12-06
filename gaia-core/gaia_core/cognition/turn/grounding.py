@@ -73,8 +73,12 @@ def is_chitchat(user_input: str) -> bool:
     s = user_input.strip()
     low = s.lower()
     starts = any(low.startswith(m) for m in _CHITCHAT_MARKERS)
-    return (low in _CHITCHAT_PHRASES or (len(s) < 80 and starts)
-            or any(m in low for m in _OPINION_MARKERS))
+    return low in _CHITCHAT_PHRASES or (len(s) < 80 and starts) or asks_her_view(low)
+
+
+def asks_her_view(text: str) -> bool:
+    low = (text or "").lower()
+    return any(m in low for m in _OPINION_MARKERS)
 
 
 def intent_says_skip(intent_reading, early_intent: str) -> bool:
@@ -155,3 +159,86 @@ def ground(agent, user_input: str, session_id: str, own_names, intent_reading, e
     except Exception:
         logger.debug("Stage 0 Grounding failed (non-blocking)", exc_info=True)
         return None
+
+
+# --- The semantic probe's grounding, attached once the packet exists ----------------------
+
+# ar2: one skip-list for the probe's CIL and web grounding, for intents where
+# grounding conflicts with self-knowledge (the cognitive index leaked service
+# blueprints into identity answers); the auto/KG grounding allows time and status.
+_PROBE_WEB_SKIP = {"recitation", "greeting", "identity", "time", "chat", "status", "clarification"}
+_PROBE_AUTO_SKIP = {"recitation", "greeting", "identity", "chat", "clarification"}
+
+_WEB_SKIP_LOG = {
+    "opinion": "Web grounding skipped: user solicits opinion — factual lookup doesn't help",
+    "url": "Web grounding skipped: user prompt names a URL — web.fetch is the right source",
+    "local_file": "Web grounding skipped: user prompt names a local file path — file.read is the right source",
+}
+
+
+def _web_skip(prompt: str) -> Optional[str]:
+    """jis: a named file or URL is file.read / web.fetch territory, and web
+    results injected first override her choosing the tool; asked her view, a
+    lookup doesn't help."""
+    if asks_her_view(prompt):
+        return "opinion"
+    if names_url(prompt):
+        return "url"
+    if names_local_file(prompt):
+        return "local_file"
+    return None
+
+
+def _field(packet, key, value, type_, source):
+    from gaia_common.protocols.cognition_packet import DataField
+    packet.content.data_fields.append(DataField(key=key, value=value, type=type_, source=source))
+
+
+def attach(packet, probe_result, grounding_context, user_input: str, *, early_intent, intent_reading) -> None:
+    """The probe's CIL and web grounding, Stage 0's neural grounding and the
+    KG's recent facts (hkv), each where it helps."""
+    intent = str(getattr(getattr(packet, 'intent', None), 'user_intent', '') or '').lower()
+    # aba: the real classifier hasn't run yet; the early estimate stands in.
+    intent = intent or early_intent or ""
+    veto = False   # d3px.5: the minds veto the probe's grounding
+    try:
+        if intent_reading is not None:
+            from gaia_core.cognition import intent_shadow
+            veto = intent_shadow.minds_veto_ground(intent_reading.wait_minds(timeout=1.0))
+    except Exception:
+        logger.debug("probe grounding minds reading failed", exc_info=True)
+    web_ok = intent not in _PROBE_WEB_SKIP and not veto
+    auto_ok = intent not in _PROBE_AUTO_SKIP and not veto
+    if veto:
+        logger.info("Probe grounding: off — both minds read no lookup needed")
+    skip = _web_skip(getattr(getattr(packet, 'content', None), 'original_prompt', '') or '')
+
+    cil = getattr(probe_result, 'cil_grounding', None) if probe_result else None
+    if cil and web_ok:
+        _field(packet, 'cil_grounding', cil, 'json', 'cognitive_index')
+        logger.info("CIL grounding injected: %d entities → %s", len(cil), list(cil.keys()))
+    elif cil:
+        logger.info("CIL grounding skipped for intent=%s", intent)
+    web = getattr(probe_result, 'web_grounding', None) if probe_result else None
+    if web and web_ok and not skip:
+        _field(packet, 'web_grounding', web, 'json', 'web_search_fallback')
+        logger.info("Web fallback grounding injected: %d entities → %s", len(web), list(web.keys()))
+    elif web and skip:
+        logger.info(_WEB_SKIP_LOG[skip])
+    if probe_result:
+        packet.metrics.semantic_probe = probe_result.to_metrics_dict()
+
+    if grounding_context and auto_ok:
+        _field(packet, 'auto_grounding', grounding_context, 'json', 'neural_grounding_stage0')
+        logger.info("Neural grounding injected: %d entities → %s", len(grounding_context), list(grounding_context.keys()))
+    elif grounding_context:
+        logger.info("Neural grounding skipped for intent=%s", intent)
+    if auto_ok:   # hkv: recent, decay-scored KG facts about what was just mentioned
+        try:
+            from gaia_core.cognition.kg_recency_grounding import recency_grounding_for_prompt
+            recent = recency_grounding_for_prompt(user_input or "")
+            if recent:
+                _field(packet, 'kg_recency_grounding', recent, 'string', 'knowledge_graph_stage8')
+                logger.info("KG recency grounding injected (%d chars)", len(recent))
+        except Exception:
+            logger.debug("KG recency grounding failed", exc_info=True)

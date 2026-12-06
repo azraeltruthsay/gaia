@@ -34,3 +34,27 @@ def detect(agent, packet, pipeline_depth: str, session_id: str, source, metadata
             }, session_id, source=source, destination_context=metadata)
     except Exception:
         logger.debug("Goal detection failed (non-fatal)", exc_info=True)
+
+
+def start(agent, packet, session_id: str, pipeline_depth: str, *, intent_reading, early_intent):
+    """(detector, inference): rdq1.7, the goal is inferred in the background
+    beside RAG, intent detection and retrieval, on whichever mind holds the
+    GPU (on the CPU it took the cores embeddings need); with both minds on
+    the CPU the goal carries over. THINKER only."""
+    if pipeline_depth != "THINKER":
+        return None, None
+    detector = inference = None
+    try:
+        from gaia_core.cognition.agent_core import _gpu_role
+        from gaia_core.cognition.goal_detector import GoalDetector
+        role = _gpu_role()
+        detector = GoalDetector(config=agent.config)
+        if role:
+            # d3px.5: her reading as the hint; the embedding's estimate without one.
+            minds = intent_reading.minds if intent_reading is not None else None
+            hint = f"{minds['act']} ({minds['depth']})" if minds and minds.get("act") else early_intent
+            inference = detector.start_inference(packet, agent.session_manager, session_id, agent.model_pool,
+                                                 intent=hint, role=role)
+    except Exception:
+        logger.debug("Goal inference could not start (non-fatal)", exc_info=True)
+    return detector, inference

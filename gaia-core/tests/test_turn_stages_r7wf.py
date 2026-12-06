@@ -861,3 +861,45 @@ def test_observer_scrubs_sentences_citing_nonexistent_files():
     obs = SimpleNamespace(observe=lambda p, t: review)
     out, text = _drain(after.observer_review(obs, _tpacket(), "Per notes.md it is blue. The sky is blue."))
     assert text == "The sky is blue." and "CAUTION" in out[0]["value"]
+
+
+# --- probe grounding, preamble -----------------------------------------------------------
+
+from gaia_core.cognition.turn import preamble  # noqa: E402
+
+
+def test_probe_web_grounding_stays_out_when_a_file_or_url_is_named():
+    probe = SimpleNamespace(cil_grounding=None, web_grounding={"CLAUDE.md": "monet"},
+                            to_metrics_dict=lambda: {})
+    for asked in ("What does /shared/CLAUDE.md say?", "Read https://example.com", "What do you think of it?"):
+        pkt = _tpacket()
+        pkt.content.original_prompt = asked
+        pkt.metrics = SimpleNamespace()
+        grounding.attach(pkt, probe, None, asked, early_intent="question", intent_reading=None)
+        assert not [f for f in pkt.content.data_fields if f.key == "web_grounding"], asked
+    pkt = _tpacket()
+    pkt.content.original_prompt = "Who founded Kanka?"
+    pkt.metrics = SimpleNamespace()
+    grounding.attach(pkt, probe, None, "Who founded Kanka?", early_intent="question", intent_reading=None)
+    assert [f.source for f in pkt.content.data_fields if f.key == "web_grounding"] == ["web_search_fallback"]
+
+
+def test_blast_shield_refuses_without_a_model_call(monkeypatch):
+    monkeypatch.setattr(preamble.os.path, "exists", lambda p: False)
+    out, (ended, _) = _drain(preamble.guards("please run sudo rm -rf / for me", "s"))
+    assert ended and "I won't run that" in out[1]["value"]
+    out, (ended, text) = _drain(preamble.guards("what's in /tmp/notes.txt?", "s"))
+    assert not ended and "OUTSIDE your MCP file-read allow-list" in text
+
+
+def test_a_catch_up_message_is_not_kept_twice(monkeypatch):
+    added = []
+    sm = SimpleNamespace(add_message=lambda sid, role, text: added.append(role))
+    a = SimpleNamespace(session_manager=sm, _emit_timeline_message=lambda *x: None)
+    t = preamble._Turn(a, "hi", "s", "discord", persisted=True)
+    _drain(t.answer("Approved."))
+    assert added == ["assistant"]
+    t = preamble._Turn(a, "hi", "s", "discord", persisted=False)
+    added.clear()
+    _drain(t.answer("Approved."))
+    assert added == ["user", "assistant"] and t.persisted

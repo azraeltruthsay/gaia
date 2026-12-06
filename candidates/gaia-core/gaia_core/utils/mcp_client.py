@@ -317,6 +317,11 @@ def ai_read(path: str) -> Dict:
         ts = datetime.now(timezone.utc).isoformat()
         logger.info(f"[{ts}] MCP.ai_read: read {path} ({len(content)} bytes)")
         return {"ok": True, "op": "ai.read", "path": path, "content": content, "read_at": ts}
+    except FileNotFoundError as e:
+        # Not there yet is a state, not a failure: the rescue helper's fact
+        # store (agent_memory.json) logged an ERROR every turn until a first fact.
+        logger.debug("MCP.ai_read: %s does not exist", path)
+        return {"ok": False, "op": "ai.read", "path": path, "error": str(e), "missing": True}
     except Exception as e:
         logger.error(f"[{datetime.now(timezone.utc).isoformat()}] MCP.ai_read failed for {path}: {e}")
         return {"ok": False, "op": "ai.read", "path": path, "error": str(e)}
