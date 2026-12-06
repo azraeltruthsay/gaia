@@ -17,14 +17,9 @@ from typing import Generator, Dict, Any, List, Optional, Tuple
 from gaia_core.cognition.external_voice import ExternalVoice
 from gaia_core.cognition.self_reflection import reflect_and_refine
 from gaia_core.cognition.cognitive_audit import run_cognitive_self_audit
-from gaia_core.cognition.history_review import review_history
-from gaia_core.utils.prompt_builder import build_from_packet, offers_tools, talk_by_reading
+from gaia_core.utils.prompt_builder import build_from_packet
 from gaia_core.cognition.intent_shadow import minds_reply_shape
 from gaia_core.utils.output_router import route_output, _strip_think_tags_robust
-# TODO: [GAIA-REFACTOR] chat_logger.py module not yet migrated.
-# from app.utils.chat_logger import log_chat_entry, log_chat_entry_structured
-log_chat_entry = lambda *args, **kwargs: None  # Placeholder
-log_chat_entry_structured = lambda *args, **kwargs: None  # Placeholder
 from gaia_core.utils.stream_observer import StreamObserver
 import gaia_core.utils.mcp_client as mcp_client
 from gaia_core.config import get_config
@@ -34,11 +29,6 @@ from gaia_common.utils.error_logging import log_gaia_error
 _config = get_config()
 constants = getattr(_config, 'constants', {})
 from gaia_common.utils.thoughtstream import write as ts_write
-# Persona switcher for dynamic persona/knowledge-base selection
-from gaia_core.behavior.persona_switcher import get_persona_for_request, get_persona_for_knowledge_base
-# Pre-cognition semantic probe (vector lookup before intent detection)
-from gaia_core.cognition.semantic_probe import get_session_probe_stats
-from gaia_core.cognition.cognitive_dispatcher import process_execution_results
 from gaia_core.cognition import outcome_ledger
 from gaia_core.cognition.knowledge_enhancer import enhance_packet
 from gaia_core.cognition import kb_approval
@@ -55,7 +45,7 @@ from gaia_common.protocols.cognition_packet import (
     # Output Routing (Spinal Column)
     OutputDestination, OutputRouting, DestinationTarget,
 )
-from gaia_core.cognition.nlu.intent_detection import detect_intent, Plan, _detect_fragmentation_request, _has_named_work_signal
+from gaia_core.cognition.nlu.intent_detection import Plan, _has_named_work_signal
 from gaia_core.cognition.nlu.intent_detection import is_conversation_recall as _is_conv_recall
 from gaia_core.cognition.nlu.intent_detection import is_own_history as _is_own_history
 from gaia_core.cognition.nlu.intent_detection import is_about_asker as _is_about_asker
@@ -70,7 +60,6 @@ from gaia_common.utils.host_facts import asks_about_host, host_facts_text
 from gaia_common.utils.message_shape import asking_text
 from gaia_common.utils.palace_library import asks_about_palace
 from gaia_core.cognition.finding_grounding import turn_evidence
-from gaia_core.cognition.knowledge_router import weakest_last
 from gaia_core.cognition.second_mind import keeps_to_text, states_something, unbacked
 from gaia_core.cognition.told_facts import (
     MIN_MATCH,
@@ -104,7 +93,6 @@ import gaia_core.utils.gaia_rescue_helper as rescue_helper
 # Loop Detection System
 from gaia_core.cognition.loop_recovery import (
     get_recovery_manager,
-    cleanup_session_manager,
     build_loop_detection_config_from_constants
 )
 
@@ -1460,7 +1448,6 @@ class AgentCore:
         destination: str = "cli_chat",
         source: str = "cli",
         metadata: dict = None,
-        reflex_text: str = "",
         attachments: list = None
     ) -> Generator[Dict[str, Any], None, None]:
         """
@@ -1513,7 +1500,6 @@ class AgentCore:
             }
             return
 
-        lite_fallback_acquired = False
 
         # Normalize metadata
         _metadata = metadata or {}
@@ -1851,7 +1837,6 @@ class AgentCore:
             _parallel_observer_model_name = None
             post_run_observer = None
             disable_observer = True # Default to safe
-            reflex_text = "" # Default to empty
             
             try:
                 logger.info("AgentCore: run_turn start")
@@ -2351,9 +2336,6 @@ class AgentCore:
 
                 phase_header = f"\n\n{header_icon} **[({role_label}) {identity_label}]**\n"
 
-                # If this is a refinement turn, add that context
-                if reflex_text and debate_turn == 1:
-                    phase_header = f"\n\n---\n🔄 **Refinement from Council ({role_label} {identity_label})**\n"
                 
                 yield {"type": "token", "value": phase_header}
 
@@ -2435,319 +2417,16 @@ class AgentCore:
             full_response, selected_model_name = yield from _t_quality.run(
                 self, packet, user_input, full_response, selected_model_name)
 
-            if post_run_observer and not disable_observer:
-                try:
-                    review = post_run_observer.observe(packet, full_response)
-                    note = f"[Observer] {review.level.upper()}: {review.reason}"
-                    if review.suggestion:
-                        note += f" | Suggestion: {review.suggestion}"
-                    logger.info("Post-stream observer review: %s", note)
-                    yield {"type": "token", "value": f"\n\n{note}\n"}
-
-                    # Scrub confabulated file references from the response.
-                    # The observer catches fake paths at CAUTION level — strip
-                    # sentences that reference nonexistent files so the user
-                    # doesn't see hallucinated sources.
-                    if review.level == "CAUTION" and "nonexistent file" in review.reason:
-                        import re as _re_scrub
-                        # Extract the fake file names from the observer reason
-                        _fab_match = _re_scrub.search(r'nonexistent file\(s\): (.+)$', review.reason)
-                        if _fab_match:
-                            fake_names = [f.strip() for f in _fab_match.group(1).split(',')]
-                            for fake in fake_names:
-                                # Remove sentences/lines that reference the fake file
-                                escaped = _re_scrub.escape(fake)
-                                full_response = _re_scrub.sub(
-                                    r'[^\n.]*' + escaped + r'[^\n.]*[.\n]?',
-                                    '', full_response
-                                    )
-                                full_response = full_response.strip()
-                                logger.info("AgentCore: Scrubbed %d confabulated file reference(s) from response", len(fake_names))
-                except Exception:
-                    logger.warning("Post-stream observer review failed; continuing without interruption.", exc_info=True)
-
             _mark("after_generation")
-            # (rdq1, 2026-12-01: observer scoring, which filled a buffer for
-            # automatic training, is retired with automatic training.)
-            # ── Lookup memory feedback (6afh, async, non-blocking) ──
-            # Did the answer come from the lookups it was grounded on? A
-            # hedge or invented names marks them unhelpful for this question
-            # (next time: search again); a supported answer confirms them
-            # (next time: memory may answer alone).
-            try:
-                self._lookup_feedback(full_response, packet)
-            except Exception:
-                logger.debug("Lookup memory feedback hook failed", exc_info=True)
+            # Routing, what is kept, feedback, learning, loop check, the packet (turn/after.py).
+            from gaia_core.cognition.turn import after as _t_after
+            yield from _t_after.run(
+                self, packet, plan, user_input, session_id, source, destination, _metadata, full_response,
+                selected_model_name=selected_model_name, selected_model=selected_model,
+                observers=(observer_instance, active_stream_observer, post_run_observer, disable_observer),
+                grounding_ctx=_grounding_ctx, loop_manager=loop_manager, build=build_from_packet,
+                kv_prefix_active=_kv_prefix_active)
 
-            # --- Output Routing & Persistence (Always Run) ---
-            # This function now needs to handle the v0.3 packet
-            routed_output = route_output(full_response, packet, self.ai_manager, session_id, destination)
-            user_facing_response = routed_output.get("response_to_user", full_response) if isinstance(routed_output, dict) else full_response
-            execution_results = routed_output.get("execution_results", []) if isinstance(routed_output, dict) else []
-
-            packet.reasoning.reflection_log.append(ReflectionLog(step="execution_results", summary=str(execution_results)))
-
-            logger.debug(f"User-facing response after routing: {user_facing_response}")
-
-            # Epistemic citation check — warn user if fabricated citations detected
-            epistemic_warning = ""
-            try:
-                eg_config = self.config.constants.get("EPISTEMIC_GUARDRAILS", {})
-                if eg_config.get("annotate_unverified_citations", True):
-                    max_before_warn = eg_config.get("max_unverified_citations_before_warning", 1)
-                    reflection_logs = getattr(packet.reasoning, 'reflection_log', []) or []
-                    for log_entry in reflection_logs:
-                        step = getattr(log_entry, 'step', '') if hasattr(log_entry, 'step') else log_entry.get('step', '')
-                        summary = getattr(log_entry, 'summary', '') if hasattr(log_entry, 'summary') else log_entry.get('summary', '')
-                        if step in ('observer_path_validation', 'observer_citation_verification'):
-                            warning_count = summary.count('does not exist') + summary.count('Unverified')
-                            if warning_count >= max_before_warn:
-                                epistemic_warning = (
-                                    "\n\n---\n*[Observer: Some file references in this response "
-                                    "could not be verified against the knowledge base. "
-                                    "Information may be from general knowledge rather than "
-                                    "retrieved documents.]*\n---\n"
-                                )
-                                break
-            except Exception:
-                logger.debug("Epistemic citation check failed", exc_info=True)
-
-            _header = self._build_response_header(selected_model_name, packet, observer_instance, active_stream_observer, post_run_observer)
-            
-            # --- Speculative Response Comparison & Epistemic Validation ---
-            final_yield_text = user_facing_response
-            if reflex_text:
-                # Value check: similarity ratio and length growth
-                from difflib import SequenceMatcher
-                ratio = SequenceMatcher(None, reflex_text, user_facing_response).ratio()
-                self.logger.warning(f"AgentCore: Epistemic check ratio={ratio:.2f} for reflex vs response")
-                
-                is_sufficient = ratio > 0.8 and len(user_facing_response) < (len(reflex_text) * 1.2)
-                
-                if is_sufficient:
-                    self.logger.info(f"AgentCore: speculative reflex was sufficient (match={ratio:.2f}); skipping follow-up.")
-                    final_yield_text = "" # Don't yield a redundant follow-up
-                else:
-                    # EPISTEMIC VALIDATION: Check for contradictions or significant inaccuracies
-                    # If the ratio is very low, it's likely a hallucination or a completely different topic.
-                    if ratio < 0.4:
-                        self.logger.warning(f"AgentCore: Epistemic mismatch detected (ratio={ratio:.2f}); labeling as correction.")
-                        final_yield_text = "\n\n---\n⚠️ **[Correction — deeper analysis follows]**\n" + user_facing_response
-                        
-                        # Log thought seed for Samvega introspection (internal only, not user-facing)
-                        seed_msg = f"THOUGHT_SEED: Nano hallucination detected on prompt '{user_input[:30]}...'. Reflex said '{reflex_text[:30]}...', Core said '{user_facing_response[:30]}...'. Investigating prevention."
-                        self.logger.info(seed_msg)
-                        # Persist to /knowledge/seeds/ so heartbeat can triage
-                        try:
-                            from gaia_core.cognition.thought_seed import save_thought_seed
-                            save_thought_seed(seed_msg, packet, self.config)
-                        except Exception as _seed_exc:
-                            logger.debug("AgentCore: thought seed save failed (non-fatal): %s", _seed_exc)
-                    else:
-                        self.logger.info(f"AgentCore: reflex insufficient (match={ratio:.2f}); yielding full response as refinement.")
-                        final_yield_text = "\n\n---\n🔄 **[Refinement — here's the fuller answer]**\n" + user_facing_response
-
-            # (rdq1, 2026-12-01: the keyword "confabulation gate" that stood here
-            # is retired. It matched phrases like "looks good" without retrieved
-            # documents; the deliberated path's pre-send check and cross-tier
-            # audit check her claims against what she actually retrieved.)
-
-            # IMPORTANT: If we already streamed the response tokens, do NOT yield it again as a single chunk.
-            # Only yield if it's a 'Refinement' (reflex_text was present and response differs).
-            if final_yield_text:
-                if reflex_text:
-                    # Reflex was sent early — yield the full response as a refinement
-                    yield {"type": "token", "value": _header + final_yield_text + epistemic_warning}
-                    logger.debug("Yielded refinement after reflex")
-                else:
-                    # Response was already streamed during debate loop — don't duplicate
-                    logger.debug("Suppressing final yield: already streamed in debate loop.")
-
-            # If the response came from the Oracle path, persist it as a learned fact
-            # so future turns can answer locally without another external call.
-            try:
-                backend_env = (os.getenv("GAIA_BACKEND") or "").lower()
-                if "oracle" in (selected_model_name or "").lower() or backend_env.startswith("oracle"):
-                    rescue_helper.remember_fact(key=user_input, value=user_facing_response, note="sourced_from=oracle")
-            except Exception:
-                logger.debug("AgentCore: failed to log oracle-sourced fact", exc_info=True)
-            
-            # Use the routed user-facing response for all persistence.
-            # full_response may be empty if the LLM stream yielded nothing,
-            # but user_facing_response always has content (route_output provides fallbacks).
-            packet.response.candidate = user_facing_response
-            packet.response.confidence = 0.93 # Placeholder
-            self.ai_manager.status["last_response"] = user_facing_response
-            # Don't save degenerate or triage-contaminated responses to session history.
-            # Also strip turn markers that would poison future context.
-            _save_text = strip_think_tags(user_facing_response).strip()
-            import re as _re_save
-            _save_text = _re_save.sub(r'\s*\bassistant\b\s*', ' ', _save_text, flags=_re_save.IGNORECASE).strip()
-            _save_text = _re_save.sub(r'\s*\buser\b\s*$', '', _save_text, flags=_re_save.IGNORECASE).strip()
-            _is_garbage = (
-                not _save_text or len(_save_text) <= 5
-                or any(m in _save_text.upper() for m in ["ESCALATE", "CONFIDENCE ASSESSMENT TASK"])
-                or _save_text.lower().startswith("i'm having trouble responding")
-                or _save_text.lower().startswith("an unexpected error")
-            )
-            if not _is_garbage:
-                self.session_manager.add_message(session_id, "assistant", _save_text)
-            else:
-                logger.warning("Skipping session save — degenerate response: %s", _save_text[:100])
-            self._emit_timeline_message(session_id, "assistant", source)
-
-            if execution_results:
-                process_execution_results(execution_results, self.session_manager, session_id, packet)
-
-                messages = build_from_packet(packet, task_instruction_key="execution_feedback", kv_prefix_active=_kv_prefix_active)
-                voice = ExternalVoice(model=selected_model, model_pool=self.model_pool, config=self.config, messages=messages, source="agent_core", observer=active_stream_observer, context={"packet": packet}, session_id=session_id)
-                stream_generator = voice.stream_response()
-                concluding_response = "".join([str(token) for token in stream_generator if isinstance(token, str)])
-                self.session_manager.add_message(session_id, "assistant", concluding_response)
-                yield {"type": "token", "value": concluding_response}
-
-            # KV prefix save handled by engine manager during model unload/shutdown.
-            # No background threads — controlled save at controlled time.
-
-            log_chat_entry(user_input, user_facing_response, source=source, session_id=session_id, metadata=_metadata)
-            log_chat_entry_structured(user_input, user_facing_response, source=source, session_id=session_id, metadata=_metadata)
-            turn_end_event = {"type": "turn_end", "user": user_input, "assistant": user_facing_response}
-            probe_stats = get_session_probe_stats(session_id)
-            if probe_stats:
-                turn_end_event["probe_session_stats"] = probe_stats
-            ts_write(turn_end_event, session_id, source=source, destination_context=_metadata)
-            self.session_manager.record_last_activity()
-    
-            # --- Post-Response Learning: save successful grounded knowledge ---
-            # Memento-style skill creation: if we used grounding data and the
-            # response was good, save the Q&A to MemPalace for faster future retrieval.
-            if _grounding_ctx and _grounding_ctx.has_grounding and user_facing_response:
-                _resp_clean = strip_think_tags(user_facing_response).strip()
-                if len(_resp_clean) > 20 and "having trouble" not in _resp_clean.lower():
-                    try:
-                        from gaia_core.cognition.knowledge_router import save_learned_knowledge
-                        _best_source = _grounding_ctx.best_result.source if _grounding_ctx.best_result else "unknown"
-                        save_learned_knowledge(
-                            query=user_input,
-                            answer=_resp_clean[:500],
-                            source=_best_source,
-                            success=True,
-                            domain=plan.intent if plan else "general",
-                        )
-                    except Exception:
-                        logger.debug("Post-response learning failed (non-blocking)", exc_info=True)
-
-            # --- Loop Detection: Record output and check for loops ---
-            if loop_manager and loop_manager.enabled:
-                try:
-                    # Record the output for similarity detection
-                    loop_manager.record_output(full_response)
-    
-                    # Record state snapshot
-                    loop_manager.record_state(
-                        goal=plan.intent if plan else "",
-                        state_snapshot={
-                            "packet_id": packet.header.packet_id,
-                            "session_id": session_id,
-                            "tool_routing": packet.tool_routing.execution_status.value if packet.tool_routing else None
-                        }
-                    )
-    
-                    # Check for loop patterns
-                    loop_result = loop_manager.check_and_handle(
-                        session_id=session_id,
-                        packet_id=packet.header.packet_id,
-                        goal=plan.intent if plan else "",
-                        last_output=full_response
-                    )
-    
-                    if loop_result and loop_result.is_loop:
-                        # Update packet with loop state
-                        from gaia_common.protocols.cognition_packet import LoopState
-                        packet.loop_state = LoopState(
-                            detected_at=loop_result.evidence.get("detected_at", ""),
-                            loop_type=loop_result.primary_category.value,
-                            pattern=loop_result.pattern,
-                            reset_count=loop_result.reset_count,
-                            confidence=loop_result.confidence,
-                            triggered_by=loop_result.triggered_by,
-                            in_recovery=not loop_result.should_warn,
-                            warned=loop_result.should_warn
-                        )
-    
-                        # Notify user
-                        notification = loop_manager.get_notification(loop_result)
-                        if loop_result.should_warn:
-                            # Warning only - add note to output
-                            warn_msg = f"\n\n---\n⚠️ **Loop Warning**: {notification.get('toast', {}).get('body', 'Repetitive pattern detected.')}\n---"
-                            yield {"type": "token", "value": warn_msg}
-                            log_gaia_error(logger, "GAIA-CORE-025", notification.get('status_line', ''))
-                        else:
-                            # Reset triggered - will inject recovery context next turn
-                            reset_msg = f"\n\n---\n🔄 **Loop Detected**: {notification.get('toast', {}).get('body', 'Resetting to try a different approach.')}\n---"
-                            yield {"type": "token", "value": reset_msg}
-                            log_gaia_error(logger, "GAIA-CORE-026", notification.get('status_line', ''))
-    
-                        ts_write({
-                            "type": "loop_detection",
-                            "pattern": loop_result.pattern,
-                            "confidence": loop_result.confidence,
-                            "action": "warn" if loop_result.should_warn else "reset",
-                            "reset_count": loop_result.reset_count
-                        }, session_id, source=source, destination_context=_metadata)
-    
-                    # Clear recovery context if we successfully completed without looping
-                    if not loop_result or not loop_result.is_loop:
-                        loop_manager.clear_recovery_context()
-                        # Evict session loop state to prevent memory leak
-                        cleanup_session_manager(session_id)
-
-                except Exception:
-                    logger.debug("Loop detection: post-turn check failed", exc_info=True)
-    
-            packet.status.finalized = True
-            packet.status.state = PacketState.COMPLETED
-            packet.compute_hashes() # Compute final integrity hashes
-            logger.info(f"🧠 Final CognitionPacket: {packet.to_json()}")
-    
-            # Write a serializable version to thoughtstream to avoid Enum serialization issues
-            try:
-                ts_write({"type": "cognition_packet", "packet": packet.to_serializable_dict()}, session_id, source=source, destination_context=_metadata)
-            except Exception:
-                logger.exception("Failed to write cognition_packet to thoughtstream using serializable dict")
-    
-            # Analyze dev_matrix for task completion
-            # TODO: [GAIA-REFACTOR] dev_matrix_analyzer.py module not yet migrated.
-            # Best-effort bookkeeping step — must NEVER take down the turn it
-            # rides on. Live crash 2026-10-13: a TypeError inside
-            # DevMatrixAnalyzer.__init__ (base_path resolved to None) was only
-            # caught by `except ImportError`, so it propagated out of
-            # run_turn() and killed the whole streaming response — the user
-            # got nothing, not even the synthesized error packet. Catch
-            # broadly; log so a real regression here is still visible.
-            try:
-                from gaia_core.utils.dev_matrix_analyzer import DevMatrixAnalyzer
-                dev_matrix_analyzer = DevMatrixAnalyzer(self.config)
-                newly_resolved = dev_matrix_analyzer.analyze_and_update()
-            except ImportError:
-                newly_resolved = []  # Placeholder until migration
-            except Exception:
-                logger.exception("dev_matrix analysis failed (non-fatal, turn continues)")
-                newly_resolved = []
-    
-            # If we're in Discord and the Discord task was just resolved, log it prominently
-            if newly_resolved and "discord" in source.lower():
-                for task in newly_resolved:
-                    task_name = task.get('task', '')
-                    if 'discord' in task_name.lower():
-                        logger.info(f"🎉 GAIA autonomously marked '{task_name}' as resolved while using Discord!")
-                        ts_write({
-                            "type": "autonomous_task_completion",
-                            "task": task_name,
-                            "context": "Resolved while actively using Discord integration",
-                            "source": source,
-                        }, session_id)
-            
             packet.metrics.latency_ms = int((_time.perf_counter() - t0) * 1000)
             logger.info(f"AgentCore: run_turn total took {packet.metrics.latency_ms / 1000:.2f}s")
             
@@ -2769,8 +2448,6 @@ class AgentCore:
                 if observer_model_name:
                     self.model_pool.release_model_for_role(observer_model_name)
                 self.model_pool.release_model_for_role(selected_model_name)
-                if 'lite_fallback_acquired' in locals() and lite_fallback_acquired:
-                    self.model_pool.release_model_for_role('lite')
             except Exception:
                 self.logger.debug("AgentCore: release_model_for_role failed during final cleanup", exc_info=True)
             logger.info("AgentCore: Released models for turn context")
@@ -4042,112 +3719,6 @@ class AgentCore:
         else:
             self.logger.warning("No model available for continuation generation")
             yield {"type": "token", "value": "\n*[No model available for continuation]*\n"}
-
-    def generate_instant_reflex(self, packet: CognitionPacket) -> str:
-        """
-        Executes a fast, non-streaming Reflex response with a minimal packet.
-        Returns the generated text, or "" to defer to run_turn().
-        """
-        # Sovereign Duality: Nano is deprecated. Only use if explicitly enabled.
-        nano_cfg = self.config.MODEL_CONFIGS.get("nano", {})
-        if not nano_cfg.get("enabled", False) or "nano" not in self.model_pool.models:
-            return ""
-
-        try:
-            # Create a "Thin" version of the packet for speed
-            from gaia_core.utils.prompt_builder import build_from_packet
-            reflex_messages = build_from_packet(packet, slim_mode=True)
-            user_input = packet.content.original_prompt or ""
-
-            # Direct non-streaming call to Reflex (Nano), capped at 256 tokens.
-            # Thinking always disabled for Nano — speed is the priority.
-            res = self.model_pool.forward_to_model(
-                "nano",
-                messages=reflex_messages,
-                max_tokens=256,
-                temperature=0.0,
-                chat_template_kwargs={"enable_thinking": False},
-            )
-
-            if isinstance(res, dict):
-                reflex_text = res.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                # Capability gate: Nano signals it can't answer confidently.
-                # Check anywhere in the response, not just start — Nano often
-                # prepends time/context before the ESCALATE marker.
-                if "ESCALATE" in reflex_text.upper():
-                    self.logger.info("Reflex: Nano self-escalated — deferring to run_turn()")
-                    return ""
-                # Strip think tags and suppress repetition
-                reflex_text = strip_think_tags(reflex_text).strip()
-                reflex_text = self._suppress_repetition(reflex_text)
-                # Time sanity check: if Nano claims a time, verify it's within
-                # 2 minutes of now. Small models hallucinate times.
-                if self._reflex_time_is_stale(reflex_text):
-                    self.logger.warning("Speculative reflex returned stale/hallucinated time — deferring to run_turn()")
-                    return ""
-                # Degenerate output → defer to full run_turn() pipeline
-                if self._is_degenerate_output(reflex_text, user_input):
-                    self.logger.warning("Speculative reflex produced degenerate output — deferring to run_turn()")
-                    return ""
-                # Identity and Sanity check
-                if self.identity_guardian.validate_reflex(reflex_text):
-                    return reflex_text
-                else:
-                    self.logger.warning("Speculative reflex suppressed by IdentityGuardian.")
-                    return ""
-        except Exception:
-            self.logger.debug("Speculative reflex failed", exc_info=True)
-        return ""
-
-    def _reflex_time_is_stale(self, text: str) -> bool:
-        """Check if a Reflex response contains a time that's more than 2 minutes off.
-
-        Small models (0.8B) sometimes hallucinate plausible-looking times instead
-        of copying from the few-shot example. This catches that.
-        """
-        import re
-
-        # Look for time patterns like "11:54 AM" or "3:45 PM"
-        time_match = re.search(r'(\d{1,2}):(\d{2})\s*(AM|PM)', text, re.IGNORECASE)
-        if not time_match:
-            return False  # No time claim — not a time question, no check needed
-
-        try:
-            hour = int(time_match.group(1))
-            minute = int(time_match.group(2))
-            ampm = time_match.group(3).upper()
-
-            # Convert to 24h
-            if ampm == "PM" and hour != 12:
-                hour += 12
-            elif ampm == "AM" and hour == 12:
-                hour = 0
-
-            # Get current local time (same tz logic as prompt_builder)
-            from gaia_common.utils.locality import local_now
-            now = local_now()
-
-            # Compare hours and minutes
-            claimed_minutes = hour * 60 + minute
-            actual_minutes = now.hour * 60 + now.minute
-            diff = abs(claimed_minutes - actual_minutes)
-            # Handle midnight wrap
-            if diff > 720:
-                diff = 1440 - diff
-
-            if diff > 2:
-                self.logger.warning(
-                    "Reflex time sanity: claimed %02d:%02d, actual %02d:%02d (diff=%d min)",
-                    hour, minute, now.hour, now.minute, diff,
-                )
-                return True
-        except Exception as _time_exc:
-            logger.debug("AgentCore: reflex time stale check failed: %s", _time_exc)
-        return False
-
-    def _run_speculative_reflex(self, packet: CognitionPacket) -> str:
-        """Legacy internal wrapper."""
-        return self.generate_instant_reflex(packet)
 
     def _translate_adversarial_intent(self, user_input: str) -> str:
         """Translate an adversarial payload into a safe summary via Nano.

@@ -839,3 +839,25 @@ def test_quality_gate_in_gear_2_neither_shifts_nor_forces_gear_1(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: calls.append(a[0]))
     out, (text, model) = _drain(quality_gate.run(None, _tpacket(), "Explain sharding", "", "core"))
     assert model == "prime" and text.startswith("Sharding") and calls == []
+
+
+# --- after --------------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import after  # noqa: E402
+
+
+def test_history_keeps_the_word_assistant_but_not_a_leaked_role_marker():
+    assert after.history_text("I'm your assistant for this.") == ("I'm your assistant for this.", True)
+    assert after.history_text("assistant\nHello there, friend.") == ("Hello there, friend.", True)
+    assert after.history_text("assistant: Hello there, friend.") == ("Hello there, friend.", True)
+    assert after.history_text("Glad to help the user out.\nuser") == ("Glad to help the user out.", True)
+    assert after.history_text("Tell it to the user") == ("Tell it to the user", True)
+    assert after.history_text("ESCALATE now")[1] is False
+    assert after.history_text("I'm having trouble responding right now.")[1] is False
+
+
+def test_observer_scrubs_sentences_citing_nonexistent_files():
+    review = SimpleNamespace(level="CAUTION", reason="cites nonexistent file(s): notes.md", suggestion="")
+    obs = SimpleNamespace(observe=lambda p, t: review)
+    out, text = _drain(after.observer_review(obs, _tpacket(), "Per notes.md it is blue. The sky is blue."))
+    assert text == "The sky is blue." and "CAUTION" in out[0]["value"]
