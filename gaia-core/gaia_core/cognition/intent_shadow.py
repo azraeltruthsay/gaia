@@ -271,6 +271,25 @@ def minds_say_just_talk(minds: Optional[dict]) -> Optional[bool]:
                and r["source"][0] not in _TOOL_SOURCES and float(r["source"][1]) >= MINDS_TALK_FLOOR for r in rs)
 
 
+# d3px.5, thinking: Prime thinks when thinking is asked for, by a person
+# ("focus on this") or by her own reading of the message (Azrael, 2026-12-06:
+# "not necessarily by a user, but by anything... 'I really need to think about
+# that one'"). Her own ask: both minds read depth=think at >= 0.8. Held out on
+# 847 labels: 63 of the 94 turns that needed thought, 3 of 753 that didn't;
+# the label switch it replaces, 2 of 94 and 16.
+MINDS_THINK_FLOOR = float(os.environ.get("INTENT_MINDS_THINK_FLOOR", "0.8"))
+
+
+def minds_want_to_think(minds: Optional[dict]) -> Optional[bool]:
+    """Whether her own reading asks for thought. None without a two-mind reading."""
+    if not minds or minds.get("minds", 0) < 2:
+        return None
+    rs = minds.get("readings") or []
+    if len(rs) < 2 or any(not r.get("depth") for r in rs):
+        return None
+    return all(r["depth"][0] == "think" and float(r["depth"][1]) >= MINDS_THINK_FLOOR for r in rs)
+
+
 # d3px.5, the semantic probe's grounding (cognitive-index content, per-entity
 # web fallback, Stage 0 entities, KG recency): the minds veto it, the label
 # sets still allow it. Replacing the label failed live: the minds read a

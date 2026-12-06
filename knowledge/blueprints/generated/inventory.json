@@ -2941,6 +2941,16 @@
       "gaia-core/gaia_core/utils/prompt_builder.py"
      ]
     },
+    "INTENT_MINDS_THINK_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.8'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
     "INTENT_MINDS_WEB_FLOOR": {
      "candidate": null,
      "code": [

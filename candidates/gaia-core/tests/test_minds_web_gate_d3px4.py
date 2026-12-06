@@ -107,3 +107,14 @@ def test_minds_veto_probe_grounding():
     assert s.minds_veto_ground(_rd(["answer", "answer"], ["own", "live"])) is False
     assert s.minds_veto_ground(_rd(["answer", "answer"], ["own", "own"], 0.7)) is False
     assert s.minds_veto_ground(None) is False
+
+
+def _dp(d1, d2, q=0.9):
+    return {"minds": 2, "readings": [{"depth": (d1, q)}, {"depth": (d2, q)}]}
+
+
+def test_she_asks_to_think_when_both_minds_read_depth_think():
+    assert s.minds_want_to_think(_dp("think", "think")) is True
+    assert s.minds_want_to_think(_dp("think", "quick")) is False
+    assert s.minds_want_to_think(_dp("think", "think", 0.7)) is False
+    assert s.minds_want_to_think(None) is None

@@ -4475,7 +4475,8 @@ class AgentCore:
                     _iv_thinking = inner_voice.mode(self.session_manager, session_id, "thinking")
                     _delib_deep = _delib_role == "prime" and inner_voice.wants_deep_focus(
                         _iv_thinking, _wants_focus_transition(
-                            packet.content.original_prompt or user_input or "", source))
+                            packet.content.original_prompt or user_input or "", source)
+                        or self._she_asks_to_think(_intent_reading))
                     # oeql: an engineering turn (her study notes are near
                     # the question), and what its answer can stand on
                     try:
@@ -4921,11 +4922,33 @@ class AgentCore:
                     logger.warning("AgentCore: model release before planning failed for %s: %s", selected_model_name, _rel_exc)
                 # Contextual thinking: enable chain-of-thought for complex tasks,
                 # disable for simple exchanges and tool routing.
+                # d3px.5: thinking when it's asked for, by the person
+                # (focus) or by her own reading (both minds depth=think);
+                # the label set only without a two-mind reading. On Core the
+                # flag changes nothing (measured 2026-12-06); on Prime it's
+                # deep focus, ~20-40 s.
                 _complex_intents = {"planning", "analysis", "debugging", "code",
                                     "explanation", "architecture", "research"}
-                _enable_thinking = plan.intent in _complex_intents if plan else True
+                _think_minds = None
+                try:
+                    if _intent_reading is not None:
+                        from gaia_core.cognition import intent_shadow as _ish_t
+                        _think_minds = _ish_t.minds_want_to_think(_intent_reading.wait_minds(timeout=1.0))
+                except Exception:
+                    logger.debug("think reading failed", exc_info=True)
+                try:
+                    from gaia_core.cognition import inner_voice as _iv_t
+                    _asked_focus = _iv_t.wants_deep_focus(
+                        _iv_t.mode(self.session_manager, session_id, "thinking"),
+                        _wants_focus_transition(packet.content.original_prompt or user_input or "", source))
+                except Exception:
+                    _asked_focus = False
+                if _think_minds is None:
+                    _enable_thinking = _asked_focus or (plan.intent in _complex_intents if plan else True)
+                else:
+                    _enable_thinking = _asked_focus or _think_minds
                 if not _enable_thinking:
-                    logger.info("Thinking disabled for intent: %s", plan.intent if plan else "none")
+                    logger.info("Thinking off: not asked for (intent %s)", plan.intent if plan else "none")
 
                 # Intent-based token cap: simple requests don't need 8192 tokens
                 _INTENT_TOKEN_CAPS = {
@@ -4939,6 +4962,10 @@ class AgentCore:
                 }
                 _plan_intent = plan.intent if plan else ""
                 _intent_max_tokens = _INTENT_TOKEN_CAPS.get(_plan_intent, 2048)
+                if _enable_thinking:
+                    # The thought spends from the same budget: a 256-token
+                    # 'identity' cap would leave no reply after it.
+                    _intent_max_tokens = max(_intent_max_tokens, 4096)
                 _effective_max_tokens = min(self.config.max_tokens, _intent_max_tokens)
 
                 # Recitation: temperature=0.0 for faithful reproduction from RAG
@@ -5361,7 +5388,8 @@ class AgentCore:
                         _iv_thinking2 = inner_voice.mode(self.session_manager, session_id, "thinking")
                         _delib_deep2 = _delib_role2 == "prime" and inner_voice.wants_deep_focus(
                             _iv_thinking2, _wants_focus_transition(
-                                packet.content.original_prompt or user_input or "", source))
+                                packet.content.original_prompt or user_input or "", source)
+                            or self._she_asks_to_think(_intent_reading))
                         _delib_result = run_deliberated_turn(
                             user_input=packet.content.original_prompt or "",
                             assembled_messages=final_messages,
@@ -11784,6 +11812,20 @@ Start your response with the first line of the file."""
                                       selector_examples.call_label(tool.tool_name, params), source="turn")
         except Exception:
             logger.debug("Selector example not recorded", exc_info=True)
+
+    def _she_asks_to_think(self, reading) -> bool:
+        """d3px.5: her own reading asks for thought (both minds depth=think)."""
+        try:
+            if reading is None:
+                return False
+            from gaia_core.cognition import intent_shadow as _ish
+            asks = bool(_ish.minds_want_to_think(reading.wait_minds(timeout=1.0)))
+            if asks:
+                logger.info("Deep focus: she reads this as one to think through (both minds depth=think)")
+            return asks
+        except Exception:
+            logger.debug("think reading failed", exc_info=True)
+            return False
 
     def _decide_every_turn(self, plan: Plan, user_input: str, minds: Optional[dict] = None) -> bool:
         """aidw.1 (GROUNDED_SPEECH.md, part A): with no keyword to go on, her
