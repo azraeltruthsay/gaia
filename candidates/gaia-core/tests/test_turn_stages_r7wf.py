@@ -803,3 +803,39 @@ def test_think_only_reply_is_retried_then_falls_back_to_the_reasoning():
     assert finish.think_only_retry(_fagent(ok), pkt, only, [], "core") == "Four."
     assert finish.think_only_retry(_fagent({"choices": []}), pkt, only, [], "core") == "Based on my analysis: It is four."
     assert finish.think_only_retry(_fagent(ok), pkt, "Four, plainly.", [], "core") == "Four, plainly."
+
+
+# --- quality gate ------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import quality_gate  # noqa: E402
+
+
+def test_quality_gate_reasons():
+    assert quality_gate.reason("What's the capital?", "", "core") == ("empty response", False)
+    assert quality_gate.reason("Is this right?", "Ok.", "core")[0] is None   # "hi" in "this", as always
+    assert quality_gate.reason("Explain sharding", "Ok.", "core")[0] == "response too short (3 chars)"
+    assert quality_gate.reason("Explain sharding", "", "prime") == (None, False)
+    why, summ = quality_gate.reason("Recite Jabberwocky", "Jabberwocky is a nonsense poem by Carroll.", "core")
+    assert summ and "recitation" in why
+    assert quality_gate.reason("Recite Jabberwocky", "'Twas brillig, and the slithy toves", "core")[0] is None
+
+
+def test_quality_gate_in_gear_2_neither_shifts_nor_forces_gear_1(monkeypatch):
+    from gaia_core.cognition.turn import model_select
+    calls = []
+    monkeypatch.setattr(model_select, "gear_now", lambda: "focusing")
+
+    def no_shift():
+        calls.append("shift")
+        yield from ()
+    monkeypatch.setattr(model_select, "shift_to_focusing", no_shift)
+    monkeypatch.setattr(quality_gate, "ensure_prime_loaded", lambda ep: iter(()))
+
+    def prime(agent, packet, user_input, summarized, ep):
+        yield from ()
+        return "Sharding splits a table across nodes by key.", "pool"
+    monkeypatch.setattr(quality_gate, "ask_prime", prime)
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: calls.append(a[0]))
+    out, (text, model) = _drain(quality_gate.run(None, _tpacket(), "Explain sharding", "", "core"))
+    assert model == "prime" and text.startswith("Sharding") and calls == []

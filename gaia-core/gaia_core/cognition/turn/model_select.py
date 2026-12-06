@@ -66,26 +66,32 @@ def pin_for_media(attachments, metadata) -> Optional[str]:
     return None
 
 
-def focus(text_lower: str, source):
-    """Generator: an explicit focus request shifts AWAKE → FOCUSING through the
-    orchestrator (Core to the CPU as observer, Prime to the GPU) and returns
-    "prime" once the lifecycle state says FOCUSING, else None."""
-    from gaia_core.cognition.agent_core import _wants_focus_transition
-    force = os.getenv("GAIA_FORCE_THINKER", "").lower() in ("1", "true", "yes")
-    if not (force or _wants_focus_transition(text_lower, source)):
-        return None
-    logger.info("[MODEL_SELECT] Focus requested — initiating FOCUSING transition")
-    yield {"type": "token", "value": "[(i) FOCUSING mode requested — shifting Prime to GPU...]\n"}
-    yield {"type": "flush"}
+def orchestrator() -> str:
+    return os.getenv("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410")
+
+
+def gear_now():
+    """The lifecycle state ("awake", "focusing", ...), or None when unreadable."""
     try:
         import httpx
-        orch = os.getenv("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410")
-        resp = httpx.post(f"{orch}/consciousness/focusing", json={}, timeout=30)
+        st = httpx.get(f"{orchestrator()}/lifecycle/state", timeout=8)
+        if st.status_code == 200:
+            return str(st.json().get("state") or "").lower() or None
+    except Exception:
+        pass
+    return None
+
+
+def shift_to_focusing():
+    """Generator: AWAKE → FOCUSING through the orchestrator (Core to the CPU as
+    observer, Prime to the GPU). Returns "focusing", "timeout", "rejected" or
+    "error"; the caller says what happens instead."""
+    try:
+        import httpx
+        resp = httpx.post(f"{orchestrator()}/consciousness/focusing", json={}, timeout=30)
         if resp.status_code != 200:
             logger.warning("FOCUSING transition rejected: %s", resp.text[:200])
-            yield {"type": "token", "value": "[(i) Could not enter FOCUSING mode — using Core.]\n"}
-            yield {"type": "flush"}
-            return None
+            return "rejected"
         logger.info("FOCUSING transition requested, waiting for Prime on GPU...")
         yield {"type": "token", "value": "[(i) Shifting consciousness...]\n"}
         yield {"type": "flush"}
@@ -96,22 +102,40 @@ def focus(text_lower: str, source):
         deadline = time.time() + 300.0
         while time.time() < deadline:
             time.sleep(3)
-            try:
-                st = httpx.get(f"{orch}/lifecycle/state", timeout=8)
-                if st.status_code == 200 and str(st.json().get("state") or "").lower() == "focusing":
-                    logger.info("FOCUSING mode active — Prime on GPU")
-                    yield {"type": "token", "value": "[(i) FOCUSING mode active — Prime on GPU.]\n"}
-                    yield {"type": "flush"}
-                    return "prime"
-            except Exception:
-                pass
-        logger.warning("FOCUSING transition timed out — falling back to Core")
-        yield {"type": "token", "value": "[(i) FOCUSING transition timed out — using Core instead.]\n"}
-        yield {"type": "flush"}
+            if gear_now() == "focusing":
+                logger.info("FOCUSING mode active — Prime on GPU")
+                yield {"type": "token", "value": "[(i) FOCUSING mode active — Prime on GPU.]\n"}
+                yield {"type": "flush"}
+                return "focusing"
+        logger.warning("FOCUSING transition timed out")
+        return "timeout"
     except Exception as err:
         logger.warning("FOCUSING transition failed: %s", err)
-        yield {"type": "token", "value": "[(i) FOCUSING unavailable — using Core.]\n"}
-        yield {"type": "flush"}
+        return "error"
+
+
+_FOCUS_FALLBACK = {
+    "rejected": "[(i) Could not enter FOCUSING mode — using Core.]\n",
+    "timeout": "[(i) FOCUSING transition timed out — using Core instead.]\n",
+    "error": "[(i) FOCUSING unavailable — using Core.]\n",
+}
+
+
+def focus(text_lower: str, source):
+    """Generator: an explicit focus request shifts to FOCUSING and returns
+    "prime" once the lifecycle state says so, else None."""
+    from gaia_core.cognition.agent_core import _wants_focus_transition
+    force = os.getenv("GAIA_FORCE_THINKER", "").lower() in ("1", "true", "yes")
+    if not (force or _wants_focus_transition(text_lower, source)):
+        return None
+    logger.info("[MODEL_SELECT] Focus requested — initiating FOCUSING transition")
+    yield {"type": "token", "value": "[(i) FOCUSING mode requested — shifting Prime to GPU...]\n"}
+    yield {"type": "flush"}
+    outcome = yield from shift_to_focusing()
+    if outcome == "focusing":
+        return "prime"
+    yield {"type": "token", "value": _FOCUS_FALLBACK[outcome]}
+    yield {"type": "flush"}
     return None
 
 

@@ -6,7 +6,6 @@ import json
 import logging
 import sys
 import types
-from typing import Optional
 
 from gaia_common.protocols.cognition_packet import ReflectionLog
 from gaia_common.utils.error_logging import log_gaia_error
