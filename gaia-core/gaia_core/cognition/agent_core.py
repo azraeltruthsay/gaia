@@ -18,7 +18,8 @@ from gaia_core.cognition.external_voice import ExternalVoice
 from gaia_core.cognition.self_reflection import reflect_and_refine
 from gaia_core.cognition.cognitive_audit import run_cognitive_self_audit
 from gaia_core.cognition.history_review import review_history
-from gaia_core.utils.prompt_builder import build_from_packet, offers_tools
+from gaia_core.utils.prompt_builder import build_from_packet, offers_tools, talk_by_reading
+from gaia_core.cognition.intent_shadow import minds_reply_shape
 from gaia_core.utils.output_router import route_output, _strip_think_tags_robust
 # TODO: [GAIA-REFACTOR] chat_logger.py module not yet migrated.
 # from app.utils.chat_logger import log_chat_entry, log_chat_entry_structured
@@ -3551,34 +3552,8 @@ class AgentCore:
                 yield {"type": "packet", "value": packet.to_serializable_dict()}
                 return
 
-            _mark("research_glance")
-            # Research Glance: for comprehension intents (and partial recitation
-            # queries that routed here), check /knowledge/research/ for cached
-            # source texts that can serve as RAG context.
-            if plan.intent in ("comprehension", "explain_file", "explain_symbol") or \
-               (plan.intent == "recitation" and not _detect_fragmentation_request(user_input)):
-                try:
-                    import glob
-                    _research_dir = "/knowledge/research"
-                    _query_lower = user_input.lower()
-                    for _rf in glob.glob(f"{_research_dir}/*.txt"):
-                        _fname = os.path.basename(_rf).lower().replace(".txt", "").replace("-", " ").replace("_", " ")
-                        _fname_words = [w for w in _fname.split() if len(w) > 3]
-                        if _fname_words and any(w in _query_lower for w in _fname_words):
-                            with open(_rf, "r") as _f:
-                                _research_text = _f.read()[:6000]
-                            if len(_research_text) > 50:
-                                packet.content.data_fields.append(DataField(
-                                    key='research_context',
-                                    value=_research_text,
-                                    type='text',
-                                    source='research_glance',
-                                ))
-                                self.logger.info("Research glance: injected %s (%d chars)",
-                                                  os.path.basename(_rf), len(_research_text))
-                                break
-                except Exception:
-                    self.logger.debug("Research glance failed (non-blocking)", exc_info=True)
+            # (Research Glance retired 2026-12-06, d3px.5: it globbed
+            # /knowledge/research/*.txt, which holds no .txt, behind a label gate.)
 
             _mark("goal")
             # 3a-bis. Goal Detection — identify overarching user goal
@@ -4433,8 +4408,14 @@ class AgentCore:
                     # 7n3: casual turns get the lean anti-confab-only deliberation
                     # block (no analytical observe/quote/critique frame) so the
                     # felt Inner-weather line isn't diluted into a status readout.
-                    _delib_intent = str(getattr(plan, "intent", "") if plan else "").lower() or _early_intent
-                    _delib_casual = _delib_intent in _CASUAL_DELIB_INTENTS
+                    # d3px.5: her reading says whether this is talk (as the
+                    # prompt's casual blocks); the label only without one.
+                    _delib_talk = talk_by_reading(packet)
+                    if _delib_talk is not None:
+                        _delib_casual = _delib_talk
+                    else:
+                        _delib_intent = str(getattr(plan, "intent", "") if plan else "").lower() or _early_intent
+                        _delib_casual = _delib_intent in _CASUAL_DELIB_INTENTS
                     # Use the selected tier for deliberation so Prime's
                     # trained behavior isn't overridden by a hardcoded
                     # Core-flavored reflection pass. Sovereign Duality
@@ -4744,7 +4725,9 @@ class AgentCore:
             _use_slim = (
                 not tool_already_executed
                 and _config_bool(self.config, '_slim_prompt', True)
-                and (pipeline_depth == "OPERATOR" or self._should_use_slim_prompt(plan, user_input, selected_model_name=selected_model_name))
+                and (pipeline_depth == "OPERATOR" or self._should_use_slim_prompt(
+                    plan, user_input, selected_model_name=selected_model_name,
+                    minds=_intent_reading.wait_minds(timeout=1.0) if _intent_reading is not None else None))
             )
             if _use_slim:
                 text = self._run_slim_prompt(selected_model_name, user_input, history, plan.intent, session_id=session_id, source=source, metadata=_metadata, packet=packet)
@@ -4886,7 +4869,9 @@ class AgentCore:
             # When active, prompt_builder skips those sections → ~50% fewer tokens.
             _kv_prefix_active = selected_model_name in ("core", "prime")
             # Use intent-specific task instruction when available
-            _task_key = "recitation" if plan.intent == "recitation" else "initial_planning"
+            _shape = minds_reply_shape(_intent_reading.wait_minds(timeout=1.0) if _intent_reading is not None else None)
+            _reciting = _shape["recite"] if _shape is not None else plan.intent == "recitation"
+            _task_key = "recitation" if _reciting else "initial_planning"
             plan_messages = build_from_packet(packet, task_instruction_key=_task_key, kv_prefix_active=_kv_prefix_active)
             # Emit the assembled plan messages to stderr for debugging so we can
             # confirm exactly what the model receives (ensures system message is first).
@@ -4905,14 +4890,6 @@ class AgentCore:
             # and release semantics (this avoids directly invoking backend objects
             # that may bypass our SafeModelProxy protections).
             logger.warning("AgentCore: entering planning call with model=%s", selected_model_name)
-
-            # Load skill adapter on Prime if intent requires one (e.g., code tasks)
-            try:
-                from gaia_core.cognition.skill_adapter import ensure_adapter
-                _intent_for_adapter = plan.intent if plan else ""
-                ensure_adapter(_intent_for_adapter)
-            except Exception:
-                pass  # Non-blocking — adapter is optional enhancement
 
             try:
                 # Release any earlier acquisition so forward_to_model manages lifecycle.
@@ -4961,7 +4938,10 @@ class AgentCore:
                     "brainstorming": 2048,
                 }
                 _plan_intent = plan.intent if plan else ""
-                _intent_max_tokens = _INTENT_TOKEN_CAPS.get(_plan_intent, 2048)
+                # d3px.5: the budget from her reading (act/depth); the label
+                # caps only without one (they starved 162 of 847 held out).
+                _intent_max_tokens = (_shape["cap"] if _shape is not None
+                                      else _INTENT_TOKEN_CAPS.get(_plan_intent, 2048))
                 if _enable_thinking:
                     # The thought spends from the same budget: a 256-token
                     # 'identity' cap would leave no reply after it.
@@ -4969,13 +4949,13 @@ class AgentCore:
                 _effective_max_tokens = min(self.config.max_tokens, _intent_max_tokens)
 
                 # Recitation: temperature=0.0 for faithful reproduction from RAG
-                _temperature = 0.0 if _plan_intent == "recitation" else self.config.temperature
+                _temperature = 0.0 if _reciting else self.config.temperature
 
                 # Autonomic affect capacity (3rr): affect shapes HOW she generates
                 # — warmer/roomier when eager/curious, cooler/terser when worn or
                 # edgy — never WHAT she says. Graded; bounded in apply_affect_modulation.
                 # Skipped for recitation (faithful RAG reproduction must stay at temp 0).
-                if _plan_intent != "recitation":
+                if not _reciting:
                     try:
                         from gaia_core.cognition.affect_runtime import apply_affect_modulation
                         _temperature, _effective_max_tokens, _aff_dbg = apply_affect_modulation(
@@ -8026,7 +8006,8 @@ RESULT: COMPLEX (reason: <brief reason>)
         except Exception:
             self.logger.error("Initiative cycle failed", exc_info=True)
 
-    def _should_use_slim_prompt(self, plan: Plan, user_input: str, selected_model_name: str = "") -> bool:
+    def _should_use_slim_prompt(self, plan: Plan, user_input: str, selected_model_name: str = "",
+                                minds: Optional[dict] = None) -> bool:
         """
         Decide whether to bypass the full plan/reflect pipeline and use a light prompt.
         Heuristics:
@@ -8059,6 +8040,15 @@ RESULT: COMPLEX (reason: <brief reason>)
             self.logger.info("AgentCore: System is CRITICAL; disabling Slim Prompt shortcut for awareness.")
             return False
 
+        # d3px.5: her reading decides (a quick turn takes the slim prompt, one
+        # to think through the full one); the labels below only without one.
+        _shape = minds_reply_shape(minds)
+        if _shape is not None:
+            if not _shape["quick"]:
+                return False
+            return not any(sig in (user_input or "").lower() for sig in (
+                "use your ", "use the ", "use my ", "look up", "look it up",
+                "search ", "web search", "find ", "tools"))
         if plan.intent in ("recitation", "chat", "time"):
             # Don't slim-path if user explicitly asked for tools
             lowered = (user_input or "").lower()

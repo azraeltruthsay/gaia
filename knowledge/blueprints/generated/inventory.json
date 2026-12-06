@@ -1836,16 +1836,6 @@
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },
-    "CODE_SKILL_ADAPTER": {
-     "candidate": null,
-     "code": [
-      "'/models/lora_adapters/tier3_session/code_skill_v1/adapter.gguf'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/skill_adapter.py"
-     ]
-    },
     "CORE_AUDIO_NATIVE": {
      "candidate": null,
      "code": [
@@ -1903,16 +1893,6 @@
       "gaia-core/gaia_rescue.py",
       "gaia-core/scripts/legacy/smoke_test_cognitive.py",
       "gaia-core/scripts/smoke_test_cognitive.py"
-     ]
-    },
-    "CPU_ADAPTER_SCALE": {
-     "candidate": null,
-     "code": [
-      "'0.5'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-core/gaia_core/cognition/skill_adapter.py"
      ]
     },
     "DELIBERATION_ANSWER_TOKENS": {

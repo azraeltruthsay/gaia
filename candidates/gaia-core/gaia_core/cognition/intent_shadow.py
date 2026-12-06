@@ -390,3 +390,27 @@ def _write(entry: dict) -> None:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as e:
         logger.debug("Intent shadow: could not log: %s", e)
+
+
+# d3px.5, the reply's shape on the react path (slim prompt or the full one,
+# reply budget, recitation at temperature 0) from her reading, not the label.
+# The combined reading already takes the careful route on a split (depth
+# think, act answer). Held out on 847 labels:
+#   slim vs full: wrong on think-turns slimmed + quick ones sent full, label 60+299, minds 17+24
+#   budget below what the reply needs: label 162 (78 at <= 256 tokens), minds 4 (0)
+#   recitation temperature 0 on a non-recitation: label 10, minds 1; missed 8 vs 7
+MINDS_REPLY_CAPS = {"recite": 1024, "make": 8192, "plan": 4096, "think": 4096, "talk": 512}
+
+
+def minds_reply_shape(minds: Optional[dict]) -> Optional[dict]:
+    """{"quick", "recite", "cap"} from the combined reading; None without one."""
+    if not minds or not minds.get("act") or not minds.get("depth"):
+        return None
+    act, think = minds["act"], minds["depth"] == "think"
+    if act in ("recite", "make", "plan"):
+        cap = MINDS_REPLY_CAPS[act]
+    elif think:
+        cap = MINDS_REPLY_CAPS["think"]
+    else:
+        cap = MINDS_REPLY_CAPS.get(act, 2048)
+    return {"quick": not think, "recite": act == "recite", "cap": cap}

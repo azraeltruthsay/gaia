@@ -128,3 +128,37 @@ def test_index_comments_stay_out_of_her_prompt(tmp_path, monkeypatch):
     assert "<!--" not in got and got.startswith("## COGNITIVE INDEX\n### Who you are")
     src = open("/app/gaia_core/utils/prompt_builder.py").read()
     assert 're.sub(r"<!--.*?-->\\s*", "", _cil_path.read_text(), flags=re.S)' in src
+
+
+def _combined(act, depth):
+    return {"act": act, "sources": ["own"], "depth": depth, "minds": 2}
+
+
+def test_reply_shape_from_her_reading():
+    from gaia_core.cognition.intent_shadow import minds_reply_shape as shape
+    assert shape(None) is None and shape({"act": "talk"}) is None
+    assert shape(_combined("talk", "quick")) == {"quick": True, "recite": False, "cap": 512}
+    assert shape(_combined("recite", "quick"))["recite"] and shape(_combined("recite", "quick"))["cap"] == 1024
+    assert shape(_combined("make", "think"))["cap"] == 8192
+    assert shape(_combined("answer", "think")) == {"quick": False, "recite": False, "cap": 4096}
+    assert shape(_combined("answer", "quick"))["cap"] == 2048
+
+
+def test_slim_prompt_follows_depth_when_she_has_a_reading():
+    from types import SimpleNamespace
+    from gaia_core.cognition.agent_core import AgentCore
+    ac = object.__new__(AgentCore)
+    ac.logger = __import__("logging").getLogger("t")
+    ac.config = SimpleNamespace()
+    plan = SimpleNamespace(intent="chat")   # the label would slim it
+    assert ac._should_use_slim_prompt(plan, "How would you redesign your memory?",
+                                      minds=_combined("answer", "think")) is False
+    plan = SimpleNamespace(intent="planning")   # the label would not
+    assert ac._should_use_slim_prompt(plan, "Thanks!", minds=_combined("talk", "quick")) is True
+    assert ac._should_use_slim_prompt(plan, "look up the weather", minds=_combined("do", "quick")) is False
+
+
+def test_skill_adapter_hook_is_gone():
+    """It loaded a March adapter for a retired base, and '' matched every intent."""
+    import importlib.util
+    assert importlib.util.find_spec("gaia_core.cognition.skill_adapter") is None
