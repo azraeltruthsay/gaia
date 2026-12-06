@@ -272,25 +272,30 @@ def minds_say_just_talk(minds: Optional[dict]) -> Optional[bool]:
 
 
 # d3px.5, the semantic probe's grounding (cognitive-index content, per-entity
-# web fallback, Stage 0 entities, KG recency): injected when both minds read a
-# source outside her (web or memory) at >= 0.5 and neither reads a
-# recitation. Held out on 847 labels: the label sets skipped 126 of 161 turns
-# that needed a lookup, injected into 135 of 686 that didn't and 5 of 30
-# recitations; this, 66, 18 and 0.
-MINDS_PROBE_FLOOR = float(os.environ.get("INTENT_MINDS_PROBE_FLOOR", "0.5"))
+# web fallback, Stage 0 entities, KG recency): the minds veto it, the label
+# sets still allow it. Replacing the label failed live: the minds read a
+# question about herself as source=memory, and "What are you built on?" got
+# 'Transformer architecture' grounding and answered "my own operating
+# system". As a veto (both minds read the same source needing no lookup at
+# >= 0.8, or either reads a recitation), held out on 847 labels: needless
+# injections 135 -> 44 of 686, self-questions 23 -> 22 of 80, recitations
+# 5 -> 1 of 30; turns needing outside facts it served 13 -> 7 of 86 (the
+# knowledge router grounds those either way).
+MINDS_PROBE_VETO_FLOOR = float(os.environ.get("INTENT_MINDS_PROBE_VETO_FLOOR", "0.8"))
 
 
-def minds_say_ground(minds: Optional[dict]) -> Optional[bool]:
-    """Whether the probe's grounding should go in. None without a two-mind
-    reading."""
+def minds_veto_ground(minds: Optional[dict]) -> bool:
+    """True when the minds' reading says the probe's grounding stays out."""
     if not minds or minds.get("minds", 0) < 2:
-        return None
+        return False
     rs = minds.get("readings") or []
     if len(rs) < 2 or any(not r.get("act") or not r.get("source") for r in rs):
-        return None
-    if any(r["act"][0] == "recite" for r in rs):
         return False
-    return all(r["source"][0] in ("web", "memory") and float(r["source"][1]) >= MINDS_PROBE_FLOOR for r in rs)
+    if any(r["act"][0] == "recite" for r in rs):
+        return True
+    srcs = {r["source"][0] for r in rs}
+    return (len(srcs) == 1 and not srcs & {"web", "memory"}
+            and all(float(r["source"][1]) >= MINDS_PROBE_VETO_FLOOR for r in rs))
 
 
 # The other direction: a question about the world that the chitchat gate

@@ -2891,10 +2891,10 @@
       "gaia-core/gaia_core/cognition/intent_shadow.py"
      ]
     },
-    "INTENT_MINDS_PROBE_FLOOR": {
+    "INTENT_MINDS_PROBE_VETO_FLOOR": {
      "candidate": null,
      "code": [
-      "'0.5'"
+      "'0.8'"
      ],
      "compose": null,
      "where": [

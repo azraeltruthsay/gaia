@@ -2861,19 +2861,19 @@ class AgentCore:
             # embed estimate as the fallback so the skip-set actually fires.
             if not _detected_intent and _early_intent:
                 _detected_intent = _early_intent
-            # d3px.5: the turn's one reading decides whether the probe's
-            # grounding goes in; the label sets only without it.
-            _probe_ground = None
+            # d3px.5: the minds veto the probe's grounding; the label sets
+            # still allow it (the minds have no "about herself" reading yet).
+            _probe_veto = False
             try:
                 if _intent_reading is not None:
-                    _probe_ground = intent_shadow.minds_say_ground(_intent_reading.wait_minds(timeout=1.0))
+                    _probe_veto = intent_shadow.minds_veto_ground(_intent_reading.wait_minds(timeout=1.0))
             except Exception:
                 logger.debug("probe grounding minds reading failed", exc_info=True)
-            _probe_web_ok = (_detected_intent not in _skip_web_ground_intents) if _probe_ground is None else _probe_ground
+            _probe_web_ok = _detected_intent not in _skip_web_ground_intents and not _probe_veto
             _probe_auto_ok = (_detected_intent not in {"recitation", "greeting", "identity", "chat", "clarification"}
-                              if _probe_ground is None else _probe_ground)
-            if _probe_ground is not None:
-                self.logger.info("Probe grounding: %s — both minds' reading", "on" if _probe_ground else "off")
+                              and not _probe_veto)
+            if _probe_veto:
+                self.logger.info("Probe grounding: off — both minds read no lookup needed")
 
             # File-path gate (2026-05-19, GAIA_Project-jis): when the user's
             # prompt names a local file path or a project-relative resource,

@@ -100,9 +100,10 @@ def _rd(acts, srcs, q=0.9):
     return {"minds": 2, "readings": [{"act": (a, q), "source": (s, q)} for a, s in zip(acts, srcs)]}
 
 
-def test_probe_grounding_needs_both_minds_reading_outside_sources():
-    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "memory"])) is True
-    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "own"])) is False
-    assert s.minds_say_ground(_rd(["recite", "answer"], ["memory", "memory"])) is False   # a poem
-    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "web"], 0.4)) is False
-    assert s.minds_say_ground(None) is None
+def test_minds_veto_probe_grounding():
+    assert s.minds_veto_ground(_rd(["answer", "answer"], ["own", "own"])) is True
+    assert s.minds_veto_ground(_rd(["recite", "answer"], ["memory", "memory"])) is True    # a poem
+    assert s.minds_veto_ground(_rd(["answer", "answer"], ["memory", "memory"])) is False   # "What are you built on?": the label decides
+    assert s.minds_veto_ground(_rd(["answer", "answer"], ["own", "live"])) is False
+    assert s.minds_veto_ground(_rd(["answer", "answer"], ["own", "own"], 0.7)) is False
+    assert s.minds_veto_ground(None) is False
