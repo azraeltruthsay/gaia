@@ -75,11 +75,14 @@ def _where(mind: str) -> Optional[dict]:
         return hit[1]
     try:
         h = _get_json(MINDS[mind] + "/health", timeout=2.0)
-        if not h.get("model_loaded") or h.get("backend") != "cpp":
+        # gaia_cpp says has_gpu/model; the torch engine (Prime on the GPU in
+        # gear 2, 2026-12-06) says device/model_path. Both serve /hidden/read.
+        if not h.get("model_loaded") or h.get("backend") not in ("cpp", "engine"):
             got = None
         else:
-            got = {"tag": f"{mind}_{'gpu' if h.get('has_gpu') else 'cpu'}",
-                   "model": os.path.realpath(h.get("model") or "")}
+            gpu = bool(h.get("has_gpu")) or h.get("device") == "cuda"
+            got = {"tag": f"{mind}_{'gpu' if gpu else 'cpu'}",
+                   "model": os.path.realpath(h.get("model") or h.get("model_path") or "")}
     except Exception:
         got = None
     _health[mind] = (now, got)

@@ -7085,6 +7085,13 @@
     {
      "handler": "do_POST",
      "method": "POST",
+     "path": "/hidden/read",
+     "router": "",
+     "where": "gaia-engine/gaia_engine/core.py"
+    },
+    {
+     "handler": "do_POST",
+     "method": "POST",
      "path": "/inference/cancel",
      "router": "",
      "where": "gaia-engine/gaia_engine/manager.py"

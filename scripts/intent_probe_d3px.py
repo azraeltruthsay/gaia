@@ -20,6 +20,16 @@ probes on a mid + last layer (Core L20+L47, Prime L20+L35):
     depth        89%      94%        96%        95%: 97%
 Where the minds disagree, each is near a coin flip: the hard ones.
 Reads: Core 12B GPU 32 ms a layer; Prime 8B CPU ~150 ms (10 layers).
+
+Gear 2 (Core on the CPU, Prime on the GPU through the torch engine's
+/hidden/read), 2026-12-06: extract core_cpu (localhost:8092) and prime_gpu
+(gaia-prime:7777), then `cross core_cpu prime_gpu` (writes cross_cv_core_cpu_
+prime_gpu.npz), `fit core_cpu /models/core.gguf`, `fit prime_gpu /models/prime-nf4`.
+               Core CPU   Prime GPU   both agree (share: right)
+    act          87%        87%        91%: 91%
+    source       78%        80%        85%: 86%
+    depth        96%        96%        97%: 97%
+Reads: Core CPU ~0.4 s, Prime GPU ~60 ms.
 """
 import sys
 import json
@@ -52,7 +62,9 @@ def extract(url, tag):
     print("done", len(rows), f"{time.time() - t0:.0f}s")
 
 
-def cross():
+def cross(core_tag="core_gpu", prime_tag="prime_cpu"):
+    """Held out by session; gear 1 (core_gpu + prime_cpu) by default, writing
+    cross_cv.npz. Gear 2 is core_cpu + prime_gpu, written beside it."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import GroupKFold
     from sklearn.pipeline import make_pipeline
@@ -61,8 +73,8 @@ def cross():
     rows = json.load(open('/shared/evals/intent_d3px/labeled_v3.json'))
     groups = np.array([r["session"] for r in rows])
     folds = list(GroupKFold(n_splits=5).split(np.zeros(len(rows)), groups=groups))
-    C = np.load('/shared/evals/intent_d3px/hidden_core_gpu.npz'); P = np.load('/shared/evals/intent_d3px/hidden_prime_cpu.npz')
-    XC = np.hstack([C["L20"], C["L47"]]); XP = np.hstack([P["L20"], P["L35"]])
+    C = np.load(f'/shared/evals/intent_d3px/hidden_{core_tag}.npz'); P = np.load(f'/shared/evals/intent_d3px/hidden_{prime_tag}.npz')
+    XC = np.hstack([C[f"L{n}"] for n in LAYERS[core_tag]]); XP = np.hstack([P[f"L{n}"] for n in LAYERS[prime_tag]])
     def cv(X, y):
         pred = np.empty(len(y), dtype=object); prob = np.zeros(len(y))
         for tr, te in folds:
@@ -84,11 +96,13 @@ def cross():
                        ("both agree non-web", (pc != "web") & (pp != "web")),
                        ("both agree, both >=0.8", (pc != "web") & (pp != "web") & (qc >= 0.8) & (qp >= 0.8))):
         print(f"web off [{name}]: {(skip & ~need).sum()}/{(~need).sum()} not needing it, wrongly {(skip & need).sum()}/{need.sum()}")
-    np.savez('/shared/evals/intent_d3px/cross_cv.npz', **{f"{ax}_{k}": v.astype(str) if v.dtype == object else v
+    _out = ('/shared/evals/intent_d3px/cross_cv.npz' if (core_tag, prime_tag) == ("core_gpu", "prime_cpu")
+            else f'/shared/evals/intent_d3px/cross_cv_{core_tag}_{prime_tag}.npz')
+    np.savez(_out, **{f"{ax}_{k}": v.astype(str) if v.dtype == object else v
              for ax, t in out.items() for k, v in zip(("core", "prime", "qcore", "qprime"), t)})
 
 
-LAYERS = {"core_gpu": (20, 47), "prime_cpu": (20, 35)}
+LAYERS = {"core_gpu": (20, 47), "prime_cpu": (20, 35), "core_cpu": (20, 47), "prime_gpu": (20, 35)}
 PROBE_DIR = "/shared/intent_probes"
 
 
@@ -123,6 +137,8 @@ if __name__ == "__main__":
         extract(sys.argv[2], sys.argv[3])
     elif sys.argv[1:2] == ["fit"]:
         fit(sys.argv[2], sys.argv[3])
+    elif sys.argv[1:2] == ["cross"] and len(sys.argv) == 4:
+        cross(sys.argv[2], sys.argv[3])
     elif sys.argv[1:2] == ["cross"]:
         cross()
     else:

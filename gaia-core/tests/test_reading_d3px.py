@@ -46,3 +46,18 @@ def test_no_matching_probe_means_no_vote(monkeypatch, tmp_path):
     monkeypatch.setattr(R, "_probes", {})
     monkeypatch.setattr(R, "_where", lambda mind: {"tag": f"{mind}_gpu", "model": "/m"})
     assert R.read_message("Hello GAIA") is None
+
+
+def test_where_knows_both_engines(monkeypatch):
+    """gaia_cpp (has_gpu/model) and the torch engine (device/model_path), 2026-12-06."""
+    healths = {"core": {"model_loaded": True, "backend": "cpp", "has_gpu": False, "model": "/models/core.gguf"},
+               "prime": {"model_loaded": True, "backend": "engine", "device": "cuda", "model_path": "/models/prime-nf4"}}
+    monkeypatch.setattr(R, "_get_json", lambda url, body=None, timeout=5.0:
+                        healths["core" if "8092" in url else "prime"])
+    monkeypatch.setattr(R, "_health", {})
+    assert R._where("core")["tag"] == "core_cpu"
+    w = R._where("prime")
+    assert w["tag"] == "prime_gpu" and w["model"]
+    healths["prime"] = {"model_loaded": True, "backend": "vllm", "device": "cuda"}
+    monkeypatch.setattr(R, "_health", {})
+    assert R._where("prime") is None
