@@ -289,7 +289,7 @@ def _deterministic_tool_match(lowered: str, user_input: str = "") -> Optional[Se
         if domain:
             return SelectedTool(
                 tool_name="web",
-                params={"action": "trust_domain", "domain": domain, "reason": "Azrael asked to add it"},
+                params={"action": "trust_domain", "domain": domain, "reason": "asked in conversation to add it"},
                 selection_reasoning="Asked to add a site to the allowlist",
                 selection_confidence=0.9,
             )
