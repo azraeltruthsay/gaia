@@ -224,6 +224,19 @@ def is_volatile(query: str) -> bool:
     return bool(_VOLATILE_RE.search(query or ""))
 
 
+# A page can be volatile when its query isn't: "Please check AccuWeather",
+# a follow-up to a snow question, was kept fresh for 365 days (2026-12-06).
+# Narrower than _VOLATILE_RE: plenty of stable pages say "recent" or "news".
+_VOLATILE_PAGE_RE = re.compile(
+    r"\b(?:weather|forecasts?|hourly|temperatures?|precipitation|snowfall|radar|"
+    r"stock price|share price|live score|standings|exchange rate)\b", re.I)
+
+
+def is_volatile_result(query: str, result: dict) -> bool:
+    return is_volatile(query) or bool(_VOLATILE_PAGE_RE.search(
+        f"{result.get('title') or ''} {result.get('snippet') or result.get('content') or ''}"))
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -459,6 +472,7 @@ class LookupMemory:
         now = now or _now()
         days = VOLATILE_DAYS if is_volatile(query) else STABLE_DAYS
         ids: List[str] = []
+        volatile_pages = 0
         for r in results or []:
             if not isinstance(r, dict):
                 continue
@@ -496,7 +510,9 @@ class LookupMemory:
             # A told fact has no page to go stale against, and a fresh search
             # isn't what could correct it.
             if kind != "told":
-                rec["revalidate_after"] = _iso(now + timedelta(days=days))
+                _days = VOLATILE_DAYS if is_volatile_result(query, r) else days
+                volatile_pages += _days == VOLATILE_DAYS and days != VOLATILE_DAYS
+                rec["revalidate_after"] = _iso(now + timedelta(days=_days))
                 rec.pop("disputed_at", None)   # the web just corroborated it; a retelling doesn't
             rec.pop("archived_at", None)       # back in everyday recall
             rec.pop("archived_reason", None)
@@ -507,8 +523,9 @@ class LookupMemory:
             except OSError as e:
                 logger.warning("LookupMemory: could not save %s: %s", rid, e)
         if ids:
-            logger.info("LookupMemory: remembered %d result(s) for %r (%s, fresh for %dd)",
-                        len(ids), (query or "")[:80], kind, days)
+            logger.info("LookupMemory: remembered %d result(s) for %r (%s, fresh for %dd%s)",
+                        len(ids), (query or "")[:80], kind, days,
+                        f"; {volatile_pages} volatile page(s) {VOLATILE_DAYS}d" if volatile_pages else "")
         return ids
 
     def _update(self, ids: Iterable[str], change, what: str) -> int:

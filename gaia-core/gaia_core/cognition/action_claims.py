@@ -27,13 +27,17 @@ _VERBS = (r"added|filed|created|saved|recorded|logged|stored|written|wrote|updat
 # Saying it reached someone needs a call that sends: asked to post in the
 # Grotto, she stored a palace note and said "Sent to the Grotto" (2026-11-12);
 # any write backed it.
+# "what I sent", "the file that I added": a relative clause names a thing, it
+# doesn't claim the act ("a mismatch in what I sent" drew a correction for a
+# message no one claimed, web chat 2026-12-06).
+_NOT_RELATIVE = r"(?<!\bwhat )(?<!\bwhich )(?<!\bthat )"
 _SEND_RE = re.compile(
-    r"\bI(?:'ve| have| just|'ve just)?\s+(?:sent|posted|messaged)\b"
+    _NOT_RELATIVE + r"\bI(?:'ve| have| just|'ve just)?\s+(?:sent|posted|messaged)\b"
     r"|(?:^|(?<=[.!]\s))\s*\**(?:sent|posted)\b"
     r"|\bit'?s (?:in|up in|posted in) the \w+ now\b"
     r"|\b(?:message|it|that|note)\s+(?:was|has been|is)\s+(?:now\s+)?(?:sent|posted)\b", re.I | re.M)
 _SENDS = {("discord", "post"), ("discord_post", "")}
-_FIRST_PERSON = re.compile(rf"\bI(?:'ve| have| just|'ve just| have just)?\s+(?:successfully\s+)?(?:{_VERBS})\b", re.I)
+_FIRST_PERSON = re.compile(_NOT_RELATIVE + rf"\bI(?:'ve| have| just|'ve just| have just)?\s+(?:successfully\s+)?(?:{_VERBS})\b", re.I)
 # Passive claims need a subject she could have acted on, or "successfully":
 # "the note was added" is a claim, "Python was created in 1991" is not.
 _SUBJECTS = (r"note|notes|issue|issues|entry|entries|file|memory|memories|record|reminder|task|ticket|"

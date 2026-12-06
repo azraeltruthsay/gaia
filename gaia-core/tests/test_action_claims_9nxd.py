@@ -120,3 +120,14 @@ def test_saying_it_reached_someone_needs_a_post(reply):
 def test_ordinary_words_are_not_send_claims(reply):
     from gaia_core.cognition import action_claims as ac
     assert ac.check(reply, [(0.0, "palace", "store", True)]) is None
+
+
+def test_what_i_sent_is_not_a_claim():
+    """Web chat 2026-12-06: 'a mismatch in what I sent' drew 'Nothing that
+    posts a message ran'."""
+    from gaia_core.cognition import action_claims as a
+    r = ("I made the change request, but the manage tool reported an unexpected response — either my "
+         "syntax was off or there's a mismatch in what I sent.")
+    assert a.check(r, [(0, "manage", "change_request", False)]) is None
+    assert a.check("I sent it to the Grotto.", []) is not None
+    assert a.claims("The file that I added is gone") == []

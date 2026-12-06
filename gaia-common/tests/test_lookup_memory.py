@@ -415,3 +415,15 @@ def test_a_question_about_the_talk_itself_looks_nothing_up(tmp_path):
     for query in ("What do you mean by that?", "What does that mean?", "Can you explain?", "Wait, what?", "Why?"):
         assert mem.recall(query) == [], query
     assert mem.recall("What is a superposition of states?")
+
+
+def test_a_forecast_page_goes_stale_even_when_the_query_didnt_say_weather(tmp_path):
+    """2026-12-06: 'Please check AccuWeather' (a follow-up to a snow question)
+    was kept fresh for 365 days."""
+    m = _mem(tmp_path)
+    fc = {"title": "Richland, WA Weather Forecast | AccuWeather", "url": "https://www.accuweather.com/x",
+          "domain": "accuweather.com", "snippet": "Richland, WA hourly weather forecast: snow showers Saturday, high 31."}
+    m.remember("Please check AccuWeather", [fc, dict(LADY)], now=T0)
+    later = T0 + timedelta(days=VOLATILE_DAYS + 1)
+    assert m.recall("Richland weather forecast snow", now=later)[0]["stale"] is True
+    assert m.recall("King Arthur sword lady of the lake", now=later)[0]["stale"] is False
