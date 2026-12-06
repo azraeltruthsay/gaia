@@ -94,3 +94,15 @@ def test_an_empty_search_answers_from_the_routers_lookups():
     assert "5,555" in _empty_lookup_text(pkt) and "nothing this time" in _empty_lookup_text(pkt)
     probe = {"x": {"source": "semantic_probe", "results": [{"title": "t", "snippet": "s"}]}}
     assert _empty_lookup_text(N(content=N(data_fields=[N(key="web_grounding", value=probe)]))) == ""
+
+
+def _rd(acts, srcs, q=0.9):
+    return {"minds": 2, "readings": [{"act": (a, q), "source": (s, q)} for a, s in zip(acts, srcs)]}
+
+
+def test_probe_grounding_needs_both_minds_reading_outside_sources():
+    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "memory"])) is True
+    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "own"])) is False
+    assert s.minds_say_ground(_rd(["recite", "answer"], ["memory", "memory"])) is False   # a poem
+    assert s.minds_say_ground(_rd(["answer", "answer"], ["web", "web"], 0.4)) is False
+    assert s.minds_say_ground(None) is None

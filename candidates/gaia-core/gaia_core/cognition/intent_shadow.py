@@ -271,6 +271,28 @@ def minds_say_just_talk(minds: Optional[dict]) -> Optional[bool]:
                and r["source"][0] not in _TOOL_SOURCES and float(r["source"][1]) >= MINDS_TALK_FLOOR for r in rs)
 
 
+# d3px.5, the semantic probe's grounding (cognitive-index content, per-entity
+# web fallback, Stage 0 entities, KG recency): injected when both minds read a
+# source outside her (web or memory) at >= 0.5 and neither reads a
+# recitation. Held out on 847 labels: the label sets skipped 126 of 161 turns
+# that needed a lookup, injected into 135 of 686 that didn't and 5 of 30
+# recitations; this, 66, 18 and 0.
+MINDS_PROBE_FLOOR = float(os.environ.get("INTENT_MINDS_PROBE_FLOOR", "0.5"))
+
+
+def minds_say_ground(minds: Optional[dict]) -> Optional[bool]:
+    """Whether the probe's grounding should go in. None without a two-mind
+    reading."""
+    if not minds or minds.get("minds", 0) < 2:
+        return None
+    rs = minds.get("readings") or []
+    if len(rs) < 2 or any(not r.get("act") or not r.get("source") for r in rs):
+        return None
+    if any(r["act"][0] == "recite" for r in rs):
+        return False
+    return all(r["source"][0] in ("web", "memory") and float(r["source"][1]) >= MINDS_PROBE_FLOOR for r in rs)
+
+
 # The other direction: a question about the world that the chitchat gate
 # would leave ungrounded ("What is the boiling point of water at sea
 # level?" read as chat by intent, as fact here at 0.42). Fact/lookup

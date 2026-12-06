@@ -2861,6 +2861,19 @@ class AgentCore:
             # embed estimate as the fallback so the skip-set actually fires.
             if not _detected_intent and _early_intent:
                 _detected_intent = _early_intent
+            # d3px.5: the turn's one reading decides whether the probe's
+            # grounding goes in; the label sets only without it.
+            _probe_ground = None
+            try:
+                if _intent_reading is not None:
+                    _probe_ground = intent_shadow.minds_say_ground(_intent_reading.wait_minds(timeout=1.0))
+            except Exception:
+                logger.debug("probe grounding minds reading failed", exc_info=True)
+            _probe_web_ok = (_detected_intent not in _skip_web_ground_intents) if _probe_ground is None else _probe_ground
+            _probe_auto_ok = (_detected_intent not in {"recitation", "greeting", "identity", "chat", "clarification"}
+                              if _probe_ground is None else _probe_ground)
+            if _probe_ground is not None:
+                self.logger.info("Probe grounding: %s — both minds' reading", "on" if _probe_ground else "off")
 
             # File-path gate (2026-05-19, GAIA_Project-jis): when the user's
             # prompt names a local file path or a project-relative resource,
@@ -2924,7 +2937,7 @@ class AgentCore:
             if (probe_result
                     and hasattr(probe_result, 'cil_grounding')
                     and probe_result.cil_grounding
-                    and _detected_intent not in _skip_web_ground_intents):
+                    and _probe_web_ok):
                 packet.content.data_fields.append(DataField(
                     key='cil_grounding',
                     value=probe_result.cil_grounding,
@@ -2934,7 +2947,7 @@ class AgentCore:
                 self.logger.info("CIL grounding injected: %d entities → %s",
                                   len(probe_result.cil_grounding),
                                   list(probe_result.cil_grounding.keys()))
-            elif probe_result and getattr(probe_result, 'cil_grounding', None) and _detected_intent in _skip_web_ground_intents:
+            elif probe_result and getattr(probe_result, 'cil_grounding', None) and not _probe_web_ok:
                 self.logger.info("CIL grounding skipped for intent=%s", _detected_intent)
 
             # Inject web search fallback grounding for ungrounded entities.
@@ -2945,7 +2958,7 @@ class AgentCore:
             if (probe_result
                     and hasattr(probe_result, 'web_grounding')
                     and probe_result.web_grounding
-                    and _detected_intent not in _skip_web_ground_intents
+                    and _probe_web_ok
                     and not _user_named_local_file):
                 packet.content.data_fields.append(DataField(
                     key='web_grounding',
@@ -2974,8 +2987,7 @@ class AgentCore:
             # Inject Stage 0 neural grounding results
             # Skip for intents where grounding context interferes with the task
             # (e.g., recitation — web results about poems override the actual poem)
-            _skip_grounding_intents = {"recitation", "greeting", "identity", "chat", "clarification"}
-            if _grounding_context and _detected_intent not in _skip_grounding_intents:
+            if _grounding_context and _probe_auto_ok:
                 packet.content.data_fields.append(DataField(
                     key='auto_grounding',
                     value=_grounding_context,
@@ -2984,7 +2996,7 @@ class AgentCore:
                 ))
                 self.logger.info("Neural grounding injected: %d entities → %s",
                                   len(_grounding_context), list(_grounding_context.keys()))
-            elif _grounding_context and _detected_intent in _skip_grounding_intents:
+            elif _grounding_context and not _probe_auto_ok:
                 self.logger.info("Neural grounding skipped for intent=%s", _detected_intent)
 
             # KG recency grounding (GAIA_Project-hkv — World Model Stage 8).
@@ -2994,7 +3006,7 @@ class AgentCore:
             # authoritative reference data ahead of generation. Skips when
             # the prompt has no time-sensitivity markers or the intent is
             # one where grounding interferes (identity, recitation, chat).
-            if _detected_intent not in _skip_grounding_intents:
+            if _probe_auto_ok:
                 try:
                     from gaia_core.cognition.kg_recency_grounding import (
                         recency_grounding_for_prompt,
