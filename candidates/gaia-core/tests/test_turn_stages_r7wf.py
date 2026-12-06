@@ -265,3 +265,30 @@ def test_seed_keeps_the_field_order(monkeypatch):
     assert [f.key for f in pkt.content.data_fields] == \
         ["letter_working", "self_grounding", "semantic_probe_result", "stakes_classification"]
     assert pkt.intent.user_intent == "identity"
+
+
+# --- grounding ----------------------------------------------------------------
+
+from gaia_core.cognition.turn import grounding  # noqa: E402
+
+
+def test_grounding_gates():
+    assert grounding.names_local_file("read /shared/doctor/status.json please")
+    assert grounding.names_local_file("what's in notes.md?")
+    assert grounding.names_url("summarize https://example.com")
+    assert grounding.is_chitchat("thanks") and grounding.is_chitchat("Good morning GAIA!")
+    assert grounding.is_chitchat("Still wrestling with AGI and whether it's possible. How about you?")
+    assert not grounding.is_chitchat("Who won the 1998 World Cup?")
+
+
+def test_grounding_skips_before_any_probe(monkeypatch):
+    agent = SimpleNamespace(_run_grounding_probes=lambda *a, **k: (_ for _ in ()).throw(AssertionError("probed")))
+    on = {"GROUNDING": {"enabled": True}}
+    assert grounding.ground(agent, "thanks!", "s", [], None, "", on) is None
+    assert grounding.ground(agent, "who won?", "s", [], None, "", {"GROUNDING": {"enabled": False}}) is None
+
+
+def test_the_minds_decide_before_the_label():
+    reading = SimpleNamespace(wait_minds=lambda timeout: None)
+    assert grounding.intent_says_skip(reading, "chat") is True   # no minds → label
+    assert grounding.intent_says_skip(None, "question") is False
