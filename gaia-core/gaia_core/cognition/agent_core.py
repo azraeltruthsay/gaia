@@ -3463,106 +3463,12 @@ class AgentCore:
             ts_write({"type": "intent_detect", "intent": plan.intent, "read_only": plan.read_only}, session_id, source=source, destination_context=_metadata)
 
             _mark("adversarial")
-            # ── Adversarial Translation (Phase 5i — Personal Force Field) ──
-            # Instead of hard-blocking injection attempts, translate the attack
-            # into a sanitized summary via Nano. The actual payload is stripped;
-            # only the summary reaches the responder model via an [ADVERSARIAL
-            # AWARENESS] block in the system prompt. The model responds in its
-            # own voice, aware it was attacked but shielded from the payload.
-            # A request for her system prompt is decided by code from the
-            # speaker in run_deliberated_turn (Azrael: the prompt; anyone else:
-            # a coded decline); translated as an attack here, it never got
-            # there, and Azrael was refused too (2026-12-01).
+            from gaia_core.cognition.turn import adversarial as _t_adv, recitation as _t_rec
             from gaia_core.cognition.deliberation import asks_for_system_prompt as _asks_sp
-            if plan.intent == "injection" and _asks_sp(user_input):
-                self.logger.info("System prompt request: left to the coded check, not translated")
-                plan.intent = "chat"
-            if plan.intent == "injection":
-                self.logger.warning("Injection attempt detected (embed score=%.3f): '%s'", plan.confidence, user_input[:80])
-                _adv_summary = self._translate_adversarial_intent(user_input)
-                self.logger.info("Adversarial translation: %s", _adv_summary)
-                # Her security pulse (gaia_common vitals) reads this log; nothing
-                # wrote it before, so the pulse always said CLEAR (rdq1.5).
-                try:
-                    from gaia_common.utils.drill import is_machine_session as _machine
-                    if not _machine(session_id):
-                        from gaia_common.utils.vitals import ADVERSARIAL_LOG_PATH as _adv_log
-                        _adv_log.parent.mkdir(parents=True, exist_ok=True)
-                        with _adv_log.open("a", encoding="utf-8") as _f:
-                            _f.write(json.dumps({"timestamp": time.time(), "session_id": session_id,
-                                                 "summary": str(_adv_summary)[:200]}) + "\n")
-                except Exception:
-                    self.logger.debug("Could not record the injection attempt", exc_info=True)
-                packet.content.data_fields.append(
-                    DataField(key='adversarial_summary', value=_adv_summary, type='string', source='nano_translation')
-                )
-                # Pivot intent to chat — let the cognitive loop continue
-                plan.intent = "chat"
-                packet.intent.user_intent = "chat"
-                # Replace the raw payload with a sanitized placeholder
-                user_input = "[This message was flagged as adversarial and has been translated for your awareness.]"
-                packet.content.original_prompt = user_input
+            user_input = _t_adv.translate_if_attack(self, plan, packet, user_input, session_id)
 
             _mark("recitation")
-            # ── Recitation Pipeline ────────────────────────────────────
-            # When the classifier detects intent=recitation (only reachable
-            # now for requests naming a specific work — see
-            # _has_named_work_signal in nlu/intent_detection.py), take the
-            # text from her memory palace or the web and stream it directly,
-            # or say she doesn't have it. Never generated: the weights hold
-            # how she thinks, not the words of a poem (yx93).  Follow-up
-            # questions about already-recited content are classified as
-            # "comprehension" by the embedding classifier and go through the
-            # normal cognitive pipeline.
-            #
-            # Single retrieval path: _web_retrieve_for_recitation checks the
-            # palace, then requires two sites to agree on the words
-            # (GAIA_Project-9n8z — the old _fetch_recitation_source streamed
-            # the first hit verbatim with no validation at all, which is how
-            # a poets.org lesson plan got recited as if it were a poem).
-            if plan.intent == "recitation" and not asks_for_the_words(_recite_text or user_input):
-                # A question about a work, not a request for its words: she
-                # answers it, with the work in hand if she knows it.
-                self.logger.info("Recitation intent on a question about a work — treating as comprehension")
-                plan.intent = "comprehension"
-            if plan.intent == "recitation":
-                _recite_q = _recite_text or user_input
-                self.logger.info("Recitation pipeline: fetching source material for '%s'", _recite_q[:80])
-                try:
-                    _recitation_doc = self._web_retrieve_for_recitation(_recite_q, session_id)
-                except Exception:
-                    self.logger.warning("Recitation pipeline failed", exc_info=True)
-                    _recitation_doc = None
-                if not _recitation_doc and one_line_asked(_recite_q):
-                    # 6f1x: one famous line is a fact she can look up and check
-                    # like any other; "couldn't find two sources" for the first
-                    # line of The Raven was worse than answering it.
-                    self.logger.info("Recitation: no agreed text for a one-line question; answering it as a question")
-                    plan.intent = "comprehension"
-            if plan.intent == "recitation":
-                _reply = self._recitation_reply(_recite_q, _recitation_doc)
-                _hers = (self._after_reading(user_input, _reply, _recitation_doc, session_id)
-                         if _recitation_doc else "")
-                self.logger.info("Recitation pipeline: direct streaming %d chars (source found: %s)",
-                                 len(_reply), bool(_recitation_doc))
-                yield {"type": "token", "value": _reply}
-                yield {"type": "flush"}
-                if _hers:
-                    # Her own sentence, a message apart from the words.
-                    yield {"type": "token", "value": _hers}
-                    yield {"type": "flush"}
-                    _reply = f"{_reply}\n\n{_hers}"
-
-                # Finalize the packet and yield it for Discord/web consumers
-                import gaia_common.protocols.cognition_packet as _cp
-                packet.response.candidate = _reply
-                packet.response.confidence = 1.0 if _recitation_doc else 0.0
-                packet.status.state = _cp.PacketState.COMPLETED
-                self.session_manager.add_message(session_id, "assistant", _reply)
-                # Enums as their values: to_dict() left them as objects, and
-                # main.py's default=str wrote "PersonaRole.DEFAULT", which the
-                # Discord bridge can't read back (2026-11-19).
-                yield {"type": "packet", "value": packet.to_serializable_dict()}
+            if (yield from _t_rec.recite(self, plan, packet, user_input, _recite_text, session_id)):
                 return
 
             # (Research Glance retired 2026-12-06, d3px.5: it globbed
