@@ -2493,6 +2493,57 @@ def _check_inventory():
                                  f"scripts/generate_inventory.py ({_inventory['stale']})")
 
 
+# ── Cognitive index pointers (2026-12-06) ────────────────────────────────
+# /shared/memory/gaia-index.md is in most of her prompts, and gaia-core reads
+# the files it points to as grounding. Nothing kept it current: by December
+# it named retired tiers and 15 of its 34 pointers led nowhere. The doctor
+# checks every pointer hourly. gaia-core's /knowledge is the instance's, with
+# the repo's folders mounted over it; only those (and /shared) are visible
+# here, the rest are skipped.
+CIL_INDEX_PATH = Path(os.environ.get("CIL_INDEX_PATH", "/shared/memory/gaia-index.md"))
+_REPO_KNOWLEDGE = ("blueprints", "consent", "penpal", "personas", "research", "system_reference", "templates")
+_cil_index = {"checked": 0.0, "missing": [], "skipped": 0}
+
+
+def _cil_local_path(pointer: str):
+    """Where the doctor can see a pointer from gaia-core, or None."""
+    if pointer.startswith("/shared/"):
+        return pointer
+    parts = pointer.split("/")
+    if len(parts) > 2 and parts[1] == "knowledge" and parts[2] in _REPO_KNOWLEDGE:
+        return str(GAIA_PROJECT_ROOT / "knowledge" / "/".join(parts[2:]))
+    return None
+
+
+def _check_cil_index(force: bool = False):
+    import glob as _glob
+    now = time.time()
+    if not force and now - _cil_index["checked"] < INVENTORY_INTERVAL:
+        return
+    _cil_index["checked"] = now
+    try:
+        text = CIL_INDEX_PATH.read_text()
+    except OSError:
+        return
+    missing, skipped = [], 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("->"):
+            continue
+        pointer = line[2:].strip()
+        local = _cil_local_path(pointer)
+        if local is None:
+            skipped += 1
+        elif not _glob.glob(local):
+            missing.append(pointer)
+    _cil_index["missing"], _cil_index["skipped"] = missing, skipped
+    if not missing:
+        _alarmed_services.discard("cognitive_index")
+    elif "cognitive_index" not in _alarmed_services:
+        raise_alarm("cognitive_index", f"{len(missing)} pointer(s) in her cognitive index lead nowhere: "
+                    + ", ".join(missing[:5]) + f" (fix {CIL_INDEX_PATH})")
+
+
 def _check_maintenance_staleness():
     """Raise (once) or clear the 'maintenance_mode' alarm based on live state.
 
@@ -3586,6 +3637,11 @@ def poll_cycle():
     except Exception:
         log.debug("Inventory check failed", exc_info=True)
 
+    try:
+        _check_cil_index()
+    except Exception:
+        log.debug("Cognitive index check failed", exc_info=True)
+
     # First scan logs for irritations (skip scoring in maintenance mode)
     if not is_maintenance_active():
         scan_logs()
@@ -3868,6 +3924,7 @@ def _build_status() -> dict:
                         "gate_why": _simon_gate["why"] or None,
                         "deploys_waiting": sorted(_deploy_waiting)},
         "inventory": dict(_inventory),
+        "cognitive_index": dict(_cil_index),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},
         "active_alarms": list(_alarmed_services),

@@ -4229,6 +4229,16 @@
       "candidates/gaia-doctor/cognitive_test_battery.py"
      ]
     },
+    "CIL_INDEX_PATH": {
+     "candidate": null,
+     "code": [
+      "'/shared/memory/gaia-index.md'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "COGNITIVE_MONITOR_INTERVAL": {
      "candidate": "300",
      "code": [
