@@ -37,7 +37,7 @@ from gaia_common.utils.thoughtstream import write as ts_write
 # Persona switcher for dynamic persona/knowledge-base selection
 from gaia_core.behavior.persona_switcher import get_persona_for_request, get_persona_for_knowledge_base
 # Pre-cognition semantic probe (vector lookup before intent detection)
-from gaia_core.cognition.semantic_probe import run_semantic_probe, get_session_probe_stats
+from gaia_core.cognition.semantic_probe import get_session_probe_stats
 from gaia_core.cognition.cognitive_dispatcher import process_execution_results
 from gaia_core.cognition import outcome_ledger
 from gaia_core.cognition.knowledge_enhancer import enhance_packet
@@ -1887,57 +1887,8 @@ class AgentCore:
             _stakes_result = _t_stakes.classify(user_input)
 
             _mark("semantic_probe")
-            # --- Semantic Probe: pre-cognition vector lookup ---
-            # Runs BEFORE persona selection. Extracts interesting phrases from
-            # user input, probes all vector collections, and uses hits to drive
-            # persona/KB selection (context-driven rather than keyword-gated).
-            probe_result = None
-            _own_names: List[str] = []
-            try:
-                kb_config = self.config.constants.get("KNOWLEDGE_BASES", {})
-                try:
-                    from gaia_core.cognition.nlu.intent_detection import own_names as _own_names_of
-                    _own_names = _own_names_of(self.session_manager.get_history(session_id), user_input)
-                except Exception:
-                    _own_names = []
-                try:
-                    # Names of entries in the D&D campaign are theirs too: not the web's.
-                    from gaia_core.cognition.campaign_scope import campaign_names_in
-                    _own_names += [n for n in campaign_names_in(user_input) if n not in _own_names]
-                except Exception:
-                    logger.debug("campaign names skipped", exc_info=True)
-                probe_result = run_semantic_probe(
-                    user_input=user_input,
-                    knowledge_bases=kb_config,
-                    session_id=session_id,
-                    own_names=_own_names,
-                )
-                if probe_result and probe_result.has_hits:
-                    logger.info(
-                        "SemanticProbe: %d hits, primary=%s, supplemental=%s (%.1fms)",
-                        len(probe_result.hits),
-                        probe_result.primary_collection,
-                        probe_result.supplemental_collections,
-                        probe_result.probe_time_ms,
-                    )
-                    ts_write({
-                        "type": "semantic_probe",
-                        "metrics": probe_result.to_metrics_dict(),
-                        "phrases": probe_result.phrases_tested,
-                        "hit_details": [
-                            {"phrase": h.phrase, "collection": h.collection,
-                             "similarity": round(h.similarity, 4), "filename": h.filename}
-                            for h in probe_result.hits
-                        ],
-                    }, session_id, source=source, destination_context=_metadata)
-                else:
-                    ts_write({
-                        "type": "semantic_probe",
-                        "metrics": probe_result.to_metrics_dict() if probe_result else {"skipped": True},
-                    }, session_id, source=source, destination_context=_metadata)
-                    logger.debug("SemanticProbe: no hits")
-            except Exception:
-                logger.debug("SemanticProbe: probe failed, falling back to keyword routing", exc_info=True)
+            from gaia_core.cognition.turn import semantic_probe as _t_probe
+            probe_result, _own_names = _t_probe.probe(self, user_input, session_id, source, _metadata)
 
             _mark("early_intent")
             _early_intent = _t_early.estimate(self.model_pool, user_input, constants)
@@ -2979,120 +2930,12 @@ class AgentCore:
                 except Exception:
                     logger.debug("Goal inference could not start (non-fatal)", exc_info=True)
             _mark("rag")
-            # RAG: Retrieve documents from vector store if a knowledge base is specified.
-            # Phase 4 dedup: if the semantic probe already found strong hits from the
-            # same collection, use those as seed context and skip the redundant MCP query.
-            try:
-    
-                # Extract knowledge_base_name from the packet's data_fields
-                knowledge_base_name = None
-                for field in packet.content.data_fields:
-                    if field.key == 'knowledge_base_name':
-                        knowledge_base_name = field.value
-                        break
-    
-                if knowledge_base_name:
-                    # Check if the probe already provided hits from this collection
-                    probe_seeded = False
-                    if probe_result and probe_result.has_hits:
-                        probe_hits_for_kb = [
-                            h for h in probe_result.hits
-                            if h.collection == knowledge_base_name
-                        ]
-                        if len(probe_hits_for_kb) >= 2:
-                            # Probe found multiple strong hits — use them as seed,
-                            # skip the full-prompt RAG query (which would largely overlap)
-                            seed_docs = []
-                            seen_files = set()
-                            for h in probe_hits_for_kb:
-                                # Dedup by filename to avoid repeat chunks from the same doc
-                                if h.filename not in seen_files:
-                                    seen_files.add(h.filename)
-                                    seed_docs.append({
-                                        "text": h.chunk_text,
-                                        "filename": h.filename,
-                                        "score": h.similarity,
-                                        "source": "semantic_probe",
-                                    })
-                            if seed_docs:
-                                packet.content.data_fields.append(
-                                    DataField(key='retrieved_documents', value=seed_docs, type='list')
-                                )
-                                self.logger.info(
-                                    f"RAG dedup: using {len(seed_docs)} probe hits as seed context "
-                                    f"for '{knowledge_base_name}' (skipped MCP query)"
-                                )
-                                probe_seeded = True
-    
-                    if not probe_seeded:
-                        # No probe seed — run the standard RAG query
-                        self.logger.info(f"Performing RAG query on knowledge base: {knowledge_base_name}")
-                        retrieved_docs = mcp_client.embedding_query(
-                            packet.content.original_prompt,
-                            top_k=3,
-                            knowledge_base_name=knowledge_base_name
-                        )
-                        if retrieved_docs and retrieved_docs.get("ok"):
-                            docs = retrieved_docs.get("results", [])
-                            if docs:
-                                packet.content.data_fields.append(DataField(key='retrieved_documents', value=docs, type='list'))
-                                self.logger.info(f"Retrieved {len(docs)} documents from '{knowledge_base_name}'.")
-                            else:
-                                packet.content.data_fields.append(DataField(
-                                    key='rag_no_results',
-                                    value=True,
-                                    type='bool'
-                                ))
-                                self.logger.warning(f"RAG query returned no documents from '{knowledge_base_name}' - epistemic uncertainty flagged.")
-                        else:
-                            error_msg = retrieved_docs.get("error", "Unknown error") if retrieved_docs else "No response"
-                            self.logger.warning(f"RAG query failed for '{knowledge_base_name}': {error_msg}")
-                            packet.content.data_fields.append(DataField(
-                                key='rag_no_results',
-                                value=True,
-                                type='bool'
-                            ))
-                else:
-                    self.logger.info("No knowledge_base_name specified in the packet; skipping RAG query.")
-    
-            except Exception as e:
-                log_gaia_error(self.logger, "GAIA-CORE-045", str(e), exc_info=True)
+            from gaia_core.cognition.turn import rag as _t_rag
+            packet, knowledge_base_name = _t_rag.retrieve(self, packet, probe_result)
+            if (yield from _t_rag.epistemic_gate(self, packet, knowledge_base_name, user_input,
+                                                 selected_model_name, session_id)):
+                return
 
-            # If RAG query returns no results, attempt to find and embed the knowledge
-            if any(df.key == 'rag_no_results' and df.value for df in packet.content.data_fields):
-                packet = self._knowledge_acquisition_workflow(packet)
-    
-            # Epistemic gate: if RAG found nothing for a domain-specific query,
-            # check confidence before generating (prevents fabrication)
-            rag_no_results_flag = any(
-                getattr(df, 'key', '') == 'rag_no_results' and getattr(df, 'value', False)
-                for df in getattr(packet.content, 'data_fields', []) or []
-            )
-            kb_active = bool(knowledge_base_name)
-    
-            if rag_no_results_flag and kb_active:
-                eg_config = self.config.constants.get("EPISTEMIC_GUARDRAILS", {})
-                if eg_config.get("pre_generation_gate", True):
-                    self.logger.info("Epistemic gate: RAG returned no results for domain query — checking confidence")
-                    try:
-                        conf_result = self.assess_task_confidence(
-                            "domain_query", user_input, selected_model_name, session_id
-                        )
-                        conf_threshold = eg_config.get("confidence_threshold", 0.5)
-                        conf_score = conf_result.get("confidence_score", 1.0)
-                        if conf_score < conf_threshold:
-                            alt = conf_result.get("alternative_offer", "I can try to answer from general knowledge, but I may not be accurate.")
-                            honest_response = (
-                                f"I don't have specific information about that in my knowledge base. "
-                                f"{alt}"
-                            )
-                            _header = self._build_response_header(selected_model_name, packet, None, None, None)
-                            self.session_manager.add_message(session_id, "assistant", honest_response)
-                            yield {"type": "token", "value": _header + honest_response}
-                            return
-                    except Exception:
-                        self.logger.debug("Epistemic gate confidence check failed; proceeding with generation", exc_info=True)
-    
             _mark("ingestion")
             # ── Knowledge Ingestion Pipeline ──────────────────────────────
             # Check for explicit save commands or auto-detected knowledge dumps
@@ -3280,106 +3123,14 @@ class AgentCore:
                 if user_input.startswith("[Attached:") and not _read_files:
                     return
             _mark("intent_detection")
-            # ── End Attachment Ingestion Pipeline ─────────────────────────
-
-            # Compatibility shims removed: callers should use the v0.3 packet
-            # contract (header.persona, context.cheatsheets, content.original_prompt,
-            # and reasoning.reflection_log). The StreamObserver and other helpers
-            # already check for legacy attributes via hasattr when needed.
-    
-            # Normalization is handled centrally by build_from_packet() in the prompt builder.
-            # AgentCore no longer performs message role normalization here.
-    
-            # 3. Intent Detection
-            # Prefer Core explicitly; avoid Prime/vLLM here to reduce errors.
-            # d3px.5: with her reading in hand, the label's Core call (its last
-            # stage, on 694 of 847 messages held out) is skipped: it changed 123
-            # labels and the gates still reading a label barely moved (probe
-            # grounding needless 38 vs 44 of 686, self-questions 17 vs 13 of
-            # 80), for ~0.3 s a turn on the GPU and ~10 s on the CPU (gear 2).
-            # Without a reading the label is the fallback, so it keeps the call.
-            lite_llm = None
-            _label_reading = (_intent_reading.wait_minds(timeout=1.0)
-                              if _intent_reading is not None else None)
-            try:
-                # Lazy-load core model on demand (GAIA_AUTOLOAD_MODELS may be 0)
-                if _label_reading is None and self.model_pool.ensure_model_loaded("core"):
-                    lite_llm = self.model_pool.models.get("core")
-                if lite_llm:
-                    self.model_pool.set_status("core", "busy")
-            except Exception:
-                lite_llm = None
-            prime_llm = None  # do not use prime for intent detection
-            fallback_llm = lite_llm or selected_model
-    
-            # Build a short probe context hint for the intent detector
-            _probe_context = ""
-            if probe_result and probe_result.has_hits:
-                matched_phrases = [h.phrase for h in probe_result.hits[:5]]
-                unique_phrases = list(dict.fromkeys(matched_phrases))  # dedup preserving order
-                _probe_context = (
-                    f"User references {probe_result.primary_collection} entities "
-                    f"({', '.join(unique_phrases)})"
-                )
-    
-            # Grab the embedding model for intent classification (non-blocking)
-            _embed_model = None
-            try:
-                _embed_model = self.model_pool.get_embed_model(timeout=0, lazy_load=True)
-            except Exception as _emb_exc:
-                logger.debug("AgentCore: embed model lazy load failed (non-fatal): %s", _emb_exc)
-    
-            # "Recite that poem": name the work it points back at, so the
-            # recitation pipeline fetches it instead of Core writing one.
-            _recite_text = None
-            try:
-                from gaia_core.cognition import recite_referent
-                _recite_text = recite_referent.resolve(
-                    user_input, self.session_manager.get_history(session_id))
-                if _recite_text:
-                    self.logger.info("Recite request points back: '%s' -> '%s'", user_input[:60], _recite_text)
-            except Exception:
-                self.logger.debug("recite referent lookup failed (non-fatal)", exc_info=True)
-
-            plan = None
-            try:
-                plan = detect_intent(
-                    _recite_text or user_input,
-                    self.config,
-                    lite_llm=lite_llm,
-                    full_llm=prime_llm,
-                    fallback_llm=fallback_llm,
-                    probe_context=_probe_context,
-                    embed_model=_embed_model,
-                )
-            finally:
-                # Use role-aware release via ModelPool API; let exceptions be logged but
-                # don't rely on hasattr guards anymore since ModelPool now provides
-                # `release_model_for_role`.
-                try:
-                    if lite_llm:
-                        self.model_pool.release_model_for_role("core")
-                    self.model_pool.release_model_for_role("prime")
-                except Exception:
-                    self.logger.debug("AgentCore: release_model_for_role failed during intent-detect cleanup", exc_info=True)
-            
-            # 3a. Fast local knowledge check: if a fact exists for this question,
-            # bypass the model and respond immediately.
-            try:
-                local_fact = rescue_helper.recall_fact(key=user_input, limit=1)
-            except Exception:
-                local_fact = ""
-            if local_fact and not local_fact.strip().startswith("🧠 Memory store is empty"):
-                # Recorded before it is sent (see the founding-documents reply).
-                self.session_manager.add_message(session_id, "assistant", local_fact)
-                yield {"type": "token", "value": local_fact}
+            # 3. Intent detection: the label plan (Core only without her reading).
+            from gaia_core.cognition.turn import intent_detection as _t_intent
+            plan, _recite_text = _t_intent.label(self, user_input, session_id, probe_result,
+                                                 selected_model, _intent_reading)
+            # 3a. A stored fact for this exact question answers at once.
+            if (yield from _t_intent.local_fact(self, user_input, session_id)):
                 return
-    
-            packet.intent.user_intent = plan.intent
-            packet.intent.confidence = 0.9 # Placeholder
-            packet.status.state = PacketState.PROCESSING
-            packet.content.data_fields.append(DataField(key='read_only_intent', value=plan.read_only, type='boolean'))
-            ts_write({"type": "intent_detect", "intent": plan.intent, "read_only": plan.read_only}, session_id, source=source, destination_context=_metadata)
+            _t_intent.stamp(packet, plan, session_id, source, _metadata)
 
             _mark("adversarial")
             from gaia_core.cognition.turn import adversarial as _t_adv, recitation as _t_rec
@@ -3394,29 +3145,9 @@ class AgentCore:
             # /knowledge/research/*.txt, which holds no .txt, behind a label gate.)
 
             _mark("goal")
-            # 3a-bis. Goal Detection — identify overarching user goal
-            # Only run for THINKER depth — REFLEX and OPERATOR skip this
-            if pipeline_depth == "THINKER":
-                try:
-                    from gaia_core.cognition.goal_detector import GoalDetector
-                    goal_detector = _goal_detector or GoalDetector(config=self.config)
-                    packet.goal_state = goal_detector.detect(
-                        packet=packet,
-                        session_manager=self.session_manager,
-                        session_id=session_id,
-                        model_pool=self.model_pool,
-                        inference=_goal_inference,
-                        infer_now=_goal_inference is not None,
-                    )
-                    if packet.goal_state and packet.goal_state.current_goal:
-                        ts_write({
-                            "type": "goal_detect",
-                            "goal": packet.goal_state.current_goal.goal_id,
-                            "confidence": packet.goal_state.current_goal.confidence.value,
-                            "source": packet.goal_state.current_goal.source,
-                        }, session_id, source=source, destination_context=_metadata)
-                except Exception:
-                    logger.debug("Goal detection failed (non-fatal)", exc_info=True)
+            from gaia_core.cognition.turn import goal as _t_goal
+            _t_goal.detect(self, packet, pipeline_depth, session_id, source, _metadata,
+                           detector=_goal_detector, inference=_goal_inference)
     
             _mark("tool_routing")
             # 3b. GCP Tool Routing System: Check if request needs MCP tools

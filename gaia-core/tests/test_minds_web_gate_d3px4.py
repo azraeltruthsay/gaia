@@ -166,8 +166,8 @@ def test_skill_adapter_hook_is_gone():
 
 def test_label_skips_its_core_call_when_she_has_a_reading():
     """d3px.5: the label's last stage (a Core call) runs only without a reading."""
-    src = open("/app/gaia_core/cognition/agent_core.py").read()
-    assert 'if _label_reading is None and self.model_pool.ensure_model_loaded("core"):' in src
+    src = open("/app/gaia_core/cognition/turn/intent_detection.py").read()
+    assert 'if reading is None and pool.ensure_model_loaded("core"):' in src
     from gaia_core.cognition.nlu import intent_detection as I
     calls = []
 
