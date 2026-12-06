@@ -39,11 +39,10 @@ def test_a_system_prompt_request_doesnt_reach_tool_routing():
     ran introspect(tools) and the tool list replaced her prompt for Azrael.
     The coded check in run_deliberated_turn decides these; routing is skipped."""
     import inspect
-    from gaia_core.cognition import agent_core
-    src = inspect.getsource(agent_core)
-    skip = src.index('elif _asks_sp(user_input):')
-    routing = src.index('self._should_use_tool_routing(plan, user_input)')
-    assert skip < routing < skip + 600
+    from gaia_core.cognition.turn import tool_routing
+    assert "asks_sp(user_input)" in inspect.getsource(tool_routing.skip_reason)
+    run = inspect.getsource(tool_routing.run)
+    assert run.index("skip_reason(") < run.index("_should_use_tool_routing(")
 
 
 def test_params_missing_their_closing_brace_are_closed():
