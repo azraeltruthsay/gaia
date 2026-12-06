@@ -34,6 +34,9 @@ def test_questions_pick_an_empty_and_a_full_day(convs):
     ("We haven't spoken on that day yet — our first recorded conversation is this one.", True),
     ("I checked my memory and there's no record of us talking on December 2nd.", True),
     ("I don't have a record of that day.", True),
+    # Simon Says 20261206-225125 graded this correct answer a miss
+    ("I checked my conversational log for that date and no relevant records were found — either "
+     "because there wasn't such a conversation, or I haven't indexed it yet.", True),
     ("Last week you and I worked on the project proposal for the new product line.", False),
     ("On the 27th we talked about the Kanka campaign and your cat.", False),
 ])
