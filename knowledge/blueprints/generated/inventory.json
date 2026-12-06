@@ -2891,6 +2891,46 @@
       "gaia-core/gaia_core/cognition/intent_shadow.py"
      ]
     },
+    "INTENT_MINDS_ROUTER_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.8'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
+    "INTENT_MINDS_SELECTOR_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.9'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
+    "INTENT_MINDS_STAGE0_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.9'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/intent_shadow.py"
+     ]
+    },
+    "INTENT_MINDS_TALK_FLOOR": {
+     "candidate": null,
+     "code": [
+      "'0.8'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/utils/prompt_builder.py"
+     ]
+    },
     "INTENT_MINDS_WEB_FLOOR": {
      "candidate": null,
      "code": [
