@@ -7878,54 +7878,6 @@ class AgentCore:
         """Legacy internal wrapper."""
         return self.generate_instant_reflex(packet)
 
-    def _nano_triage(self, user_input: str) -> str:
-        """
-        Use the Nano model (0.5B) to perform a quick triage of the request.
-        Returns "SIMPLE" or "COMPLEX".
-        """
-        # The nano model is registered as "nano" in MODEL_CONFIGS.
-        # Sovereign Duality: Nano is deprecated. Skip triage if disabled.
-        _nano_key = "nano"
-        nano_cfg = self.config.MODEL_CONFIGS.get(_nano_key, {})
-        if not nano_cfg.get("enabled", False) or _nano_key not in self.config.MODEL_CONFIGS:
-            return "COMPLEX"  # No triage tier — route to capable model
-
-        try:
-            self.model_pool.ensure_model_loaded(_nano_key)
-            nano = self.model_pool.get(_nano_key)
-            if not nano:
-                return "COMPLEX"
-
-            triage_system_prompt = """
-You are GAIA. Assess this request's complexity.
-SIMPLE: Greetings, time/date, system status, simple facts, short poems, basic formatting.
-COMPLEX: Coding, debugging, architectural design, deep philosophy, multi-step planning, long-form creative writing.
-
-Respond ONLY with:
-RESULT: SIMPLE
-or
-RESULT: COMPLEX (reason: <brief reason>)
-"""
-            messages = [
-                {"role": "system", "content": triage_system_prompt},
-                {"role": "user", "content": user_input}
-            ]
-            
-            # Use forward_to_model for lifecycle management if possible, 
-            # or just call directly since it's a quick triage.
-            res = nano.create_chat_completion(
-                messages=messages,
-                max_tokens=32,
-                temperature=0.1
-            )
-            content = res["choices"][0]["message"]["content"].strip().upper()
-            if "RESULT: SIMPLE" in content:
-                return "SIMPLE"
-            return "COMPLEX"
-        except Exception:
-            log_gaia_error(logger, "GAIA-CORE-060", "Nano triage failed, falling back to COMPLEX", exc_info=True)
-            return "COMPLEX"
-
     def _translate_adversarial_intent(self, user_input: str) -> str:
         """Translate an adversarial payload into a safe summary via Nano.
 
