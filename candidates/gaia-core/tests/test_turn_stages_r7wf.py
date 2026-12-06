@@ -15,6 +15,7 @@ def _packet():
 class Agent:
     def __init__(self, doc=None):
         self.doc, self.added = doc, []
+        self.logger = __import__("logging").getLogger("test.r7wf")
         self.session_manager = SimpleNamespace(add_message=lambda sid, role, text: self.added.append(text))
 
     def _translate_adversarial_intent(self, text):
@@ -169,3 +170,98 @@ def test_probe_context_names_the_collection():
                             hits=[_hit("Vex", "dnd", "a"), _hit("Vex", "dnd", "b"), _hit("Orrin", "dnd", "c")])
     assert intent_detection.probe_context(probe) == "User references dnd entities (Vex, Orrin)"
     assert intent_detection.probe_context(None) == ""
+
+
+# --- routing, ingestion -----------------------------------------------------
+
+from gaia_core.cognition.turn import ingestion, routing  # noqa: E402
+
+
+def test_nano_is_answered_as_core_and_role_names_resolve():
+    pool = SimpleNamespace(models={"core": 1},
+                           acquire_model=lambda n: f"proxy:{n}",
+                           acquire_model_for_role=lambda r: f"role:{r}")
+    assert routing.acquire(pool, "nano") == ("core", "proxy:core")
+    assert routing.acquire(pool, "responder") == ("responder", "role:responder")
+
+
+def test_routing_log_keeps_the_token_turn_review_reads(caplog):
+    import logging
+    from gaia_common.utils.turn_review import MODEL_SELECT
+    pool = SimpleNamespace(models={"core": 1}, acquire_model=lambda n: "p", acquire_model_for_role=None)
+    with caplog.at_level(logging.INFO, logger="GAIA.AgentCore"):
+        routing.acquire(pool, "core")
+    assert any(MODEL_SELECT.search(r.getMessage()).group(1) == "core"
+               for r in caplog.records if MODEL_SELECT.search(r.getMessage()))
+
+
+def test_an_explicit_save_answers_records_and_ends(monkeypatch):
+    monkeypatch.setattr(ingestion, "run_explicit_save",
+                        lambda ui, kb: {"ok": True, "subject": "color", "path": "kb/color.md", "embed_ok": True})
+    agent = Agent()
+    out, ended = _drain(ingestion.knowledge(agent, _packet(), "general", "remember this: cerulean", "s"))
+    assert ended is True and "documented 'color'" in out[0]["value"] and agent.added == [out[0]["value"]]
+
+
+def test_an_entity_update_brings_its_document_and_a_hint(monkeypatch):
+    monkeypatch.setattr(ingestion, "run_explicit_save", lambda ui, kb: None)
+    monkeypatch.setattr(ingestion, "run_auto_detect", lambda ui, kb: None)
+    doc = {"source": "vex.md", "text": "Vex, level 4"}
+    monkeypatch.setattr(ingestion, "run_update_detect",
+                        lambda ui, kb: {"entity": "Vex", "update_signal": "leveled up", "existing_doc": doc})
+    pkt = _packet()
+    out, ended = _drain(ingestion.knowledge(Agent(), pkt, "dnd", "Vex leveled up", "s"))
+    keys = [f.key for f in pkt.content.data_fields]
+    assert (out, ended) == ([], False)
+    assert keys == ["retrieved_documents", "knowledge_update_detected", "system_hint"]
+    assert "Do NOT write the update yet" in pkt.content.data_fields[-1].value
+
+
+def test_no_knowledge_base_no_ingestion():
+    assert _drain(ingestion.knowledge(Agent(), _packet(), None, "hi", "s")) == ([], False)
+
+
+def test_only_unreadable_attachments_end_the_turn(monkeypatch):
+    pkt = _packet()
+    pkt.content.attachments = [SimpleNamespace(name="a.bin", mime="application/octet-stream")]
+    monkeypatch.setattr(ingestion.long_read, "file_text", lambda att, fields: "")
+    agent = Agent()
+    assert _drain(ingestion.attachments(agent, pkt, "[Attached: a.bin]", "s")) == ([], True)
+    assert _drain(ingestion.attachments(agent, pkt, "what's in this?", "s")) == ([], False)
+
+
+# --- depth, packet ------------------------------------------------------------
+
+from gaia_core.cognition.turn import depth, packet as packet_stage  # noqa: E402
+
+
+def test_depth_by_tier():
+    assert [depth.depth_for(n) for n in ("nano", "core", "cpu_prime", "prime", "groq")] == \
+        ["REFLEX", "OPERATOR", "OPERATOR", "THINKER", "THINKER"]
+
+
+def test_no_model_says_so_and_ends():
+    out, ended = _drain(depth.no_model("core", None))
+    assert ended is True and "GAIA-CORE-065" in out[0]["value"]
+    assert _drain(depth.no_model("core", object())) == ([], False)
+
+
+def test_the_packet_carries_each_minds_reading_and_the_least_sure():
+    minds = {"act": "ask", "sources": ["memory"], "depth": "quick", "agreed": True, "minds": 2,
+             "readings": [{"act": ("ask", 0.9), "source": ("memory", 0.8), "depth": ("quick", 0.7)},
+                          {"act": ("talk", 0.6), "source": ("memory", 0.95), "depth": ("quick", 0.99)}]}
+    r = packet_stage.reading_of(minds)
+    assert r["each"]["act"] == ["ask", "talk"] and r["conf"] == {"act": 0.6, "source": 0.8, "depth": 0.7}
+
+
+def test_seed_keeps_the_field_order(monkeypatch):
+    monkeypatch.setattr(packet_stage, "self_grounding",
+                        lambda agent, pkt, ui, ir: pkt.content.data_fields.append(SimpleNamespace(key="self_grounding")))
+    pkt = _packet()
+    probe = SimpleNamespace(has_hits=True, to_dict=lambda: {})
+    stakes = SimpleNamespace(to_dict=lambda: {})
+    packet_stage.seed(None, pkt, "who are you?", letter_working="s-t-r", probe_result=probe,
+                      early_intent="identity", intent_reading=None, stakes_result=stakes)
+    assert [f.key for f in pkt.content.data_fields] == \
+        ["letter_working", "self_grounding", "semantic_probe_result", "stakes_classification"]
+    assert pkt.intent.user_intent == "identity"

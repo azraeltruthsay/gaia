@@ -41,10 +41,8 @@ from gaia_core.cognition.semantic_probe import get_session_probe_stats
 from gaia_core.cognition.cognitive_dispatcher import process_execution_results
 from gaia_core.cognition import outcome_ledger
 from gaia_core.cognition.knowledge_enhancer import enhance_packet
-from gaia_core.cognition.knowledge_ingestion import run_explicit_save, run_auto_detect, run_update_detect, run_attachment_ingestion
 from gaia_core.cognition import kb_approval
 from gaia_core.cognition import research_router
-from gaia_core.cognition import long_read
 
 # [GCP v0.3] Import new packet structure
 from gaia_common.protocols.cognition_packet import (
@@ -2532,189 +2530,30 @@ class AgentCore:
                     return
     
             _mark("routing")
-            # d3px.5: the NeuralRouter (embed score + a Core "nano triage" call)
-            # is retired. In ~36 h of logs it chose Prime only for two Samvega
-            # replays, never for a person, and cost a Core call on most turns
-            # (0.4 s idle, 3.6 s busy). Prime is reached through deliberation and
-            # the gearbox. Nano is retired too: "nano" is only another name for
-            # Core's engine, and a SIMPLE turn sent there got Nano's nameless
-            # prompt (x7p4), so it is answered as Core.
-            if selected_model_name == "nano":
-                selected_model_name = "core"
-
-            # Acquire the selected model. `selected_model_name` may already be a
-            # concrete model key (e.g. 'gpu_prime' or 'prime') or it may be a role
-            # name (e.g. 'responder'). Prefer using the acquire_model path even when
-            # the concrete key exists so we enforce status updates and runtime
-            # wrapping (ensuring callers receive a SafeModelProxy rather than a
-            # raw backend object).
-            if selected_model_name in self.model_pool.models:
-                # Use acquire_model (not get) to ensure wrapping and busy status.
-                selected_model = self.model_pool.acquire_model(selected_model_name)
-            else:
-                selected_model = self.model_pool.acquire_model_for_role(selected_model_name)
-            logger.warning(f"[MODEL_SELECT DEBUG] acquired selected_model_name={selected_model_name} -> {selected_model}")
-            logger.info(f"[RESPONDER] Selected responder model: '{selected_model_name}'")
-            logger.info("AgentCore: selected model %s", selected_model_name)
+            from gaia_core.cognition.turn import routing as _t_route
+            selected_model_name, selected_model = _t_route.acquire(self.model_pool, selected_model_name)
 
             _mark("depth")
             # ── Pipeline Depth: tier-based gating ────────────────────────
             # REFLEX:   minimal pipeline — just generate (nano already handled above)
             # OPERATOR: intent → slim prompt → generation → 1 reflection → observer
             # THINKER:  full pipeline with all stages
-            _NANO_MODELS = {"nano"}
-            _CORE_MODELS = {"core", "cpu_prime"}
-            # Everything else (prime, oracle, azrael) = PRIME depth
-            if selected_model_name in _NANO_MODELS:
-                pipeline_depth = "REFLEX"
-            elif selected_model_name in _CORE_MODELS:
-                pipeline_depth = "OPERATOR"
-            else:
-                pipeline_depth = "THINKER"
-            logger.info("[PIPELINE_DEPTH] %s (model: %s)", pipeline_depth, selected_model_name)
-            logger.debug("[DEBUG] AgentCore selected_model=%s", selected_model_name)
-
-            # Log model routing decision to event buffer.
-            # Phrased as "selected tier" rather than "Model: X" because the
-            # summary surfaces in introspection contexts and we don't want
-            # any reader (including the LLM via world_state) to parse this
-            # as an identity claim. The full structured data is in
-            # `details` for tools that need it.
-            try:
-                from gaia_common.event_buffer import log_event
-                log_event("routing", f"selected tier: {selected_model_name} (depth={pipeline_depth})",
-                          source="agent_core",
-                          details={"model": selected_model_name, "depth": pipeline_depth})
-            except Exception:
-                pass
-            # Extra runtime guard: if a raw llama_cpp.Llama escaped into the pool
-            # (some scripts/tests assign directly to model_pool.models), wrap it
-            # now so downstream calls always operate on SafeModelProxy.
-            try:
-                llama_mod = __import__("llama_cpp")
-                Llama = getattr(llama_mod, "Llama", None)
-                if Llama is not None and isinstance(selected_model, Llama):
-                    # o9dh/saq3: model_pool.py (the public shim) never
-                    # re-exported SafeModelProxy — only _model_pool_impl.py
-                    # (where it's actually defined) has it. This import
-                    # raised ImportError on every call, silently swallowed
-                    # by the except below, so this defensive wrapping guard
-                    # never actually fired.
-                    from gaia_core.models._model_pool_impl import SafeModelProxy
-                    wrapped = SafeModelProxy(selected_model, pool=self.model_pool, role=selected_model_name)
-                    # update pool and local reference
-                    try:
-                        self.model_pool.models[selected_model_name] = wrapped
-                    except Exception:
-                        logger.debug("AgentCore: failed to replace pool entry with proxy for %s", selected_model_name, exc_info=True)
-                    selected_model = wrapped
-                    logger.warning("AgentCore: wrapped raw llama_cpp.Llama for '%s' into SafeModelProxy", selected_model_name)
-            except Exception:
-                # best-effort guard; continue even if wrapping fails
-                logger.debug("AgentCore: runtime wrapping guard failed for %s", selected_model_name, exc_info=True)
-            if not selected_model:
-                log_gaia_error(logger, "GAIA-CORE-065", f"model={selected_model_name}")
-                yield {"type": "token", "value": (
-                    "**[GAIA-CORE-065]** I am currently unable to process your request — "
-                    "my primary model is busy or unavailable. This has been logged for self-diagnosis."
-                )}
+            from gaia_core.cognition.turn import depth as _t_depth, packet as _t_packet
+            pipeline_depth = _t_depth.depth_for(selected_model_name)
+            _t_depth.note_routing(selected_model_name, pipeline_depth)
+            selected_model = _t_depth.wrap_raw(self.model_pool, selected_model_name, selected_model)
+            if (yield from _t_depth.no_model(selected_model_name, selected_model)):
                 return
-    
+
             # 2. Create the initial v0.3 Cognition Packet
-            history = self.session_manager.get_history(session_id).copy()
-    
-            # Pre-injection history review: check for epistemic violations
-            try:
-                hr_cfg = self.config.constants.get("HISTORY_REVIEW", {})
-                history = review_history(history, config=hr_cfg, session_id=session_id)
-            except Exception:
-                logger.warning("AgentCore: history review failed, using raw history", exc_info=True)
-    
-            packet = self._create_initial_packet(
-                user_input, session_id, history, selected_model_name,
-                source=source, destination=destination, metadata=_metadata,
-                attachments=attachments,
-            )
-            # Outcome ledger (gjuh.2): this turn's id, so every record of the
-            # turn (main.py's inline tool calls too) and a later pushback on
-            # it share one packet_id.
-            outcome_ledger.note_turn(session_id, packet.header.packet_id)
-            if not _user_msg_persisted:
-                self.session_manager.add_message(session_id, "user", user_input)
-                self._emit_timeline_message(session_id, "user", source)
-                _user_msg_persisted = True
-                # 2026-11-17: warmth or hostility moves where she stands with them.
-                try:
-                    from gaia_core.cognition.regard_signals import note_regard
-                    note_regard(session_id, _metadata, user_input)
-                except Exception:
-                    logger.debug("regard signal failed", exc_info=True)
-    
-            if _letter_working:
-                packet.content.data_fields.append(DataField(
-                    key='letter_working', value=_letter_working, type='string', source='letter_count'))
+            packet, history = _t_packet.create(
+                self, user_input, session_id, selected_model_name, source=source, destination=destination,
+                metadata=_metadata, attachments=attachments, user_msg_persisted=_user_msg_persisted)
+            _user_msg_persisted = True
+            _t_packet.seed(self, packet, user_input, letter_working=_letter_working, probe_result=probe_result,
+                           early_intent=_early_intent, intent_reading=_intent_reading,
+                           stakes_result=_stakes_result)
 
-            # d3px: a question about herself is answered from her founding
-            # documents, her constitution first (Azrael, 2026-11-27). Both
-            # minds read it as answered from her memory; the read began at
-            # the start of the turn and is usually done by now (~0.3 s).
-            try:
-                from gaia_core.cognition import self_grounding
-                if _intent_reading is not None and self_grounding.enabled():
-                    _minds = _intent_reading.wait_minds(timeout=1.5)
-                    if self_grounding.wanted(_minds):
-                        _embed = self.model_pool.get_embed_model(timeout=0, lazy_load=True)
-                        _self_note = self_grounding.note_for(user_input or "", _embed) if _embed is not None else ""
-                        if _self_note:
-                            packet.content.data_fields.append(DataField(
-                                key='self_grounding', value=_self_note, type='string', source='founding_docs'))
-                            logger.info("[SELF] answered from her founding documents (%d chars)", len(_self_note))
-            except Exception:
-                logger.debug("self-grounding failed (non-fatal)", exc_info=True)
-
-            # Inject semantic probe result into packet (if probe found hits)
-            if probe_result and probe_result.has_hits:
-                packet.content.data_fields.append(DataField(
-                    key='semantic_probe_result',
-                    value=probe_result.to_dict(),
-                    type='json',
-                    source='semantic_probe',
-                ))
-
-            # o9dh/saq3: seed the packet with the two pre-packet-creation
-            # results computed above (stakes classification, early intent
-            # estimate) now that `packet` actually exists.
-            if _early_intent:
-                try:
-                    packet.intent.user_intent = _early_intent
-                except Exception:
-                    logger.debug("early intent attach to packet failed", exc_info=True)
-            # d3px.5: the turn's one reading, for what reads the packet (the
-            # prompt builder, deliberation, the Observer). Stage 0 already
-            # waited for it; no further wait here.
-            try:
-                _m = _intent_reading.minds if _intent_reading is not None else None
-                if _m:
-                    packet.intent.reading = {k: _m.get(k) for k in ("act", "sources", "depth", "agreed", "minds")}
-                    # Each axis: what every mind read, and the least sure of them.
-                    packet.intent.reading["each"] = {
-                        ax: [r[ax][0] for r in _m.get("readings") or []] for ax in ("act", "source", "depth")}
-                    packet.intent.reading["conf"] = {
-                        ax: round(min(float(r[ax][1]) for r in _m["readings"]), 3)
-                        for ax in ("act", "source", "depth") if _m.get("readings")}
-            except Exception:
-                logger.debug("reading attach to packet failed", exc_info=True)
-            if _stakes_result is not None:
-                try:
-                    packet.content.data_fields.append(DataField(
-                        key="stakes_classification",
-                        value=_stakes_result.to_dict(),
-                        type="json",
-                        source="stakes_classifier_6ho",
-                    ))
-                except Exception:
-                    logger.debug("stakes_classification attach failed", exc_info=True)
-    
             # Determine detected intent FIRST so all grounding paths can gate
             # on it. The CIL grounding (cognitive index blueprint lookup) was
             # historically ungated and leaked service architecture into the
@@ -2937,191 +2776,13 @@ class AgentCore:
                 return
 
             _mark("ingestion")
-            # ── Knowledge Ingestion Pipeline ──────────────────────────────
-            # Check for explicit save commands or auto-detected knowledge dumps
-            # before intent detection so we can short-circuit or tag the packet.
-            # If no KB was selected but the user explicitly asked to save, use a
-            # default knowledge base so the save pipeline still fires.
-            if not knowledge_base_name:
-                from gaia_core.cognition.knowledge_ingestion import detect_save_command
-                if detect_save_command(user_input):
-                    knowledge_base_name = "general"
-                    logger.info("No KB selected but explicit save command detected; using default KB 'general'")
-            if knowledge_base_name:
-                # 1. Explicit save: "save this about X", "remember this", legacy DOCUMENT
-                save_result = run_explicit_save(user_input, knowledge_base_name)
-                if save_result:
-                    if save_result.get("action") == "dedup_blocked":
-                        existing = save_result["existing_doc"]
-                        _save_reply = (
-                            f"I found an existing document that closely matches this information "
-                            f"(similarity: {existing['similarity']:.0%}): **{existing['title']}**. "
-                            f"No duplicate was created. If this is genuinely new information, "
-                            f"please rephrase or add distinguishing details."
-                        )
-                    elif save_result.get("ok"):
-                        _save_reply = (
-                            f"Acknowledged. I've documented '{save_result['subject']}' "
-                            f"to `{save_result['path']}`."
-                        )
-                        if save_result.get("embed_ok"):
-                            _save_reply += " It's now indexed for future retrieval."
-                    else:
-                        _save_reply = (
-                            f"I tried to save that information but encountered an issue: "
-                            f"{save_result.get('error', 'unknown error')}. "
-                            f"The MCP write_file tool may require approval."
-                        )
-                    yield {"type": "token", "value": _save_reply}
-                    # rlx8: this reply was never added to the session, so the
-                    # history held two user turns in a row ("Remember this: my
-                    # favorite color is cerulean." / "What is my favorite
-                    # color?") and Core read the second as about herself.
-                    try:
-                        self.session_manager.add_message(session_id, "assistant", _save_reply)
-                    except Exception:
-                        self.logger.warning("Explicit save: could not record the reply in session %s",
-                                            session_id, exc_info=True)
-                    return
+            from gaia_core.cognition.turn import ingestion as _t_ingest
+            knowledge_base_name = _t_ingest.knowledge_base_for_save(user_input, knowledge_base_name)
+            if (yield from _t_ingest.knowledge(self, packet, knowledge_base_name, user_input, session_id)):
+                return
+            if (yield from _t_ingest.attachments(self, packet, user_input, session_id)):
+                return
 
-                # 2. Auto-detect: long D&D info dump → offer to save (don't write yet)
-                auto_classification = run_auto_detect(user_input, knowledge_base_name)
-                if auto_classification:
-                    packet.content.data_fields.append(DataField(
-                        key='knowledge_ingestion_offer',
-                        value=auto_classification,
-                        type='json',
-                    ))
-                    self.logger.info(
-                        f"Knowledge ingestion offer tagged: category={auto_classification['category']}"
-                    )
-    
-                # 3. Knowledge update detect: short casual updates to existing entities
-                if not auto_classification:
-                    update_info = run_update_detect(user_input, knowledge_base_name)
-                    if update_info:
-                        existing_doc = update_info.get("existing_doc")
-                        if existing_doc:
-                            # Ensure entity doc is in retrieved_documents
-                            already_in = False
-                            for df in packet.content.data_fields:
-                                if df.key == 'retrieved_documents':
-                                    for d in (df.value or []):
-                                        if d.get("source") == existing_doc.get("source"):
-                                            already_in = True
-                                    if not already_in:
-                                        df.value.append(existing_doc)
-                                    break
-                            else:
-                                if not already_in:
-                                    packet.content.data_fields.append(
-                                        DataField(key='retrieved_documents', value=[existing_doc], type='list'))
-    
-                        # Tag packet + inject system_hint directly
-                        packet.content.data_fields.append(
-                            DataField(key='knowledge_update_detected', value=update_info, type='json'))
-    
-                        entity = update_info["entity"]
-                        signal = update_info["update_signal"]
-                        has_doc = existing_doc is not None
-                        hint = (
-                            f"The user indicated that '{entity}' has been updated: {signal}. "
-                            + (
-                                "An existing document for this entity is in the Retrieved Documents above. "
-                                "Your task:\n"
-                                "1. Acknowledge the update conversationally.\n"
-                                "2. Examine the existing document to identify affected fields.\n"
-                                "3. Use D&D 5e knowledge to reason about cascading changes "
-                                "(HP, spell slots, features, proficiency, ability scores, etc.).\n"
-                                "4. Ask targeted follow-up questions about anything ambiguous.\n"
-                                "5. Offer to update the documentation with confirmed changes.\n"
-                                "Do NOT write the update yet — gather information first."
-                                if has_doc else
-                                "No existing document found. Acknowledge, ask questions, "
-                                "and offer to create documentation for this entity."
-                            )
-                        )
-                        packet.content.data_fields.append(
-                            DataField(key='system_hint', value=hint, type='string'))
-    
-                        self.logger.info(
-                            f"Knowledge update tagged + hint injected: entity={entity}"
-                        )
-            # ── End Knowledge Ingestion Pipeline ──────────────────────────
-
-            # ── Attachment Ingestion Pipeline ─────────────────────────────
-            # Process file attachments (PDFs, text files, etc.) sent via Discord
-            _read_files = 0
-            if packet.content.attachments:
-                for att in packet.content.attachments:
-                    # Image attachments flow into the multimodal model via prompt_builder
-                    # (see build_from_packet); they are not text-extracted/ingested.
-                    if (att.mime or "").startswith("image/"):
-                        continue
-
-                    # Its text: the data field, the extracted text saved beside
-                    # the file, or the text file itself (long_read.file_text)
-                    att_text = long_read.file_text(att, packet.content.data_fields)
-
-                    if not att_text:
-                        self.logger.info("Attachment '%s' has no extracted text — skipping ingestion", att.name)
-                        continue
-
-                    # She reads the file (2026-11-19: its text never reached her
-                    # turn). A long one: the opening now, the rest in the
-                    # background; she may come back to it when she's done.
-                    try:
-                        packet.content.original_prompt = (packet.content.original_prompt or "") + \
-                            long_read.reading_block(att.name, att_text)
-                        _read_files += 1
-                        if len(att_text) > long_read.LONG_CHARS:
-                            from gaia_core.cognition.self_review import chat_generator
-                            _sm, _sid = self.session_manager, session_id
-                            long_read.start(
-                                _sid, att.name, att_text, user_input,
-                                said=lambda: next((m.get("content", "") for m in reversed(_sm.get_history(_sid))
-                                                   if m.get("role") == "assistant"), ""),
-                                generate=chat_generator(self.model_pool, max_tokens=600),
-                                record=lambda text: _sm.add_message(_sid, "assistant", text))
-                    except Exception:
-                        self.logger.warning("long_read: could not read %s", att.name, exc_info=True)
-
-                    try:
-                        result = run_attachment_ingestion(
-                            filename=att.name,
-                            text_content=att_text,
-                            user_hint=user_input,
-                        )
-                        if result.get("action") == "saved" and result.get("path"):
-                            msg = (
-                                f"I've saved **{att.name}** to your **{result['kb_name']}** "
-                                f"knowledge base ({result['category']})."
-                            )
-                            if result.get("embed_ok"):
-                                msg += " It's now indexed for retrieval."
-                            yield {"type": "token", "value": msg}
-                        elif result.get("action") == "dedup_blocked":
-                            existing = result.get("existing_doc", {})
-                            yield {"type": "token", "value": (
-                                f"**{att.name}** appears to already exist in the "
-                                f"**{result['kb_name']}** knowledge base "
-                                f"(similarity: {existing.get('similarity', 0):.0%}). "
-                                f"No duplicate was created."
-                            )}
-                        elif result.get("error"):
-                            yield {"type": "token", "value": (
-                                f"I tried to save **{att.name}** but encountered an issue: "
-                                f"{result['error']}"
-                            )}
-                    except Exception as e:
-                        log_gaia_error(self.logger, "GAIA-CORE-079", f"file={att.name} error={e}", exc_info=True)
-                        yield {"type": "token", "value": (
-                            f"**[GAIA-CORE-079]** Failed to process attachment **{att.name}**: {e}"
-                        )}
-
-                # If the message was ONLY attachments she couldn't read, we're done
-                if user_input.startswith("[Attached:") and not _read_files:
-                    return
             _mark("intent_detection")
             # 3. Intent detection: the label plan (Core only without her reading).
             from gaia_core.cognition.turn import intent_detection as _t_intent
