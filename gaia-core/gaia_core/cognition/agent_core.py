@@ -4047,19 +4047,24 @@ class AgentCore:
                         _is_personal = False
                         logger.info("KnowledgeRouter: chat by intent, but a question about the world: grounding")
                 if _is_personal and _intent_reading is not None and intent_shadow.routes_web():
-                    # d3px: read by meaning as a question about the world.
+                    # d3px.5: her reading decides whether a "chat" turn needs a
+                    # lookup after all; the embedding's nearest examples only
+                    # without one. Held out by session on 847: the minds rescue
+                    # 108 (101 needing a lookup), the embedding added 9 more
+                    # real ones and 83 needless groundings.
                     try:
-                        _reading = _intent_reading.wait(timeout=1.0)
-                        if intent_shadow.about_the_world(_reading):
-                            _is_personal = False
-                            logger.info("KnowledgeRouter: chat by intent, but read as %s (sim=%s): grounding",
-                                        _reading["label"], _reading.get("embed_sim"))
-                        else:
-                            _minds = _intent_reading.wait_minds(timeout=1.0)
+                        _minds = _intent_reading.wait_minds(timeout=1.0)
+                        if _minds is not None and _minds.get("readings"):
                             if intent_shadow.minds_say_look_up(_minds):
                                 _is_personal = False
                                 logger.info("KnowledgeRouter: chat by intent, but both minds read source=%s: grounding",
                                             "/".join(r["source"][0] for r in _minds["readings"]))
+                        else:
+                            _reading = _intent_reading.wait(timeout=1.0)
+                            if intent_shadow.about_the_world(_reading):
+                                _is_personal = False
+                                logger.info("KnowledgeRouter: chat by intent, but read as %s (sim=%s): grounding",
+                                            _reading["label"], _reading.get("embed_sim"))
                     except Exception:
                         logger.debug("intent world check failed", exc_info=True)
                 if _is_personal:

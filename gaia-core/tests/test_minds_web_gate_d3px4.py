@@ -177,3 +177,12 @@ def test_label_skips_its_core_call_when_she_has_a_reading():
             return {"choices": [{"message": {"content": "other"}}]}
     I._model_intent_detection_inner("zq vb rrt", None, lite_llm=None)
     assert calls == []
+
+
+def test_chat_rescue_reads_the_minds_first():
+    """d3px.5: the embedding's about_the_world only when there is no reading."""
+    src = open("/app/gaia_core/cognition/agent_core.py").read()
+    a = src.index("d3px.5: her reading decides whether a \\"chat\\" turn needs a")
+    block = src[a:a + 2000]
+    assert block.index("minds_say_look_up") < block.index("about_the_world")
+    assert 'if _minds is not None and _minds.get("readings"):' in block

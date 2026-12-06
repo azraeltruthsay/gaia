@@ -159,6 +159,12 @@ def routes_web() -> bool:
     return os.environ.get("INTENT_ROUTES_WEB", "1").lower() in ("1", "true", "yes", "on")
 
 
+# d3px.5 (2026-12-06), held out by session (the examples are the 847 labels,
+# so each was scored against the other sessions only): for skipping the web
+# the embedding earns its place beside the minds (434 needless searches
+# skipped by the minds alone, 521 with it, none of the 76 needing the web);
+# for rescuing a "chat" turn into grounding it doesn't (9 more real lookups,
+# 83 needless), so there the minds decide and the embedding is the fallback.
 def web_not_needed(reading: Optional[dict], text: str) -> bool:
     """True when the reading says, confidently, that this turn is not a
     question about the world, and no rule says it names one. No reading (no
