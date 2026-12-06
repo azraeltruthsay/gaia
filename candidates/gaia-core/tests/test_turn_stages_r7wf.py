@@ -903,3 +903,33 @@ def test_a_catch_up_message_is_not_kept_twice(monkeypatch):
     added.clear()
     _drain(t.answer("Approved."))
     assert added == ["user", "assistant"] and t.persisted
+
+
+def test_council_ends_on_the_first_turn_without_a_council_message(monkeypatch):
+    from gaia_core.cognition import agent_core as ac
+
+    class Voice:
+        def __init__(self, **k): pass
+        def stream_response(self): yield from ["Lisbon", " is the capital."]
+    monkeypatch.setattr(ac, "ExternalVoice", Voice)
+    monkeypatch.setattr(ac, "route_output", lambda *a, **k: {"council_messages": []})
+    monkeypatch.setattr(debate, "thinker_deliberation", lambda *a, **k: _gen(False))
+    released = []
+    a = Agent()
+    a.ethical_sentinel = None
+    a._run_pre_generation_safety_check = lambda pkt, prompt: (True, "")
+    a._resolve_adapter = lambda m: None
+    a.config = SimpleNamespace(constants={})
+    a.model_pool = SimpleNamespace(get_idle_model=lambda exclude: None, acquire_model_for_role=lambda r: None,
+                                   release_model_for_role=released.append)
+    out, d = _drain(debate.council(a, _tpacket(), None, "capital of Portugal?", "s", "web", "web",
+                                   selected_model="M", selected_model_name="core", loop_manager=None,
+                                   build=lambda p, **k: [{"content": "x"}], kv_prefix_active=False,
+                                   intent_reading=None, retrieved=None, tool_already_executed=False))
+    assert not d.ended and d.full_response == "Lisbon is the capital." and d.selected_model_name == "core"
+    assert released == ["core"] and out[-1] == {"type": "flush"}
+
+
+def _gen(value):
+    yield from ()
+    return value

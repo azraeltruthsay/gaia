@@ -114,3 +114,23 @@ def _live_stores_are_scratch(tmp_path, monkeypatch, _shared_is_scratch):
         return _orig_urlopen(url, *a, **k)
     monkeypatch.setattr(requests.sessions.Session, "request", _request)
     monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+
+
+@pytest.fixture(scope="session")
+def _scratch_generation_view(tmp_path_factory):
+    try:
+        from gaia_core.utils import generation_stream_logger as gsl
+    except Exception:
+        return None
+    return gsl.GenerationStreamLogger(path=str(tmp_path_factory.mktemp("generation_view") / "generation_stream.jsonl"))
+
+
+@pytest.fixture(autouse=True)
+def _live_generation_view_is_scratch(monkeypatch, _scratch_generation_view):
+    """Mission Control's live generation view (/logs/generation_stream.jsonl):
+    a test's fake reply showed there as hers ("It is Wednesday, October 28."
+    from the ecnc test, each time the suite ran, 2026-12-06). One session-wide
+    scratch file: a per-test one would put a directory in each test's tmp_path."""
+    if _scratch_generation_view is not None:
+        from gaia_core.utils import generation_stream_logger as gsl
+        monkeypatch.setattr(gsl, "_instance", _scratch_generation_view)
