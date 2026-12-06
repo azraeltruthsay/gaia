@@ -14,13 +14,14 @@ import time
 import urllib.parse
 from typing import Generator, Dict, Any, List, Optional, Tuple
 
-from gaia_core.cognition.external_voice import ExternalVoice
 from gaia_core.cognition.self_reflection import reflect_and_refine
 from gaia_core.cognition.cognitive_audit import run_cognitive_self_audit
 from gaia_core.utils.prompt_builder import build_from_packet
 from gaia_core.cognition.intent_shadow import minds_reply_shape
-from gaia_core.utils.output_router import route_output, _strip_think_tags_robust
-from gaia_core.utils.stream_observer import StreamObserver
+# ExternalVoice and route_output are looked up here by the debate and after
+# stages (turn/debate.py, turn/after.py), so tests can patch them on this module.
+from gaia_core.cognition.external_voice import ExternalVoice  # noqa: F401
+from gaia_core.utils.output_router import route_output, _strip_think_tags_robust  # noqa: F401
 import gaia_core.utils.mcp_client as mcp_client
 from gaia_core.config import get_config
 from gaia_common.utils.error_logging import log_gaia_error
@@ -93,7 +94,6 @@ import gaia_core.utils.gaia_rescue_helper as rescue_helper
 # Loop Detection System
 from gaia_core.cognition.loop_recovery import (
     get_recovery_manager,
-    build_loop_detection_config_from_constants
 )
 
 logger = logging.getLogger("GAIA.AgentCore")
@@ -1508,25 +1508,8 @@ class AgentCore:
             except Exception:
                 logger.debug("[DEBUG] AgentCore.run_turn start (metrics unavailable)")
 
-            # --- Loop Detection: Initialize and check for active recovery ---
-            try:
-                loop_config = build_loop_detection_config_from_constants(constants)
-                loop_manager = get_recovery_manager(session_id)
-                loop_manager.config = loop_config
-                loop_manager.enabled = constants.get("LOOP_DETECTION_ENABLED", True)
-            except Exception:
-                logger.debug("Loop detection initialization failed, continuing without", exc_info=True)
-                loop_manager = None
-
-            # Check for pending loop recovery context from previous reset
-            loop_recovery_context = None
-            if loop_manager:
-                try:
-                    loop_recovery_context = loop_manager.get_recovery_context()
-                    if loop_recovery_context:
-                        logger.info("Loop recovery context pending, will inject into prompt")
-                except Exception:
-                    logger.debug("Failed to get loop recovery context", exc_info=True)
+            from gaia_core.cognition.turn import loop as _t_loop
+            loop_manager = _t_loop.manager(session_id, constants)
 
             _mark("stakes")
             from gaia_core.cognition.turn import stakes as _t_stakes, early_intent as _t_early
@@ -1720,149 +1703,17 @@ class AgentCore:
                                                      selected_model_name=selected_model_name)):
                 return
 
-            debate_turn = 0
-            MAX_DEBATE_TURNS = 3
-            council_history: List[str] = []
-            full_response = ""
-            
-            while debate_turn < MAX_DEBATE_TURNS:
-                debate_turn += 1
-                logger.info(f"--- Council Debate Turn {debate_turn} (Model: {selected_model_name}) ---")
-                
-                _t_debate.note_council(packet, council_history)
-    
-                final_messages = build_from_packet(packet, kv_prefix_active=_kv_prefix_active)
-                
-                if (yield from _t_debate.safety_block(self, packet, plan, user_input, final_messages,
-                                                      selected_model_name)):
-                    return
-                yield from _t_debate.cpr(self, packet, loop_manager)
-                if (yield from _t_debate.thinker_deliberation(
-                        self, packet, plan, user_input, session_id, source, final_messages,
-                        selected_model_name=selected_model_name, intent_reading=_intent_reading,
-                        retrieved=_retrieved, tool_already_executed=tool_already_executed)):
-                    return
-
-                observer_model_name = _t_debate.observer_name(self, selected_model_name)
-    
-                observer_model = None
-                if observer_model_name:
-                    observer_model = self.model_pool.acquire_model_for_role(observer_model_name)
-    
-                observer_instance = None
-                if observer_model is not None:
-                    observer_instance = StreamObserver(config=self.config, llm=observer_model, name=f"AgentCore-Observer-Turn{debate_turn}")
-
-                # ── Phase Header Yielding ──
-                # Naming convention: [(Role) Identity]
-                #   Nano, Core, Prime
-                _is_prime = "prime" in selected_model_name.lower()
-                role_label = "Thinker" if _is_prime else "Operator"
-                identity_label = "Prime" if _is_prime else "Core"
-                header_icon = "🧠" if _is_prime else "🤖"
-
-                # ── Adapter activation for ExternalVoice streaming ──
-                _stream_adapter = self._resolve_adapter(selected_model_name)
-                if _stream_adapter and hasattr(selected_model, 'set_active_adapter'):
-                    selected_model.set_active_adapter(_stream_adapter)
-
-                # ── Parallel Observer: always-on CPU audit ──
-                # AWAKE: Core (GPU) generates → Prime (CPU/GGUF) observes
-                # FOCUSING: Prime (GPU) generates → Core (CPU/GGUF) observes
-                # The observer tier is whichever is NOT the primary generator.
-                if active_stream_observer is None:
-                    active_stream_observer, _par_obs_name = _t_debate.parallel_observer(
-                        self, selected_model_name, role_label, StreamObserver)
-                    if _par_obs_name:
-                        _parallel_observer_model_name = _par_obs_name
-
-                voice = ExternalVoice(
-                    model=selected_model,
-                    model_pool=self.model_pool,
-                    config=self.config,
-                    messages=final_messages,
-                    source=identity_label.lower(),  # "prime" or "core" for generation stream
-                    observer=observer_instance,
-                    active_stream_observer=active_stream_observer,
-                    context={"packet": packet, "ethical_sentinel": self.ethical_sentinel},
-                    session_id=session_id,
-                )
-
-                # BICAMERAL UPGRADE: If escalate to Thinker, have Operator yield a status update
-                # Only show escalation notice if we actually swapped models (debate_turn > 1)
-                if _is_prime and debate_turn > 1:
-                    yield {"type": "token", "value": "🤖 **[(Operator) Core]** *Deep reasoning required. Escalating to Thinker...*\n"}
-
-                phase_header = f"\n\n{header_icon} **[({role_label}) {identity_label}]**\n"
-
-                
-                yield {"type": "token", "value": phase_header}
-
-                current_response = yield from _t_debate.stream_turn(
-                    voice, packet, user_input, debate_turn=debate_turn, selected_model_name=selected_model_name,
-                    role_label=role_label, identity_label=identity_label, config=self.config)
-
-                # ── Clear adapter after streaming ──
-                if _stream_adapter and hasattr(selected_model, 'set_active_adapter'):
-                    selected_model.set_active_adapter(None)
-
-                # Yield any observer findings attached to this phase
-                if observer_instance and hasattr(observer_instance, 'last_review') and observer_instance.last_review:
-                    rev = observer_instance.last_review
-                    obs_note = f"\n\n🔍 **[Observation]** {rev.level.upper()}: {rev.reason}"
-                    yield {"type": "token", "value": obs_note}
-
-                # Parse current output for council tags
-                routing_result = route_output(current_response, packet, self, session_id, destination)
-                council_msgs = routing_result.get("council_messages", [])
-                
-                # Release observers before potentially continuing debate
-                if observer_model_name:
-                    self.model_pool.release_model_for_role(observer_model_name)
-                if _parallel_observer_model_name:
-                    self.model_pool.release_model_for_role(_parallel_observer_model_name)
-                    _parallel_observer_model_name = None
-                    active_stream_observer = None
-
-                if not council_msgs:
-                    # Consensus reached: yield final cleaned response
-                    logger.info(f"AgentCore: Consensus reached by {selected_model_name} in turn {debate_turn}")
-                    full_response = current_response
-                    break
-                
-                # Consensus NOT reached: store peer message and swap model
-                logger.info(f"AgentCore: Debate continues. {selected_model_name} emitted {len(council_msgs)} council messages.")
-                for msg in council_msgs:
-                    council_history.append(f"[{selected_model_name.upper()}]: {msg}")
-                
-                # Model swap: Core <-> Prime (or Core alone if Prime is down)
-                next_model_role = "prime" if selected_model_name == "core" else "core"
-                try:
-                    new_model, next_model_role = _t_debate.swap(self, selected_model_name)
-                    if new_model:
-                        selected_model, selected_model_name = new_model, next_model_role
-                    else:
-                        logger.warning(f"AgentCore: Could not acquire {next_model_role} for debate; terminating.")
-                        full_response = routing_result.get("response_to_user", "")
-                        break
-                except Exception as _swap_exc:
-                    log_gaia_error(
-                        logger, "GAIA-CORE-076",
-                        f"target_role={next_model_role} error={type(_swap_exc).__name__}: {_swap_exc}",
-                        exc_info=True,
-                    )
-                    full_response = routing_result.get("response_to_user", "")
-                    break
-    
-            # End of while loop
-            if debate_turn >= MAX_DEBATE_TURNS:
-                logger.warning(f"AgentCore: Max debate turns ({MAX_DEBATE_TURNS}) reached without consensus.")
-            
-            # Release the final model used
-            self.model_pool.release_model_for_role(selected_model_name)
-
-            # Single consolidated flush after all debate turns complete
-            yield {"type": "flush"}
+            _debate = yield from _t_debate.council(
+                self, packet, plan, user_input, session_id, source, destination,
+                selected_model=selected_model, selected_model_name=selected_model_name,
+                loop_manager=loop_manager, build=build_from_packet, kv_prefix_active=_kv_prefix_active,
+                intent_reading=_intent_reading, retrieved=_retrieved, tool_already_executed=tool_already_executed)
+            selected_model, selected_model_name = _debate.selected_model, _debate.selected_model_name
+            observer_instance, observer_model_name = _debate.observer_instance, _debate.observer_model_name
+            active_stream_observer = _debate.active_stream_observer
+            if _debate.ended:
+                return
+            full_response, final_messages = _debate.full_response, _debate.final_messages
 
             # Repetition and triage markers out, the confidence gate, the
             # think-only retry (turn/finish.py).

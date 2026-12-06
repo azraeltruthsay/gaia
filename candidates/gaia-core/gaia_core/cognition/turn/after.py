@@ -68,8 +68,9 @@ def keep(agent, session_id: str, source, reply: str) -> None:
 
 def execution_feedback(agent, packet, session_id: str, results, *, selected_model, observer, build, kv_prefix_active):
     """Generator: the routed actions' results go back to the model for a closing reply."""
+    from gaia_core.cognition import agent_core as ac
     from gaia_core.cognition.cognitive_dispatcher import process_execution_results
-    from gaia_core.cognition.external_voice import ExternalVoice
+    ExternalVoice = ac.ExternalVoice
     process_execution_results(results, agent.session_manager, session_id, packet)
     messages = build(packet, task_instruction_key="execution_feedback", kv_prefix_active=kv_prefix_active)
     voice = ExternalVoice(model=selected_model, model_pool=agent.model_pool, config=agent.config, messages=messages,
@@ -157,8 +158,9 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, destinati
         selected_model_name, selected_model, observers, grounding_ctx, loop_manager, build, kv_prefix_active):
     """Generator: everything after the reply is out. `observers` is
     (observer_instance, active_stream_observer, post_run_observer, disable_observer)."""
+    from gaia_core.cognition import agent_core as ac   # route_output: patched there in tests
     from gaia_core.cognition.semantic_probe import get_session_probe_stats
-    from gaia_core.utils.output_router import route_output
+    route_output = ac.route_output
     observer_instance, active_stream_observer, post_run_observer, disable_observer = observers
     if post_run_observer and not disable_observer:
         full_response = yield from observer_review(post_run_observer, packet, full_response)

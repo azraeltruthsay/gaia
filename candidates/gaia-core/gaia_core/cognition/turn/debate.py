@@ -6,6 +6,7 @@ corrupt it); a hedged plan, a hallucinated question or a leaked turn marker
 goes to the debate.
 """
 import logging
+from dataclasses import dataclass, field
 
 import regex as re
 
@@ -240,9 +241,9 @@ def note_council(packet, council_history) -> None:
         return
     from gaia_common.protocols.cognition_packet import DataField
     text = "\n".join(council_history)
-    for field in packet.content.data_fields:
-        if field.key == "council_debate_history":
-            field.value = text
+    for f in packet.content.data_fields:
+        if f.key == "council_debate_history":
+            f.value = text
             return
     packet.content.data_fields.append(DataField(key="council_debate_history", value=text))
 
@@ -361,3 +362,182 @@ def swap(agent, selected_model_name: str):
         logger.warning("AgentCore: Prime unavailable. Falling back to Monastic Reasoning (Core solo-debate).")
         model, nxt = pool.acquire_model_for_role("core"), "core"
     return model, nxt
+
+
+@dataclass
+class Debate:
+    ended: bool
+    full_response: str = ""
+    final_messages: list = field(default_factory=list)
+    selected_model: object = None
+    selected_model_name: str = ""
+    observer_instance: object = None
+    observer_model_name: object = None
+    active_stream_observer: object = None
+
+
+def council(agent, packet, plan, user_input: str, session_id: str, source, destination, *, selected_model,
+            selected_model_name, loop_manager, build, kv_prefix_active, intent_reading, retrieved,
+            tool_already_executed):
+    """Generator: up to three debate turns, Core and Prime trading the reply
+    while either raises a council message; the first turn with none is the
+    reply. Returns a Debate (ended: the turn already finished, e.g. blocked
+    or deliberated)."""
+    from typing import List
+
+    from gaia_common.utils.error_logging import log_gaia_error
+    from gaia_core.cognition import agent_core as ac   # ExternalVoice, route_output: patched there in tests
+    from gaia_core.utils.stream_observer import StreamObserver
+    ExternalVoice, route_output = ac.ExternalVoice, ac.route_output
+    observer_model_name = observer_instance = active_stream_observer = None
+    _parallel_observer_model_name = None
+    final_messages = []
+
+    def _ended():
+        return Debate(True, selected_model=selected_model, selected_model_name=selected_model_name,
+                      observer_instance=observer_instance, observer_model_name=observer_model_name,
+                      active_stream_observer=active_stream_observer)
+
+    debate_turn = 0
+    MAX_DEBATE_TURNS = 3
+    council_history: List[str] = []
+    full_response = ""
+    
+    while debate_turn < MAX_DEBATE_TURNS:
+        debate_turn += 1
+        logger.info(f"--- Council Debate Turn {debate_turn} (Model: {selected_model_name}) ---")
+        
+        note_council(packet, council_history)
+
+        final_messages = build(packet, kv_prefix_active=kv_prefix_active)
+        
+        if (yield from safety_block(agent, packet, plan, user_input, final_messages,
+                                              selected_model_name)):
+            return _ended()
+        yield from cpr(agent, packet, loop_manager)
+        if (yield from thinker_deliberation(
+                agent, packet, plan, user_input, session_id, source, final_messages,
+                selected_model_name=selected_model_name, intent_reading=intent_reading,
+                retrieved=retrieved, tool_already_executed=tool_already_executed)):
+            return _ended()
+        observer_model_name = observer_name(agent, selected_model_name)
+
+        observer_model = None
+        if observer_model_name:
+            observer_model = agent.model_pool.acquire_model_for_role(observer_model_name)
+
+        observer_instance = None
+        if observer_model is not None:
+            observer_instance = StreamObserver(config=agent.config, llm=observer_model, name=f"AgentCore-Observer-Turn{debate_turn}")
+
+        # ── Phase Header Yielding ──
+        # Naming convention: [(Role) Identity]
+        #   Nano, Core, Prime
+        _is_prime = "prime" in selected_model_name.lower()
+        role_label = "Thinker" if _is_prime else "Operator"
+        identity_label = "Prime" if _is_prime else "Core"
+        header_icon = "🧠" if _is_prime else "🤖"
+
+        # ── Adapter activation for ExternalVoice streaming ──
+        _stream_adapter = agent._resolve_adapter(selected_model_name)
+        if _stream_adapter and hasattr(selected_model, 'set_active_adapter'):
+            selected_model.set_active_adapter(_stream_adapter)
+
+        # ── Parallel Observer: always-on CPU audit ──
+        # AWAKE: Core (GPU) generates → Prime (CPU/GGUF) observes
+        # FOCUSING: Prime (GPU) generates → Core (CPU/GGUF) observes
+        # The observer tier is whichever is NOT the primary generator.
+        if active_stream_observer is None:
+            active_stream_observer, _par_obs_name = parallel_observer(
+                agent, selected_model_name, role_label, StreamObserver)
+            if _par_obs_name:
+                _parallel_observer_model_name = _par_obs_name
+
+        voice = ExternalVoice(
+            model=selected_model,
+            model_pool=agent.model_pool,
+            config=agent.config,
+            messages=final_messages,
+            source=identity_label.lower(),  # "prime" or "core" for generation stream
+            observer=observer_instance,
+            active_stream_observer=active_stream_observer,
+            context={"packet": packet, "ethical_sentinel": agent.ethical_sentinel},
+            session_id=session_id,
+        )
+
+        # BICAMERAL UPGRADE: If escalate to Thinker, have Operator yield a status update
+        # Only show escalation notice if we actually swapped models (debate_turn > 1)
+        if _is_prime and debate_turn > 1:
+            yield {"type": "token", "value": "🤖 **[(Operator) Core]** *Deep reasoning required. Escalating to Thinker...*\n"}
+
+        phase_header = f"\n\n{header_icon} **[({role_label}) {identity_label}]**\n"
+
+        
+        yield {"type": "token", "value": phase_header}
+
+        current_response = yield from stream_turn(
+            voice, packet, user_input, debate_turn=debate_turn, selected_model_name=selected_model_name,
+            role_label=role_label, identity_label=identity_label, config=agent.config)
+
+        # ── Clear adapter after streaming ──
+        if _stream_adapter and hasattr(selected_model, 'set_active_adapter'):
+            selected_model.set_active_adapter(None)
+
+        # Yield any observer findings attached to this phase
+        if observer_instance and hasattr(observer_instance, 'last_review') and observer_instance.last_review:
+            rev = observer_instance.last_review
+            obs_note = f"\n\n🔍 **[Observation]** {rev.level.upper()}: {rev.reason}"
+            yield {"type": "token", "value": obs_note}
+
+        # Parse current output for council tags
+        routing_result = route_output(current_response, packet, agent, session_id, destination)
+        council_msgs = routing_result.get("council_messages", [])
+        
+        # Release observers before potentially continuing debate
+        if observer_model_name:
+            agent.model_pool.release_model_for_role(observer_model_name)
+        if _parallel_observer_model_name:
+            agent.model_pool.release_model_for_role(_parallel_observer_model_name)
+            _parallel_observer_model_name = None
+            active_stream_observer = None
+
+        if not council_msgs:
+            # Consensus reached: yield final cleaned response
+            logger.info(f"AgentCore: Consensus reached by {selected_model_name} in turn {debate_turn}")
+            full_response = current_response
+            break
+        
+        # Consensus NOT reached: store peer message and swap model
+        logger.info(f"AgentCore: Debate continues. {selected_model_name} emitted {len(council_msgs)} council messages.")
+        for msg in council_msgs:
+            council_history.append(f"[{selected_model_name.upper()}]: {msg}")
+        
+        # Model swap: Core <-> Prime (or Core alone if Prime is down)
+        next_model_role = "prime" if selected_model_name == "core" else "core"
+        try:
+            new_model, next_model_role = swap(agent, selected_model_name)
+            if new_model:
+                selected_model, selected_model_name = new_model, next_model_role
+            else:
+                logger.warning(f"AgentCore: Could not acquire {next_model_role} for debate; terminating.")
+                full_response = routing_result.get("response_to_user", "")
+                break
+        except Exception as _swap_exc:
+            log_gaia_error(
+                logger, "GAIA-CORE-076",
+                f"target_role={next_model_role} error={type(_swap_exc).__name__}: {_swap_exc}",
+                exc_info=True,
+            )
+            full_response = routing_result.get("response_to_user", "")
+            break
+
+    if debate_turn >= MAX_DEBATE_TURNS:
+        logger.warning(f"AgentCore: Max debate turns ({MAX_DEBATE_TURNS}) reached without consensus.")
+
+    # Release the final model used
+    agent.model_pool.release_model_for_role(selected_model_name)
+
+    # Single consolidated flush after all debate turns complete
+    yield {"type": "flush"}
+    return Debate(False, full_response, final_messages, selected_model, selected_model_name,
+                  observer_instance, observer_model_name, active_stream_observer)
