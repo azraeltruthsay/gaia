@@ -3368,10 +3368,18 @@ class AgentCore:
     
             # 3. Intent Detection
             # Prefer Core explicitly; avoid Prime/vLLM here to reduce errors.
+            # d3px.5: with her reading in hand, the label's Core call (its last
+            # stage, on 694 of 847 messages held out) is skipped: it changed 123
+            # labels and the gates still reading a label barely moved (probe
+            # grounding needless 38 vs 44 of 686, self-questions 17 vs 13 of
+            # 80), for ~0.3 s a turn on the GPU and ~10 s on the CPU (gear 2).
+            # Without a reading the label is the fallback, so it keeps the call.
             lite_llm = None
+            _label_reading = (_intent_reading.wait_minds(timeout=1.0)
+                              if _intent_reading is not None else None)
             try:
                 # Lazy-load core model on demand (GAIA_AUTOLOAD_MODELS may be 0)
-                if self.model_pool.ensure_model_loaded("core"):
+                if _label_reading is None and self.model_pool.ensure_model_loaded("core"):
                     lite_llm = self.model_pool.models.get("core")
                 if lite_llm:
                     self.model_pool.set_status("core", "busy")

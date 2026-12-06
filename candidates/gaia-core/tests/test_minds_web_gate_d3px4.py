@@ -162,3 +162,18 @@ def test_skill_adapter_hook_is_gone():
     """It loaded a March adapter for a retired base, and '' matched every intent."""
     import importlib.util
     assert importlib.util.find_spec("gaia_core.cognition.skill_adapter") is None
+
+
+def test_label_skips_its_core_call_when_she_has_a_reading():
+    """d3px.5: the label's last stage (a Core call) runs only without a reading."""
+    src = open("/app/gaia_core/cognition/agent_core.py").read()
+    assert 'if _label_reading is None and self.model_pool.ensure_model_loaded("core"):' in src
+    from gaia_core.cognition.nlu import intent_detection as I
+    calls = []
+
+    class Core:
+        def create_chat_completion(self, **kw):
+            calls.append(kw)
+            return {"choices": [{"message": {"content": "other"}}]}
+    I._model_intent_detection_inner("zq vb rrt", None, lite_llm=None)
+    assert calls == []
