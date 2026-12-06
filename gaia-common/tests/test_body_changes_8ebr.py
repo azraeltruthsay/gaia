@@ -68,3 +68,10 @@ def test_world_detail_says_the_time_in_words():
     d = world_state_detail()
     assert d["clock_utc"] == _t.strftime("%Y-%m-%d %H:%M:%S UTC", _t.gmtime(d["ts"]))
     assert any(k.startswith("user_local_time") for k in d)
+
+
+def test_world_detail_says_how_the_minds_were_made(monkeypatch):
+    from gaia_common.utils import self_model, world_state
+    monkeypatch.setattr(self_model, "minds", lambda: {"Core": {"weights": "X-GAIA-Core-v2-Q6_K.gguf"}, "Prime": {"weights": "?"}})
+    monkeypatch.setattr(self_model, "lineage_of", lambda w: {"history": "made in November"} if w.startswith("X") else {})
+    assert world_state._minds_made() == {"Core": "made in November"}

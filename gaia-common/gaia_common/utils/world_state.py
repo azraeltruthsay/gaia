@@ -113,6 +113,20 @@ def _minds_live() -> str:
         return "unknown (engines not answering)"
 
 
+def _minds_made() -> Dict[str, str]:
+    """How each mind's weights were made (/models/LINEAGE.json). Asked "what
+    is your Core built on, and where did it come from?", she answered from
+    introspect(world), which named the model and said nothing of where it came
+    from (2026-12-06)."""
+    try:
+        from gaia_common.utils.self_model import lineage_of, minds
+        return {name: h for name, m in minds().items()
+                if (h := lineage_of(m.get("weights", "")).get("history"))}
+    except Exception:
+        logger.debug("world_state_detail: lineage failed", exc_info=True)
+        return {}
+
+
 def _machine() -> str:
     try:
         from gaia_common.utils.host_facts import machine_line
@@ -218,6 +232,7 @@ def world_state_detail() -> Dict:
         # sets any more, all empty, and she read that as "no models loaded"
         # (Discord, 2026-11-10).
         "minds": _minds_live(),
+        "how_the_minds_were_made": _minds_made(),
         "machine": _machine(),
         "doctor_concerns": doctor_concerns(),
         "mcp_tools": _mcp_tools_full(),
