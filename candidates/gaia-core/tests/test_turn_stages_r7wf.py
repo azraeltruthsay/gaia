@@ -774,3 +774,32 @@ def test_note_council_updates_the_one_field():
     debate.note_council(pkt, ["[CORE]: a"])
     debate.note_council(pkt, ["[CORE]: a", "[PRIME]: b"])
     assert [f.value for f in pkt.content.data_fields if f.key == "council_debate_history"] == ["[CORE]: a\n[PRIME]: b"]
+
+
+# --- finish -------------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import finish  # noqa: E402
+
+
+def test_triage_markers_never_reach_the_person():
+    assert finish.strip_triage("ESCALATE. The answer is four.") == "The answer is four."
+    assert finish.strip_triage("It's a complex topic, not a simple one.") == "It's a complex topic, not a simple one."
+    assert finish.strip_triage("COMPLEX\nIt depends on the load.") == "It depends on the load."
+    assert finish.strip_triage("Four.") == "Four."
+
+
+def _fagent(reply):
+    return SimpleNamespace(
+        config=SimpleNamespace(max_tokens=64, temperature=0.7, top_p=0.9),
+        _resolve_adapter=lambda m: None,
+        model_pool=SimpleNamespace(forward_to_model=lambda *a, **k: reply))
+
+
+def test_think_only_reply_is_retried_then_falls_back_to_the_reasoning():
+    pkt = _tpacket()
+    pkt.status.state = "x"
+    only = "<think>It is four.</think>"
+    ok = {"choices": [{"message": {"content": "Four."}}]}
+    assert finish.think_only_retry(_fagent(ok), pkt, only, [], "core") == "Four."
+    assert finish.think_only_retry(_fagent({"choices": []}), pkt, only, [], "core") == "Based on my analysis: It is four."
+    assert finish.think_only_retry(_fagent(ok), pkt, "Four, plainly.", [], "core") == "Four, plainly."
