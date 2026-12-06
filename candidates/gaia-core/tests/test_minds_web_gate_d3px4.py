@@ -186,3 +186,22 @@ def test_chat_rescue_reads_the_minds_first():
     block = src[a:a + 2000]
     assert block.index("minds_say_look_up") < block.index("about_the_world")
     assert 'if _minds is not None and _minds.get("readings"):' in block
+
+
+def test_goal_fast_path_follows_her_reading():
+    from types import SimpleNamespace
+    from gaia_core.cognition.goal_detector import GoalDetector
+    gd = object.__new__(GoalDetector)
+    gd._persist_goal = lambda *a, **k: None
+    calls = []
+    gd._session_carry = lambda *a, **k: calls.append("carry") or None
+
+    def pkt(user_intent, act, depth="quick"):
+        reading = {"act": act, "depth": depth, "minds": 2,
+                   "each": {"act": [act, act]}, "conf": {"act": 0.99}}
+        return SimpleNamespace(intent=SimpleNamespace(user_intent=user_intent, reading=reading),
+                               content=SimpleNamespace(original_prompt="x"))
+    st = gd.detect(pkt("planning", "talk"), None, "s", None)
+    assert st.current_goal and st.current_goal.goal_id == "casual_conversation"
+    gd.detect(pkt("greeting", "answer", "think"), None, "s", None, inference=None)
+    assert calls  # not the fast path: carried / inferred

@@ -3049,9 +3049,14 @@ class AgentCore:
                     from gaia_core.cognition.goal_detector import GoalDetector
                     _goal_detector = GoalDetector(config=self.config)
                     if _goal_role:
+                        # d3px.5: her reading as the hint when it's in; the
+                        # embedding's estimate only without one.
+                        _gm = _intent_reading.minds if _intent_reading is not None else None
+                        _goal_hint = (f"{_gm['act']} ({_gm['depth']})" if _gm and _gm.get("act")
+                                      else _early_intent)
                         _goal_inference = _goal_detector.start_inference(
                             packet, self.session_manager, session_id, self.model_pool,
-                            intent=_early_intent, role=_goal_role)
+                            intent=_goal_hint, role=_goal_role)
                 except Exception:
                     logger.debug("Goal inference could not start (non-fatal)", exc_info=True)
             _mark("rag")
@@ -4858,13 +4863,8 @@ class AgentCore:
                         logger.info("Tool routing succeeded after slim prompt decline — continuing with enhanced context")
     
             # 4. Initial Planning & Reflection
-            if plan.intent:
-                codex = SemanticCodex.instance(self.config)
-                codex_symbol = f"§INTENT/{plan.intent.upper()}"
-                entry = codex.get(codex_symbol)
-                if entry:
-                    packet.content.data_fields.append(DataField(key='proactive_codex', value=entry.body, type='text'))
-                    logger.info(f"Proactively loaded codex entry '{codex_symbol}' for intent '{plan.intent}'.")
+            # (The per-label codex load, §INTENT/<LABEL>, retired 2026-12-06,
+            # d3px.5: the codex holds no §INTENT entries.)
     
             # Dump the packet identity and data_fields so we can verify identity propagation
             try:

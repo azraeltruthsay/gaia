@@ -149,8 +149,20 @@ class GoalDetector:
         intent_str = packet.intent.user_intent if packet.intent else ""
         user_input = packet.content.original_prompt if packet.content else ""
 
-        # Path 1: Fast-path — direct intent→goal mapping
-        fast_goal = self._fast_path_detect(intent_str, user_input)
+        # Path 1: Fast-path — direct intent→goal mapping. d3px.5: her reading
+        # first: talk is casual conversation, anything else is inferred; the
+        # label map only without a reading.
+        try:
+            from gaia_core.utils.prompt_builder import talk_by_reading
+            _talk = talk_by_reading(packet)
+        except Exception:
+            _talk = None
+        if _talk is None:
+            fast_goal = self._fast_path_detect(intent_str, user_input)
+        elif _talk:
+            fast_goal = self._fast_path_detect("greeting", user_input)
+        else:
+            fast_goal = None
         if fast_goal:
             state = GoalState(current_goal=fast_goal, turn_count=0)
             self._persist_goal(session_manager, session_id, state)
