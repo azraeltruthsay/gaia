@@ -179,6 +179,28 @@ def talk_by_reading(packet) -> Optional[bool]:
     return all(a == "talk" for a in acts) and float(conf) >= TALK_FLOOR
 
 
+def _empty_lookup_text(packet) -> str:
+    """A routed search that came back empty, when the knowledge router found
+    results for the same question this turn: those, as what she looked up.
+    2026-12-06: the search engines returned nothing for tungsten's boiling
+    point (Brave 429), the router held 3 remembered lookups for that exact
+    question, and the prompt gave Core only "(no results)"; she made up
+    5783 K and credited the search."""
+    rows = []
+    for df in getattr(getattr(packet, "content", None), "data_fields", []) or []:
+        if getattr(df, "key", "") != "web_grounding" or not isinstance(getattr(df, "value", None), dict):
+            continue
+        for info in df.value.values():
+            if isinstance(info, dict) and str(info.get("source", "")).startswith("knowledge_router"):
+                rows.extend(r for r in info.get("results") or [] if isinstance(r, dict) and r.get("snippet"))
+    if not rows:
+        return ""
+    lines = [f"- {(r.get('title') or '').strip()} ({r.get('url') or r.get('domain') or 'memory'}): "
+             f"{' '.join(str(r['snippet']).split())[:400]}" for r in rows[:4]]
+    return ("The search engines returned nothing this time. What you looked up before for this question:\n"
+            + "\n".join(lines))
+
+
 def casual_turn(packet) -> bool:
     """d3px.5: whether this turn is casual conversation, for every prompt
     block that leans out on one (affect as a felt line, a trimmed world state,
@@ -1475,9 +1497,11 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     break
                 if output:
                     _action = (tr.get('params') or {}).get('action')
+                    _text = tool_result_text(output, question=getattr(packet.content, 'original_prompt', '') or '')
+                    if _text.startswith("(no results)"):
+                        _text = _empty_lookup_text(packet) or _text
                     _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
-                                      else tool_name,
-                                      tool_result_text(output, question=getattr(packet.content, 'original_prompt', '') or ''))
+                                      else tool_name, _text)
                 break
     except Exception:
         logger.debug("Could not extract tool_result from packet.content.data_fields")

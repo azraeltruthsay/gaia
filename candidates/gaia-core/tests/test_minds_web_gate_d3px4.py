@@ -82,3 +82,15 @@ def test_casual_turn_reads_the_reading_then_the_label():
     assert casual_turn(N(intent=N(user_intent="question", reading=r(["talk", "talk"], 0.9)))) is True
     assert casual_turn(N(intent=N(user_intent="greeting", reading=None))) is True
     assert casual_turn(N(intent=N(user_intent="shell", reading=None))) is False
+
+
+def test_an_empty_search_answers_from_the_routers_lookups():
+    from types import SimpleNamespace as N
+    from gaia_core.utils.prompt_builder import _empty_lookup_text
+    wg = {"tungsten": {"source": "knowledge_router", "results": [
+        {"title": "Tungsten - Wikipedia", "url": "https://en.wikipedia.org/wiki/Tungsten",
+         "snippet": "boils at 5,555 °C (10,031 °F; 5,828 K)"}]}}
+    pkt = N(content=N(data_fields=[N(key="web_grounding", value=wg)]))
+    assert "5,555" in _empty_lookup_text(pkt) and "nothing this time" in _empty_lookup_text(pkt)
+    probe = {"x": {"source": "semantic_probe", "results": [{"title": "t", "snippet": "s"}]}}
+    assert _empty_lookup_text(N(content=N(data_fields=[N(key="web_grounding", value=probe)]))) == ""
