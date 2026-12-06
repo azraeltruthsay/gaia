@@ -72,3 +72,13 @@ def test_router_skip_uses_its_own_floor():
     m = minds("own", "own", 0.85, 0.85)
     assert s.minds_say_no_lookup(m) is False                                  # Stage 0: 0.9
     assert s.minds_say_no_lookup(m, floor=s.MINDS_ROUTER_FLOOR) is True        # router: 0.8
+
+
+def test_casual_turn_reads_the_reading_then_the_label():
+    from types import SimpleNamespace as N
+    from gaia_core.utils.prompt_builder import casual_turn
+    r = lambda acts, c: {"minds": 2, "each": {"act": acts}, "conf": {"act": c}}
+    assert casual_turn(N(intent=N(user_intent="chat", reading=r(["answer", "answer"], 0.95)))) is False  # tungsten
+    assert casual_turn(N(intent=N(user_intent="question", reading=r(["talk", "talk"], 0.9)))) is True
+    assert casual_turn(N(intent=N(user_intent="greeting", reading=None))) is True
+    assert casual_turn(N(intent=N(user_intent="shell", reading=None))) is False

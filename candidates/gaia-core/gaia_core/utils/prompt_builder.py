@@ -179,6 +179,19 @@ def talk_by_reading(packet) -> Optional[bool]:
     return all(a == "talk" for a in acts) and float(conf) >= TALK_FLOOR
 
 
+def casual_turn(packet) -> bool:
+    """d3px.5: whether this turn is casual conversation, for every prompt
+    block that leans out on one (affect as a felt line, a trimmed world state,
+    no temporal context, no cognitive index). The turn's reading decides; the
+    label only without one. Measured held out on 847 labeled messages: the
+    label put 234 of 443 turns that weren't talk into casual (92 needing a
+    lookup or a tool), both minds reading talk at >= 0.8 put 13."""
+    talk = talk_by_reading(packet)
+    if talk is not None:
+        return talk
+    return (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower() in _CHITCHAT_INTENTS
+
+
 def is_social_turn(intent: str, text: str) -> bool:
     """A greeting or check-in: the turns that need presence, not tools. Not all
     of intent 'chat', which covers plenty of factual questions that need search,
@@ -1114,9 +1127,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         from gaia_core.cognition.affect_runtime import render_into_identity_lines
         # Casual/social turns get affect as a number-free "Inner weather:" felt
         # fact (A4); task turns keep the precise mechanical stat lines.
-        _affect_intent = (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
-        _felt = _affect_intent in {"chat", "greeting", "farewell", "gratitude", "smalltalk",
-                                   "social", "chitchat", "acknowledgment", "affirmation"}
+        _felt = casual_turn(packet)
         _before = len(identity_lines)
         render_into_identity_lines(identity_lines, felt=_felt)
         # The affect overlay is DYNAMIC per-request and is NOT in the static
@@ -1272,11 +1283,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # without a redeploy if live use shows it reintroducing 7n3's status-report
     # narration after all.
     try:
-        _ws_intent = (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
-        if world_state_block_content and _ws_intent in {
-            "chat", "greeting", "farewell", "gratitude", "smalltalk", "social",
-            "chitchat", "acknowledgment", "affirmation",
-        }:
+        if world_state_block_content and casual_turn(packet):
             # Machine: a fixed fact about her body, kept so a pushback that reads
             # as chat ("Wasn't it a 4090?") still has it (2026-11-30).
             _keep = ["Clock:", "User's local time", "Context:", "Machine:"]
@@ -1287,7 +1294,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 _keep.extend(["Body:", "Lifecycle:", "Changes", "Wellness:"])
             _trimmed = [l for l in world_state_block_content.splitlines() if l.strip().startswith(tuple(_keep))]
             world_state_block_content = "\n".join(_trimmed)
-            logger.info("PromptBuilder: trimmed world-state to %s for personal intent '%s'", _keep, _ws_intent)
+            logger.info("PromptBuilder: trimmed world-state to %s for a casual turn", _keep)
     except Exception:
         logger.debug("world-state personal-trim failed", exc_info=True)
 
@@ -2000,10 +2007,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # more status-confab and the LESS the felt Inner-weather line surfaces. A
     # minimal casual prompt (warm persona + Inner weather, no substrate) is what
     # actually lets affect get voiced ("I'm warm and curious"). (framing/7n3)
-    _tc_intent = (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
-    _tc_casual = _tc_intent in {"chat", "greeting", "farewell", "gratitude",
-                                "smalltalk", "social", "chitchat",
-                                "acknowledgment", "affirmation"}
+    _tc_casual = casual_turn(packet)
     if not compact_mode and not kv_prefix_active and not _tc_casual:
         try:
             from gaia_core.utils.temporal_context import build_temporal_context
@@ -2063,10 +2067,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # conversation and the Inner weather felt-fact. Casual turns need no router. (A4)
     # NOTE: this casual-intent set is now duplicated 5x in this module — a shared
     # constant is overdue (the missing "chat" label was a real bug, fixed mgz).
-    _cil_intent = (getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
-    _cil_casual = _cil_intent in {"chat", "greeting", "farewell", "gratitude",
-                                  "smalltalk", "social", "chitchat",
-                                  "acknowledgment", "affirmation"}
+    _cil_casual = casual_turn(packet)
     if not compact_mode and not kv_prefix_active and not _cil_casual:
         try:
             from pathlib import Path
@@ -2838,10 +2839,8 @@ def _build_prompt_core(
                 ui_lower = user_input.lower()
                 if any(k in ui_lower for k in ("hi", "hello", "greet", "how are you", "good morning", "good evening", "good afternoon")):
                     _ws_intent = "chitchat"
-            if _ws_intent in {
-                "chat", "greeting", "farewell", "gratitude", "smalltalk", "social",
-                "chitchat", "acknowledgment", "affirmation",
-            }:
+            if (casual_turn(packet) if packet is not None and talk_by_reading(packet) is not None
+                    else _ws_intent in _CHITCHAT_INTENTS):
                 _keep = ("Clock:", "User's local time", "Context:")
                 _trimmed = [l for l in world_state_block.splitlines() if l.strip().startswith(_keep)]
                 world_state_block = "\n".join(_trimmed)
