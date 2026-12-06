@@ -143,6 +143,13 @@
   {
    "exists": true,
    "from": "gaia-core",
+   "path": "/consciousness/focusing",
+   "to": "gaia-orchestrator",
+   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-core",
    "path": "/consciousness/park",
    "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/cognition/rest_request.py"
@@ -201,6 +208,13 @@
    "from": "gaia-core",
    "path": "/lifecycle/state",
    "to": "gaia-orchestrator",
+   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-core",
+   "path": "/lifecycle/state",
+   "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/models/vllm_remote_model.py"
   },
   {
@@ -216,6 +230,13 @@
    "path": "/health",
    "to": "gaia-prime",
    "where": "gaia-core/gaia_core/cognition/agent_core.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-core",
+   "path": "/health",
+   "to": "gaia-prime",
+   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
   },
   {
    "exists": true,
@@ -2101,8 +2122,8 @@
      "compose": "auto",
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/agent_core.py",
+      "gaia-core/gaia_core/cognition/turn/model_select.py",
+      "gaia-core/gaia_rescue.py",
       "gaia-core/gaia_rescue.py"
      ]
     },
@@ -2237,7 +2258,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py"
+      "gaia-core/gaia_core/cognition/turn/model_select.py"
      ]
     },
     "GAIA_FRAGMENTATION": {
@@ -3265,9 +3286,9 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/gear_switch.py",
-      "gaia-core/gaia_core/cognition/rest_request.py"
+      "gaia-core/gaia_core/cognition/rest_request.py",
+      "gaia-core/gaia_core/cognition/transmission.py"
      ]
     },
     "OUTCOME_LEDGER_ENABLED": {
@@ -3331,7 +3352,7 @@
       "gaia-core/gaia_core/api/gpu_endpoints.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/agent_core.py"
+      "gaia-core/gaia_core/cognition/code_skill_loop.py"
      ]
     },
     "PRIME_INFERENCE_ENDPOINT": {

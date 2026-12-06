@@ -81,6 +81,7 @@ None found.
 | From | Path | Route exists | Where |
 |---|---|---|---|
 | gaia-core | `/health` | yes | gaia-core/gaia_core/cognition/agent_core.py |
+| gaia-core | `/health` | yes | gaia-core/gaia_core/cognition/turn/model_select.py |
 | gaia-core | `/model/load` | yes | gaia-core/gaia_core/cognition/agent_core.py |
 | gaia-core | `/v1/chat/completions` | yes | gaia-core/gaia_core/cognition/agent_core.py |
 | gaia-core | `/v1/chat/completions` | yes | gaia-core/gaia_core/cognition/code_skill_loop.py |
