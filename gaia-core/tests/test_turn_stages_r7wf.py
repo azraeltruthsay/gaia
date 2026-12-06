@@ -550,3 +550,194 @@ def test_a_failure_falls_through_to_the_slim_path():
                          selected_model_name="core", early_intent="", intent_reading=None,
                          retrieved=_retrieved(), tool_already_executed=False)
     assert _drain(gen) == ([], False)
+
+
+# --- slim -------------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import slim  # noqa: E402
+
+
+def _sagent(text):
+    a = Agent()
+    a._run_slim_prompt = lambda *a, **k: text
+    a._suppress_repetition = lambda t: t
+    a._guard_against_echo = lambda t, *a: t
+    a._build_response_header = lambda *a: "[Core] "
+    a._lookup_feedback = lambda *a: None
+    a.config = SimpleNamespace(temperature=0.7)
+    return a
+
+
+def test_slim_reply_is_sent_and_kept(monkeypatch):
+    monkeypatch.setattr("gaia_core.cognition.consistency_detector.schedule_consistency_check", lambda **k: None)
+    agent = _sagent("Hello there.")
+    out, (pkt, ended) = _drain(slim.run(agent, _tpacket(), SimpleNamespace(intent="chat"), "hi", "s", "web", {},
+                                        history=[], selected_model_name="core", pipeline_depth="OPERATOR",
+                                        grounding_ctx=None))
+    assert ended and out[0]["value"] == "[Core] Hello there." and agent.added == ["Hello there."]
+
+
+def test_operator_falls_back_to_direct_generation():
+    agent = _sagent(None)
+    agent.model_pool = SimpleNamespace(forward_to_model=lambda *a, **k: {
+        "choices": [{"message": {"content": "Paris is the capital. assistant"}}]})
+    out, (pkt, ended) = _drain(slim.run(agent, _tpacket(), SimpleNamespace(intent="question"), "capital?", "s",
+                                        "web", {}, history=[], selected_model_name="core",
+                                        pipeline_depth="OPERATOR", grounding_ctx=None))
+    assert ended and out[0]["value"] == "[Core] Paris is the capital."
+
+
+def test_thinker_falls_through_after_a_routing_try():
+    agent = _sagent(None)
+    agent._run_tool_routing_loop = lambda packet, **k: packet
+    out, (pkt, ended) = _drain(slim.run(agent, _tpacket(), SimpleNamespace(intent="question"), "q", "s", "web",
+                                        {}, history=[], selected_model_name="prime", pipeline_depth="THINKER",
+                                        grounding_ctx=None))
+    assert out == [] and not ended
+
+
+# --- planning ---------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import planning  # noqa: E402
+
+
+def test_budget_from_her_reading_and_thinking_widens_it(monkeypatch):
+    monkeypatch.setattr("gaia_core.cognition.affect_runtime.apply_affect_modulation",
+                        lambda base_temperature, base_max_tokens: (base_temperature, base_max_tokens, {}))
+    agent = SimpleNamespace(config=SimpleNamespace(max_tokens=8192, temperature=0.7),
+                            logger=__import__("logging").getLogger("t"))
+    plan = SimpleNamespace(intent="identity")
+    assert planning.budget(agent, plan, {"cap": 1024}, False, False) == (1024, 0.7)
+    assert planning.budget(agent, plan, None, False, False) == (256, 0.7)     # label cap, no reading
+    assert planning.budget(agent, plan, None, True, False) == (4096, 0.7)     # a thought needs room
+    assert planning.budget(agent, plan, {"cap": 1024}, False, True) == (1024, 0.0)  # recitation
+
+
+def test_streamed_and_whole_responses_read_the_same():
+    whole = {"choices": [{"message": {"content": " plan "}}]}
+
+    def streamed():
+        yield {"choices": [{"delta": {"content": "pl"}}]}
+        yield {"choices": [{"delta": {"content": "an"}}]}
+    assert planning.response_text(whole) == "plan" == planning.response_text(streamed())
+
+
+def test_a_failed_planning_call_says_so_and_ends(monkeypatch):
+    monkeypatch.setattr(planning, "_dump", lambda m: None)
+    monkeypatch.setattr(planning, "wants_thinking", lambda *a: False)
+
+    def boom(*a, **k):
+        raise TimeoutError("engine")
+    agent = SimpleNamespace(model_pool=SimpleNamespace(release_model=lambda n: None, forward_to_model=boom),
+                            config=SimpleNamespace(max_tokens=8192, temperature=0.7, top_p=0.9),
+                            _resolve_adapter=lambda n: None, logger=__import__("logging").getLogger("t"))
+    pkt = _tpacket()
+    pkt.header.persona = None
+    out, text = _drain(planning.initial(agent, pkt, SimpleNamespace(intent="chat"), "hi", "s", "web", {},
+                                        build=lambda p, **k: [], selected_model_name="prime", intent_reading=None))
+    assert text is None and "GAIA-CORE-078" in out[0]["value"] and out[1]["type"] == "flush"
+
+
+# --- reflection -------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import reflection  # noqa: E402
+
+
+def _ragent():
+    a = Agent()
+    a.config = SimpleNamespace(constants={}, _slim_prompt=False)
+    a._assess_confidence = lambda text, ui: {"needs_grounding": False}
+    a.ethical_sentinel = None
+    a.model_pool = SimpleNamespace(release_model_for_role=lambda n: None)
+    return a
+
+
+def test_operator_never_reflects(monkeypatch):
+    monkeypatch.setattr(reflection, "ts_write", lambda *a, **k: None)
+    pkt = _tpacket()
+    pkt.reasoning = SimpleNamespace(reflection_log=[])
+    pkt.status.next_steps = []
+    out = reflection.refine(_ragent(), pkt, "the plan", "q", "s", "web", {}, pipeline_depth="OPERATOR",
+                            selected_model_name="core", selected_model="M",
+                            reflect=lambda **k: (_ for _ in ()).throw(AssertionError("reflected")),
+                            run_audit=lambda **k: None)
+    assert out == "the plan" and pkt.reasoning.reflection_log[-1].step == "refined_plan"
+
+
+def test_thinker_reflects_with_the_generator_by_default(monkeypatch):
+    monkeypatch.setattr(reflection, "ts_write", lambda *a, **k: None)
+    monkeypatch.delenv("GAIA_REFLECTION_MODEL", raising=False)
+    pkt = _tpacket()
+    pkt.reasoning = SimpleNamespace(reflection_log=[])
+    pkt.status.next_steps = []
+    seen = {}
+    out = reflection.refine(_ragent(), pkt, "draft", "q", "s", "web", {}, pipeline_depth="THINKER",
+                            selected_model_name="prime", selected_model="PRIME",
+                            reflect=lambda **k: seen.update(k) or "better", run_audit=lambda **k: None)
+    assert out == "better" and seen["llm"] == "PRIME"
+
+
+def test_a_preferred_reflector_that_is_missing_falls_back(monkeypatch):
+    monkeypatch.setenv("GAIA_REFLECTION_MODEL", "oracle")
+    pool = SimpleNamespace(acquire_model_for_role=lambda r: None, get_idle_model=lambda exclude: "core",
+                           get=lambda n: "CORE")
+    agent = SimpleNamespace(model_pool=pool)
+    assert reflection.reflector(agent, "prime", "PRIME") == ("core", "CORE")
+
+
+def test_only_a_request_for_a_plan_reaches_the_orchestrator():
+    pkt = _tpacket()
+    pkt.intent.user_intent = "planning"
+    assert planning.asks_for_a_plan(pkt, "Write a detailed plan for the cache")
+    assert planning.asks_for_a_plan(pkt, "How would you implement sharding?")
+    assert not planning.asks_for_a_plan(pkt, "How does your memory work?")   # 2026-11-05
+    out = _drain(planning.orchestrate(None, pkt, "detailed plan please", "s", "web", {},
+                                      selected_model_name="core", selected_model=None))
+    assert out == ([], False)   # Prime only
+
+
+# --- debate -----------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import debate  # noqa: E402
+
+
+def test_operator_bypass_needs_a_clean_confident_plan():
+    a = _sagent(None)
+    a._assess_confidence = lambda t, u: {"needs_grounding": False}
+    pkt = _tpacket()
+    out, sent = _drain(debate.operator_bypass(a, pkt, "Azrael created me.", "who made you", "s",
+                                              pipeline_depth="OPERATOR", selected_model_name="core"))
+    assert sent and out[0]["value"] == "[Core] Azrael created me." and out[-1]["type"] == "packet"
+    for bad in ("What do you mean by that?", "Sure thing. assistant: hi"):
+        assert _drain(debate.operator_bypass(a, _tpacket(), bad, "q", "s", pipeline_depth="OPERATOR",
+                                             selected_model_name="core")) == ([], False)
+    assert _drain(debate.operator_bypass(a, _tpacket(), "Fine plan.", "q", "s", pipeline_depth="THINKER",
+                                         selected_model_name="prime")) == ([], False)
+
+
+def test_safety_block_fails_closed_with_a_distinct_reply():
+    a = Agent()
+    a.ethical_sentinel = None
+    a._run_pre_generation_safety_check = lambda pkt, prompt: (False, "identity_violation")
+    pkt = _tpacket()
+    pkt.status.next_steps, pkt.metrics = [], SimpleNamespace(errors=[])
+    out, blocked = _drain(debate.safety_block(a, pkt, None, "q", [{"content": "x"}], "prime"))
+    assert blocked and "core identity" in out[0]["value"] and pkt.metrics.errors == ["blocked:identity_violation"]
+    a._run_pre_generation_safety_check = lambda pkt, prompt: (True, "")
+    assert _drain(debate.safety_block(a, _tpacket(), None, "q", [], "prime")) == ([], False)
+
+
+def test_cpr_tier2_puts_the_diagnosis_in_the_packet_and_the_next_prompt():
+    sig = SimpleNamespace(tier=2, action="diagnose", diagnosis="repeating the same tool call")
+    a = SimpleNamespace(ethical_sentinel=SimpleNamespace(consume_recovery_signal=lambda: sig))
+    lm, pkt = SimpleNamespace(pending_recovery_context=None), _tpacket()
+    out, _ = _drain(debate.cpr(a, pkt, lm))
+    assert pkt.content.data_fields[0].key == "loop_diagnosis" and "repeating" in lm.pending_recovery_context
+    assert "CPR Tier 2" in out[0]["value"]
+
+
+def test_thinker_deliberation_off_falls_through():
+    a = _dagent(enabled=False)
+    assert _drain(debate.thinker_deliberation(a, _dpacket(), None, "q", "s", "web", [],
+                                              selected_model_name="prime", intent_reading=None,
+                                              retrieved=_retrieved(), tool_already_executed=False)) == ([], False)
