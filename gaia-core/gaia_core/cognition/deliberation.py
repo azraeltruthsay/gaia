@@ -715,6 +715,13 @@ def deliberate(
             reasoning = _msg.get("reasoning_content")
             if native_thinking and isinstance(reasoning, str) and reasoning.strip() and not raw:
                 raw = _answer_from_thought(model_pool, model_role, messages, reasoning, temperature)
+            elif (native_thinking and isinstance(reasoning, str) and reasoning.strip()
+                  and res["choices"][0].get("finish_reason") == "length"):
+                # The thought left too little for the answer, which stopped
+                # mid-sentence (2026-12-06: 13k chars of thought, then "the
+                # modules work together"). Answer again from the thought, with
+                # the answer's own budget; keep the partial one if that fails.
+                raw = _answer_from_thought(model_pool, model_role, messages, reasoning, temperature) or raw
         except Exception:
             logger.exception("Deliberation: model call failed")
             raw = ""

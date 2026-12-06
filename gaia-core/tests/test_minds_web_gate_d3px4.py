@@ -118,3 +118,13 @@ def test_she_asks_to_think_when_both_minds_read_depth_think():
     assert s.minds_want_to_think(_dp("think", "quick")) is False
     assert s.minds_want_to_think(_dp("think", "think", 0.7)) is False
     assert s.minds_want_to_think(None) is None
+
+
+def test_index_comments_stay_out_of_her_prompt(tmp_path, monkeypatch):
+    """Maintainer notes in gaia-index.md (<!-- -->) aren't hers (2026-12-06)."""
+    import re
+    raw = "## COGNITIVE INDEX\n<!-- kept by hand -->\n<!-- no model names -->\n\n### Who you are\n- a: b\n"
+    got = re.sub(r"<!--.*?-->\s*", "", raw, flags=re.S).strip()
+    assert "<!--" not in got and got.startswith("## COGNITIVE INDEX\n### Who you are")
+    src = open("/app/gaia_core/utils/prompt_builder.py").read()
+    assert 're.sub(r"<!--.*?-->\\s*", "", _cil_path.read_text(), flags=re.S)' in src

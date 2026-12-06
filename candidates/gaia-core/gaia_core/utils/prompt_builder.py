@@ -2089,15 +2089,15 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # system, current cycle, ...) get narrated as her present experience
     # ("finished the last sleep cycle, no errors") — crowding out plain
     # conversation and the Inner weather felt-fact. Casual turns need no router. (A4)
-    # NOTE: this casual-intent set is now duplicated 5x in this module — a shared
-    # constant is overdue (the missing "chat" label was a real bug, fixed mgz).
     _cil_casual = casual_turn(packet)
     if not compact_mode and not kv_prefix_active and not _cil_casual:
         try:
             from pathlib import Path
             _cil_path = Path("/shared/memory/gaia-index.md")
             if _cil_path.exists():
-                _cil_text = _cil_path.read_text().strip()
+                # <!-- --> comments are notes for whoever keeps the index, not
+                # for her: thinking on Prime copied them into an answer (2026-12-06).
+                _cil_text = re.sub(r"<!--.*?-->\s*", "", _cil_path.read_text(), flags=re.S).strip()
                 if _cil_text and len(_cil_text) < 4096:  # Safety cap
                     system_content_parts.append(_cil_text)
                     logger.debug("CIL injected: %d chars", len(_cil_text))

@@ -76,3 +76,26 @@ def test_a_drill_deliberation_goes_to_the_drill_archive(tmp_path, monkeypatch):
                                   user_message_id=None, session_id="simon-r-nova-forged", fallback_used=False)
     assert rid.startswith("drill-")
     assert (tmp_path / "journals" / "simon-r-nova-forged.md").exists()
+
+
+class _Cut(_Pool):
+    """The thought finished but left too little for the answer (2026-12-06)."""
+    def forward_to_model(self, role, **kw):
+        self.calls.append(kw)
+        if len(self.calls) == 1:
+            return {"choices": [{"message": {"content": "The modules work together",
+                                             "reasoning_content": "Long thought. " * 40},
+                                 "finish_reason": "length"}]}
+        if isinstance(self.second, Exception):
+            raise self.second
+        return {"choices": [{"message": {"content": self.second}, "finish_reason": "stop"}]}
+
+
+def test_answer_cut_off_after_a_thought_is_answered_again():
+    pool = _Cut("The palace record settles it; neither mind outranks it.")
+    assert _run(pool).final_response.startswith("The palace record")
+    assert len(pool.calls) == 2 and "chat_template_kwargs" not in pool.calls[1]
+
+
+def test_cut_off_answer_kept_when_answering_again_fails():
+    assert _run(_Cut(RuntimeError("engine down"))).final_response.startswith("The modules work together")
