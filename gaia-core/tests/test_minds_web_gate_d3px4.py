@@ -181,7 +181,7 @@ def test_label_skips_its_core_call_when_she_has_a_reading():
 
 def test_chat_rescue_reads_the_minds_first():
     """d3px.5: the embedding's about_the_world only when there is no reading."""
-    src = open("/app/gaia_core/cognition/agent_core.py").read()
+    src = open("/app/gaia_core/cognition/turn/retrieval.py").read()
     a = src.index('d3px.5: her reading decides whether a "chat" turn needs a')
     block = src[a:a + 2000]
     assert block.index("minds_say_look_up") < block.index("about_the_world")
@@ -208,7 +208,7 @@ def test_goal_fast_path_follows_her_reading():
 
 
 def test_no_lookup_recall_when_both_minds_read_talk():
-    src = open("/app/gaia_core/cognition/agent_core.py").read()
+    src = open("/app/gaia_core/cognition/turn/retrieval.py").read()
     a = src.index("KnowledgeRouter: no recall — both minds read conversation")
     block = src[a - 900:a + 400]
     assert "minds_say_just_talk" in block and "recall_answer(user_input)" in block

@@ -431,3 +431,55 @@ def test_parked_kb_write_shows_the_prompt_and_ends(monkeypatch):
     out, routed = _drain(tool_routing.run(agent, SimpleNamespace(intent="kb_write"), _tpacket(),
                                           "save this to the kb", "s", "web", {}, None, lambda ui: False))
     assert routed.ended and out[0]["value"] == "Reply with your code." and out[-1]["type"] == "packet"
+
+
+# --- retrieval ------------------------------------------------------------------------
+
+from gaia_core.cognition.turn import retrieval  # noqa: E402
+
+
+def test_router_skip_gates():
+    assert retrieval.skip("read /shared/x.json", None, None, None) == (True, False)
+    assert retrieval.skip("see https://example.com", None, None, None) == (True, False)
+    assert retrieval.skip("what do you think about AGI?", None, None, None) == (True, False)
+
+
+def test_creative_requests_compose(monkeypatch):
+    monkeypatch.setattr("gaia_core.cognition.nlu.intent_detection.is_creative_request", lambda t: True)
+    assert retrieval.skip("write me a poem about rain", None, None, None) == (True, True)
+
+
+def test_an_earlier_lookup_silences_the_other_kinds(monkeypatch):
+    import gaia_core.cognition.nlu.intent_detection as I
+    monkeypatch.setattr(I, "is_factual_pushback", lambda u, h: True)
+    monkeypatch.setattr(I, "mentions_a_conversation", lambda u: False)
+    monkeypatch.setattr(I, "is_recent_recall", lambda u: False)
+    assert retrieval.kinds("that's wrong", [], None).pushback is True
+    assert retrieval.kinds("that's wrong", [], {"query": "x"}).pushback is False
+
+
+def test_talk_is_never_recalled(monkeypatch):
+    monkeypatch.setattr("gaia_core.cognition.intent_shadow.minds_say_just_talk", lambda m: True)
+    reading = SimpleNamespace(wait_minds=lambda timeout: {"x": 1})
+    assert retrieval._recall_unless_talk("Thanks!", reading, False) == (None, False)
+
+
+def test_an_empty_conversation_recall_is_stated(monkeypatch):
+    monkeypatch.setattr("gaia_core.cognition.agent_core._conversation_count", lambda s: 0)
+    pkt = _packet()
+    pkt.content.data_fields.append(SimpleNamespace(key="web_grounding", value={}))
+    ctx = SimpleNamespace(has_grounding=False, query="Avalon")
+    retrieval.attach(pkt, ctx, "what did we say about Avalon?", retrieval.Kinds(conv_recall=True), False, "", "s")
+    (wg,) = [f for f in pkt.content.data_fields if f.key == "web_grounding"]
+    v = list(wg.value.values())[0]
+    assert v["results"] == [] and v["conversation"] and v["on_record"] == 0
+
+
+def test_grounding_results_keep_their_provenance():
+    r = SimpleNamespace(source="memory", title="Ethanol", content="78.37 °C", url="u", retrieved_at="d",
+                        stale=False, memory_id="m1", trust_tier="web")
+    pkt = _packet()
+    ctx = SimpleNamespace(has_grounding=True, results=[r], sources_queried=["memory"], elapsed_ms=3.0, query="q")
+    retrieval.attach(pkt, ctx, "boiling point of ethanol?", retrieval.Kinds(), True, "", "s")
+    entry = list(pkt.content.data_fields[-1].value.values())[0]["results"][0]
+    assert entry["remembered"] and entry["memory_id"] == "m1"
