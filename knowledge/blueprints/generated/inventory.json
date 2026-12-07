@@ -3306,6 +3306,16 @@
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },
+    "PATTERN_RECALL": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/pattern_recall.py"
+     ]
+    },
     "PENPAL_NOTEBOOK_ID": {
      "candidate": null,
      "code": [
