@@ -1,0 +1,151 @@
+# Host bridge: WSL ↔ Windows coordination
+
+Bead `8xr4.28` (spec `8xr4.28.1`). Status: protocol v1, not yet built.
+
+## Why
+
+GAIA runs in WSL2 on a Windows host. Today the two sides cannot tell each other anything:
+
+- WSL can't say "training, don't sleep."
+- Windows can't say "sleeping in 10 seconds" or "Update wants to reboot."
+
+On 2026-12-07 the host slept from 23:30 to 06:19 PST while CUDA work was live on the GPU. On resume, gaia-core was stuck: SIGKILL failed, consistent with a process stuck in the GPU driver. WSL had to restart.
+
+## Topology (measured 2026-12-07)
+
+`.wslconfig` sets `networkingMode = mirrored`.
+
+| From → to | Works? |
+|---|---|
+| Windows → GAIA published port on `127.0.0.1` (e.g. orchestrator `:6410`) | yes |
+| Windows → `localhost:6410` | no: timed out (use `127.0.0.1` explicitly) |
+| WSL host → a Windows listener on `127.0.0.1` | yes |
+| Container → Windows listener (`192.168.100.100`, `host.docker.internal`) | no |
+
+Some high ports are already taken on the Windows side in mirrored mode: 47123 and 47391 both failed to bind.
+
+**Design consequence: the Windows helper is always the caller; GAIA only answers.**
+
+- Nothing listens on Windows.
+- No relay is needed.
+- Every GAIA port stays bound to `127.0.0.1`, never the LAN.
+- If WSL is down, the helper just loses contact. That is the safe direction: nothing in WSL is left to protect, so sleep is allowed.
+
+## Parts
+
+| Part | Where | Bead |
+|---|---|---|
+| Bridge endpoints (`/host/*`) and the hold ledger | gaia-orchestrator, the GPU and gear authority | 8xr4.28.2 |
+| GPU-free suspend gear | orchestrator + every GPU tenant | 8xr4.28.3 |
+| Windows helper (`gaia-hostbridge`): wake lock, power events, Update watch, idle sleep, toasts | Windows, a per-user logon task | 8xr4.2 |
+| Alarms + status view | gaia-doctor, Mission Control | 8xr4.28.4 |
+| `scripts/hostctl`: status and "is it safe to shut down WSL?" for people and Claude seats | WSL host / Windows | 8xr4.28.2 |
+
+## Auth
+
+All mutating routes require the header `X-Host-Bridge-Token`.
+
+- The token lives at `~/.gaia/secrets/host_bridge_token` on the WSL host. It is never committed.
+- It reaches the orchestrator as a docker secret.
+- The helper reads it through `\\wsl.localhost\...` or a copy in the user profile.
+
+Loopback-only binding already keeps the LAN out. The token keeps out other local software, and above all web pages: a browser can POST to `127.0.0.1` but cannot add a custom header without CORS, which the orchestrator does not grant.
+
+## Protocol v1
+
+JSON over HTTP, prefix `/host`, served by the orchestrator. Times are UTC ISO-8601, durations are seconds.
+
+### Status: `GET /host/status` (no token)
+
+```json
+{
+  "awake_required": true,
+  "holds": [{"id": "h_…", "holder": "gaia-study", "reason": "training run", "expires_at": "…", "system": false}],
+  "gear": "AWAKE",
+  "gpu_free": false,
+  "preparing": null,
+  "last_notice": {"kind": "resumed", "at": "…"},
+  "requests": [],
+  "helper": {"last_seen": "…", "version": "…"}
+}
+```
+
+`awake_required` is true when any hold is live. The helper turns this into its wake lock.
+
+### Holds: "don't sleep or reboot me now"
+
+| Route | Body | Effect |
+|---|---|---|
+| `POST /host/holds` | `{holder, reason, ttl_s}` | Returns `{id, expires_at}`. `ttl_s` is at most 3600. |
+| `POST /host/holds/{id}/renew` | `{ttl_s}` | Extends the hold. |
+| `DELETE /host/holds/{id}` | — | Releases it. |
+
+Rules:
+
+- Every hold expires unless renewed, so a crashed holder can never pin the machine awake.
+- The orchestrator also adds **system holds** derived from its own state: MEDITATION/training, and a gear shift in progress. These have no TTL; they end when the state ends.
+- Holds persist in `/shared/host_bridge/state.json` and survive an orchestrator restart.
+
+### Notices: "this is about to happen"
+
+`POST /host/notice` with body `{kind, source, deadline_s, detail}`.
+
+| kind | Who sends it | GAIA's response |
+|---|---|---|
+| `sleep` | helper: idle sleep it is about to perform | Prepares: shifts to the suspend gear unless holds exist |
+| `suspending` | helper: user-initiated sleep, `PBT_APMSUSPEND` (about 2 s budget) | Best-effort fast GPU release; no wait |
+| `resumed` | helper: `PBT_APMRESUMEAUTOMATIC` | Probes the GPU; restores the gear held before `sleep`; records the gap |
+| `reboot` / `wsl_shutdown` | helper or a seat via `hostctl` | Same as `sleep`; reply lists holds |
+| `wslconfig_changed` / `update_pending` | helper | Recorded and shown; no action |
+
+The reply is one of:
+
+- `{"reply": "ready"}`: the GPU is free; go ahead.
+- `{"reply": "not_yet", "reason": "...", "eta_s": 720, "holds": [...]}`
+- `{"reply": "ack"}`: informational notices.
+
+For `sleep`, the helper waits for `ready` up to `deadline_s`, polling `/host/status` until `gpu_free` is true. Then it sleeps the machine itself. If the deadline passes, it does not sleep, and tries again at the next idle check.
+
+### Requests: "I need something only Windows can do"
+
+| Route | Who calls it | Body / effect |
+|---|---|---|
+| `POST /host/requests` | GAIA side: doctor, orchestrator | `{kind: "wsl_restart" or "windows_reboot", reason, evidence}` |
+| `GET /host/requests?open=1` | helper | Shows each request as a Windows toast and in its tray menu |
+| `POST /host/requests/{id}/resolve` | anyone | `{by, outcome}` |
+
+v1 never executes a request: a person acts on it. Execution through the bridge comes later (8xr4.28.5) and is gated by authority tiers. Claude seats use the ops broker; GAIA uses her own tiers. The two are never merged.
+
+### Helper heartbeat
+
+`POST /host/heartbeat`, every 15 s:
+
+```json
+{"version": "...", "idle_s": 0, "on_battery": false, "sleep_mode": "s3|modern_standby",
+ "update_reboot_pending": false, "wake_lock_held": true}
+```
+
+The doctor alarms when the heartbeat goes missing.
+
+## Helper behaviour (Windows)
+
+- **Wake lock:** holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while `awake_required` is true or a sleep is being prepared.
+- **Owns idle sleep:**
+  1. Windows' own idle sleep is blocked by the lock.
+  2. When the user is idle past the configured timeout (read from `powercfg`) and there are no holds, the helper sends a `sleep` notice and waits for `ready`.
+  3. It then releases the lock and calls `SetSuspendState`.
+- **User-initiated sleep, lid close, low battery:**
+  - These cannot be delayed.
+  - On suspend, the helper sends a `suspending` notice.
+  - On resume, it sends `resumed`.
+- **If GAIA is unreachable:**
+  - After a 5-minute grace period, the helper drops the lock.
+  - It shows a "GAIA unreachable" toast.
+  - It keeps retrying.
+- **Update watch:** reads the RebootRequired state and active hours, and sends `update_pending` days before Windows forces a reboot.
+- **Never blocks the person.** `hostctl` and the helper warn; they do not refuse.
+
+## Open questions
+
+- **Sleep type:** S3 or Modern Standby (`powercfg /a`)? Under Modern Standby, closing the lid can ignore the wake lock, so `suspending` + `resumed` become the main path.
+- **Suspend gear cost:** how long it takes to free every CUDA context, and to restore them (8xr4.28.3).
