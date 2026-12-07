@@ -99,6 +99,10 @@ def error_class(err: Any) -> str:
     return s.split("\n", 1)[0][:80]
 
 
+def _times(n: int) -> str:
+    return "once" if n == 1 else "twice" if n == 2 else f"{n} times"
+
+
 def _date(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
 
@@ -199,7 +203,14 @@ def mine(records: Iterable[Dict[str, Any]], now: Optional[float] = None) -> Dict
                         r, out2, now, r.get("request") or text,
                         error_class(execs[-1].get("error")) if out2 in ("failed", "refused") else "")
         elif kind == "memory_lookup":
-            out = "found" if r.get("grounded") else ("empty" if not r.get("hits") else "weak")
+            # No source searched: a chat turn only checked for an earlier lookup
+            # of the same question ('recall'), which is not a miss.
+            if r.get("grounded"):
+                out = "found"
+            elif not r.get("sources"):
+                out = "skipped"
+            else:
+                out = "empty" if not r.get("hits") else "weak"
             groups[("memory", "lookup", who, r.get("mode") or "?")].add(r, out, now, r.get("query") or text)
         elif kind == "pushback":
             for e in by_packet.get(str(r.get("refers_to") or ""), []):
@@ -292,12 +303,17 @@ def _statement(key: tuple, g: _Group) -> str:
         return (f"When I chose {tool} on '{intent}' turns, it worked {o.get('ok', 0)} of {g.n}"
                 + (f" ({bad} did not)" if bad else "") + f", since {since}.")
     if what == "lookup":
-        return (f"'{key[2]}' memory lookups found something {o.get('found', 0)} of {g.n} times"
-                f" (nothing at all {o.get('empty', 0)}), since {since}.")
+        searched = g.n - o.get("skipped", 0)
+        if not searched:
+            return f"'{key[2]}' turns searched no memory source ({g.n} times), since {since}."
+        return (f"'{key[2]}' memory lookups found something {o.get('found', 0)} of {searched} searches"
+                f" (nothing at all {o.get('empty', 0)})"
+                + (f"; {o['skipped']} more searched nothing" if o.get("skipped") else "")
+                + f", since {since}.")
     if what == "disputed":
-        return f"A turn that used {key[2]} was disputed by the person {g.n} times, last {_date(g.last)}."
+        return f"A turn that used {key[2]} was disputed by the person {_times(g.n)}, last {_date(g.last)}."
     if what == "unbacked":
-        return f"I said \"{key[2]}\" {g.n} times with no write behind it, last {_date(g.last)}."
+        return f"I said \"{key[2]}\" {_times(g.n)} with no write behind it, last {_date(g.last)}."
     return f"{' '.join(map(str, key))}: {g.n}"
 
 

@@ -84,16 +84,23 @@ def test_choice_joins_selection_to_its_execution():
 def test_lookups_disputes_and_unbacked_claims():
     recs, disputed = [], _pid()
     recs += [{"ts": NOW - DAY, "kind": "memory_lookup", "session_id": "web_1a2b3c4d", "packet_id": _pid(),
-              "mode": "recall", "query": "q", "hits": {}, "grounded": False} for _ in range(9)]
+              "mode": "recall", "query": "q", "sources": ["kg"], "hits": {}, "grounded": False}
+             for _ in range(9)]
+    # a chat turn that searched nothing is not a miss
+    recs += [{"ts": NOW - DAY, "kind": "memory_lookup", "session_id": "web_1a2b3c4d", "packet_id": _pid(),
+              "mode": "recall", "query": "thanks!", "sources": [], "hits": {}, "grounded": False}
+             for _ in range(30)]
     recs.append({"ts": NOW - DAY, "kind": "memory_lookup", "session_id": "web_1a2b3c4d",
-                 "packet_id": disputed, "mode": "recall", "query": "q", "hits": {"kg": 1}, "grounded": True})
+                 "packet_id": disputed, "mode": "recall", "query": "q", "sources": ["kg"], "hits": {"kg": 1},
+                 "grounded": True})
     recs.append({"ts": NOW - DAY / 2, "kind": "pushback", "session_id": "web_1a2b3c4d", "packet_id": _pid(),
                  "refers_to": disputed, "text": "No, that was Tuesday"})
     recs.append({"ts": NOW - DAY, "kind": "unbacked_claim", "session_id": "web_1a2b3c4d", "packet_id": _pid(),
                  "claims": ["I've noted"], "request": "remember this"})
     result = pm.mine(recs, now=NOW)
     (lk,) = _by_key(result, "lookup", "recall")
-    assert "found something 1 of 10 times (nothing at all 9)" in lk["statement"]
+    assert "found something 1 of 10 searches (nothing at all 9); 30 more searched nothing" in lk["statement"]
+    assert lk["outcomes"]["skipped"] == 30 and lk["bad_rate"] < 0.3
     (dp,) = _by_key(result, "disputed", "recall lookup")
     assert dp["n"] == 1 and "No, that was Tuesday" in dp["examples"][0]["text"]
     (ub,) = _by_key(result, "unbacked", "i've noted")
