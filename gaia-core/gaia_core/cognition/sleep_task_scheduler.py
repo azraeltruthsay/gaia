@@ -1827,6 +1827,12 @@ class SleepTaskScheduler:
                        "(proves nothing); discarding: %s", file_path, rel)
             path.unlink(missing_ok=True)
             return None
+        reproduced, why = codemind_regression.reproduces(str(result.get("summary", "")))
+        if not reproduced:
+            logger.info("CodeMind: regression test for %s doesn't reproduce the bug (%s); "
+                       "discarding: %s", file_path, why, rel)
+            path.unlink(missing_ok=True)
+            return None
         logger.info("CodeMind: regression test for %s fails on the original as expected (%s): %s",
                    file_path, result.get("summary"), rel)
         return path

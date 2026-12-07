@@ -80,6 +80,24 @@ def validate_test_code(content: str, module: str) -> Tuple[bool, str]:
     return True, "ok"
 
 
+_FAILED = re.compile(r"\b\d+ failed\b")
+_ERRORED = re.compile(r"\b\d+ errors?\b|Interrupted|error during collection")
+
+
+def reproduces(summary: str) -> Tuple[bool, str]:
+    """Did a run against the untouched original fail the way a bug would?
+    Only a test that ran and failed counts: an import error, a collection
+    error or a broken fixture fails too, and proves nothing about the bug.
+    Kept, such a test blocked every fix it came with (a0aw, gi-9ae943: it
+    imported a module that doesn't exist)."""
+    summary = summary or ""
+    if _ERRORED.search(summary):
+        return False, f"the test errored instead of failing: {summary[:120]}"
+    if not _FAILED.search(summary):
+        return False, f"no test failed: {summary[:120]}"
+    return True, summary
+
+
 def test_filename(hint: str) -> str:
     """test_codemind_<slug-of-hint>_<unix-ts>.py — unique per write, traceable
     back to the issue/detection that produced it."""

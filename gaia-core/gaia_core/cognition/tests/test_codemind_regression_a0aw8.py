@@ -92,6 +92,27 @@ def test_discarded_when_it_passes_on_the_original(setup):
     assert not list((target.parent.parent / "tests").glob("test_codemind_*.py"))  # no orphan file
 
 
+@pytest.mark.parametrize("summary", ["1 error in 0.69s", "1 failed, 1 error in 0.5s", "pytest exited 4"])
+def test_discarded_when_it_errors_on_the_original(setup, summary):
+    """gi-9ae943: a test that can't import fails too; kept, it blocked the fix."""
+    s, target, codemind_tests, monkeypatch = setup
+    s._codemind_propose = _propose(FIX, GOOD_TEST)
+    monkeypatch.setattr(codemind_tests, "run_tests",
+                        lambda service, paths, **kw: {"ok": False, "summary": summary})
+    verify_calls = []
+
+    def fake_run_test_step(path, extra=None, **kw):
+        verify_calls.append(extra)
+        return {"ok": True, "service": "gaia-core", "paths": [], "summary": "3 passed"}
+    monkeypatch.setattr(codemind_tests, "run_test_step", fake_run_test_step)
+
+    s._run_codemind_cycle()
+
+    assert target.read_text() == FIX
+    assert verify_calls == [None]
+    assert not list((target.parent.parent / "tests").glob("test_codemind_*.py"))
+
+
 def test_declined_test_never_blocks_the_fix(setup):
     s, target, codemind_tests, monkeypatch = setup
     s._codemind_propose = _propose(FIX, "NO_TEST: can't isolate this reliably")
