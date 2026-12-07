@@ -267,6 +267,22 @@ class GPUManager:
             # Not fatal — audio may not be running
             return True
 
+    async def audio_awake(self) -> bool:
+        """True only if gaia-audio is definitely awake (unmuted, not sleeping).
+
+        Anything else (sleeping, muted, unreachable) is False, so a caller
+        that restores "what was there before" never wakes the microphone
+        on a guess.
+        """
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                st = (await client.get(f"{self.config.audio_url}/status")).json()
+            return (not st.get("muted", True)) and st.get("state") != "sleeping"
+        except Exception:
+            return False
+
     async def wake_audio(self) -> bool:
         """
         Tell gaia-audio to reload GPU models (Whisper, XTTS).

@@ -1844,6 +1844,12 @@ def _make_host_bridge(config):
     from .host_bridge import HostBridge
 
     audio_slept = {"v": False}
+    # Was gaia-audio awake (unmuted, models on the GPU) before we released it?
+    # Restore wakes it only on a definite yes: waking a sleeping audio service
+    # unmutes the microphone and loads ~1.8 GB, which a gear restore must
+    # never do on its own (2026-12-07). Unknown (e.g. orchestrator restarted
+    # in between) means leave it asleep.
+    audio_was_awake = {"v": False}
 
     def matrix() -> dict:
         return _consciousness_matrix.get_matrix() if _consciousness_matrix else {}
@@ -1875,12 +1881,14 @@ def _make_host_bridge(config):
         if _consciousness_matrix is not None:
             await _consciousness_matrix.deep_sleep()
         if _gpu_manager is not None:
+            audio_was_awake["v"] = await _gpu_manager.audio_awake()
             audio_slept["v"] = await _gpu_manager.sleep_audio()
 
     async def restore(gear: str):
         cm = _consciousness_matrix
-        if _gpu_manager is not None:
+        if _gpu_manager is not None and audio_was_awake["v"]:
             await _gpu_manager.wake_audio()
+        audio_was_awake["v"] = False
         audio_slept["v"] = False
         if cm is None:
             return

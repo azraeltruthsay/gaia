@@ -9,7 +9,7 @@ GAIA runs in WSL2 on a Windows host. Today the two sides cannot tell each other 
 - WSL can't say "training, don't sleep."
 - Windows can't say "sleeping in 10 seconds" or "Update wants to reboot."
 
-On 2026-12-07 the host slept from 23:30 to 06:19 PST while CUDA work was live on the GPU. On resume, gaia-core was stuck: SIGKILL failed, consistent with a process stuck in the GPU driver. WSL had to restart.
+On 2026-12-07 a person chose Start > Sleep at 02:11 PST (Kernel-Power 42, "Application API") while CUDA work was live on the GPU; it resumed at 06:19. On resume, gaia-core was stuck: SIGKILL failed, consistent with a process stuck in the GPU driver. WSL had to restart.
 
 ## Topology (measured 2026-12-07)
 
@@ -58,7 +58,7 @@ All mutating routes require the header `X-Host-Bridge-Token`.
 
 - The token lives at `~/.gaia/secrets/host_bridge_token` on the WSL host. It is never committed.
 - It reaches the orchestrator as a docker secret.
-- The helper reads it through `\\wsl.localhost\...` or a copy in the user profile.
+- The helper reads `/gaia/gaia-instance/secrets/host/host_bridge_token` through `\\wsl.localhost\archlinux\...`. `~/.gaia/secrets` is an absolute symlink, which `\\wsl.localhost` can't follow.
 
 Loopback-only binding already keeps the LAN out. The token keeps out other local software, and above all web pages: a browser can POST to `127.0.0.1` but cannot add a custom header without CORS, which the orchestrator does not grant.
 
@@ -140,7 +140,7 @@ The doctor alarms when the heartbeat goes missing.
 
 ## Helper behaviour (Windows)
 
-- **Wake lock:** holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while `awake_required` is true or a sleep is being prepared.
+- **Wake lock:** holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while GAIA is reachable and (`awake_required` or not `gpu_free`). No holds but a busy GPU is exactly when an unannounced sleep hurts.
 - **Owns idle sleep:**
   1. Windows' own idle sleep is blocked by the lock.
   2. When the user is idle past the configured timeout (read from `powercfg`) and there are no holds, the helper sends a `sleep` notice and waits for `ready`.
@@ -156,7 +156,17 @@ The doctor alarms when the heartbeat goes missing.
 - **Update watch:** reads the RebootRequired state and active hours, and sends `update_pending` days before Windows forces a reboot.
 - **Never blocks the person.** `hostctl` and the helper warn; they do not refuse.
 
+## This host (measured 2026-12-07)
+
+- `powercfg /a`: S3 only. No Modern Standby, hibernate off, no battery. AC "sleep after" is **never**, so the idle-sleep path does not fire as configured.
+- Sleeps here are people choosing Start > Sleep. The paths that matter:
+  - the helper's tray item **"Sleep now (GAIA-safe)"** (the graceful path);
+  - the best-effort `suspending` notice for a plain Start > Sleep.
+- **Release:** a `sleep` notice frees the GPU in 3–12 s, and `resumed` restores gear 1 in about 5 s.
+- **What's left on the GPU:** 571 MB with gaia-audio asleep since morning; 766 MB after audio had been woken and slept again.
+- **Helper threshold:** `vmwp_threshold_mb` = 700.
+- **Restore never wakes audio unless it was awake before the release.** Waking it unmutes the microphone. A restore did this once, on 2026-12-07.
+
 ## Open questions
 
-- **Sleep type:** S3 or Modern Standby (`powercfg /a`)? Under Modern Standby, closing the lid can ignore the wake lock, so `suspending` + `resumed` become the main path.
-- **Suspend gear cost:** how long it takes to free every CUDA context, and to restore them (8xr4.28.3).
+- **Idle CUDA contexts:** what holds the 571–766 MB left on the GPU? Is it safe across a real sleep? (8xr4.28.3)

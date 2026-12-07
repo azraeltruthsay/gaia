@@ -296,8 +296,12 @@ class FakeMatrix:
 
 
 class FakeGPU:
-    def __init__(self):
+    def __init__(self, audio_awake=True):
         self.calls = []
+        self.awake = audio_awake
+
+    async def audio_awake(self):
+        return self.awake
 
     async def sleep_audio(self):
         self.calls.append("sleep_audio")
@@ -336,4 +340,30 @@ def test_orchestrator_wiring(tmp_path, monkeypatch):
         await settle()
         assert gpu.calls[-1] == "wake_audio" and cm.calls[-1] == "awake"
         assert not b.gpu_free()  # audio is back on the GPU
+    asyncio.run(go())
+
+
+def test_restore_never_wakes_audio_that_was_asleep(tmp_path, monkeypatch):
+    """2026-12-07: restore woke a sleeping gaia-audio (unmuted the mic, +1.8 GB)."""
+    import types
+    from gaia_orchestrator import main as m
+
+    cm, gpu = FakeMatrix(), FakeGPU(audio_awake=False)
+    monkeypatch.setattr(m, "_consciousness_matrix", cm)
+    monkeypatch.setattr(m, "_gpu_manager", gpu)
+    b = m._make_host_bridge(types.SimpleNamespace(state_dir=tmp_path / "orchestrator"))
+
+    async def go():
+        b.notice("sleep", "helper")
+        await settle()
+        assert gpu.calls == ["sleep_audio"]
+        b.notice("resumed", "helper")
+        await settle()
+        assert "wake_audio" not in gpu.calls and cm.calls[-1] == "awake"
+        # cancel path too
+        b.notice("sleep", "helper")
+        await settle()
+        b.cancel_preparing()
+        await settle()
+        assert "wake_audio" not in gpu.calls
     asyncio.run(go())
