@@ -129,27 +129,6 @@
   {
    "exists": true,
    "from": "gaia-core",
-   "path": "/consciousness/awake",
-   "to": "gaia-orchestrator",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/consciousness/focusing",
-   "to": "gaia-orchestrator",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/consciousness/focusing",
-   "to": "gaia-orchestrator",
-   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
    "path": "/consciousness/park",
    "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/cognition/rest_request.py"
@@ -187,13 +166,6 @@
    "from": "gaia-core",
    "path": "/lifecycle/state",
    "to": "gaia-orchestrator",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/lifecycle/state",
-   "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/cognition/cross_tier_audit.py"
   },
   {
@@ -202,13 +174,6 @@
    "path": "/lifecycle/state",
    "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/cognition/transmission.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/lifecycle/state",
-   "to": "gaia-orchestrator",
-   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
   },
   {
    "exists": true,
@@ -229,28 +194,21 @@
    "from": "gaia-core",
    "path": "/health",
    "to": "gaia-prime",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
+   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
   },
   {
    "exists": true,
    "from": "gaia-core",
    "path": "/health",
    "to": "gaia-prime",
-   "where": "gaia-core/gaia_core/cognition/turn/model_select.py"
+   "where": "gaia-core/gaia_core/cognition/turn/quality_gate.py"
   },
   {
    "exists": true,
    "from": "gaia-core",
    "path": "/model/load",
    "to": "gaia-prime",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/v1/chat/completions",
-   "to": "gaia-prime",
-   "where": "gaia-core/gaia_core/cognition/agent_core.py"
+   "where": "gaia-core/gaia_core/cognition/turn/quality_gate.py"
   },
   {
    "exists": true,
@@ -265,6 +223,13 @@
    "path": "/v1/chat/completions",
    "to": "gaia-prime",
    "where": "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-core",
+   "path": "/v1/chat/completions",
+   "to": "gaia-prime",
+   "where": "gaia-core/gaia_core/cognition/turn/quality_gate.py"
   },
   {
    "exists": true,
@@ -2121,8 +2086,8 @@
      ],
      "compose": "auto",
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/turn/model_select.py",
+      "gaia-core/gaia_rescue.py",
       "gaia-core/gaia_rescue.py",
       "gaia-core/gaia_rescue.py"
      ]
@@ -2308,7 +2273,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py"
+      "gaia-core/gaia_core/cognition/turn/preamble.py"
      ]
     },
     "GAIA_ISSUES_DIR": {
@@ -2568,7 +2533,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py"
+      "gaia-core/gaia_core/cognition/turn/reflection.py"
      ]
     },
     "GAIA_REPO": {
@@ -3285,10 +3250,10 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/gear_switch.py",
       "gaia-core/gaia_core/cognition/rest_request.py",
-      "gaia-core/gaia_core/cognition/transmission.py"
+      "gaia-core/gaia_core/cognition/transmission.py",
+      "gaia-core/gaia_core/cognition/turn/model_select.py"
      ]
     },
     "OUTCOME_LEDGER_ENABLED": {
@@ -3311,6 +3276,16 @@
       "gaia-core/gaia_core/cognition/outcome_ledger.py"
      ]
     },
+    "OUTCOME_PATTERNS_PATH": {
+     "candidate": null,
+     "code": [
+      "None"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/pattern_miner.py"
+     ]
+    },
     "PALACE_KEYWORD_ON_GPU": {
      "candidate": null,
      "code": [
@@ -3319,6 +3294,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py"
+     ]
+    },
+    "PATTERN_MINING_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },
     "PENPAL_NOTEBOOK_ID": {
@@ -3351,8 +3336,8 @@
      "where": [
       "gaia-core/gaia_core/api/gpu_endpoints.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/agent_core.py",
-      "gaia-core/gaia_core/cognition/code_skill_loop.py"
+      "gaia-core/gaia_core/cognition/code_skill_loop.py",
+      "gaia-core/gaia_core/cognition/rest_request.py"
      ]
     },
     "PRIME_INFERENCE_ENDPOINT": {
@@ -3383,7 +3368,7 @@
      ],
      "compose": null,
      "where": [
-      "gaia-core/gaia_core/cognition/agent_core.py"
+      "gaia-core/gaia_core/cognition/turn/quality_gate.py"
      ]
     },
     "PROJECT_PULSE_ENABLED": {
@@ -4476,6 +4461,16 @@
      "candidate": null,
      "code": [
       "'120'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "DOCTOR_TEST_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'360'"
      ],
      "compose": null,
      "where": [
@@ -9936,6 +9931,7 @@
   "knowledge_ingestion",
   "knowledge_research",
   "memory_lifecycle",
+  "pattern_mining",
   "penpal_review",
   "samvega_introspection",
   "samvega_kv_fold",
