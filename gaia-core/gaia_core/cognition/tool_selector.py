@@ -635,6 +635,12 @@ def select_tool(
     # aidw.2: her own earlier questions that mean the same, with the call that
     # answered them (selector_examples.nearest, by embedding similarity).
     examples_block = f"\n{examples}" if examples else ""
+    # gjuh.5: how the tools turned out before on this kind of request (counts
+    # from the outcome ledger, mined in sleep). Off unless PATTERN_RECALL.
+    from gaia_core.cognition import pattern_recall
+    patterns_block, pattern_ids, recall_arm = pattern_recall.block_for(packet)
+    if pattern_ids:
+        logger.info("Tool selector: pattern recall %s", pattern_ids)
     # 2026-11-24: the first call failed on something a second choice can fix
     # (a wrong action, a missing parameter, a name that isn't there: the
     # error usually lists what is).
@@ -673,7 +679,7 @@ IMPORTANT: Select a domain tool and specify the action. Examples:
   selected_tool="file", params='{{"action": "read", "path": "/foo"}}'
   selected_tool="issue", params='{{"action": "note", "id": "<id>", "text": "<what you found>"}}'
 If you need to discover available actions, use introspect with action="tools".
-{examples_block}{history_block}{failed_block}
+{examples_block}{patterns_block}{history_block}{failed_block}
 USER REQUEST: {user_input}
 
 CONTEXT FROM PACKET:
@@ -697,6 +703,10 @@ If NO tool is appropriate, set selected_tool to empty string:
     "confidence": 1.0
 }}
 """
+
+    # gjuh.5: which patterns this selection saw, and its A/B arm
+    recall = ({"recall_arm": recall_arm, **({"patterns": pattern_ids} if pattern_ids else {})}
+              if recall_arm else {})
 
     messages = [
         {"role": "system", "content": "You are a precise tool selector. Output only valid JSON with exactly four fields: selected_tool, params, reasoning, confidence."},
@@ -729,7 +739,7 @@ If NO tool is appropriate, set selected_tool to empty string:
             # same model instance (llama-cpp is not thread-safe and the hung
             # thread may still be using it).  Bail out gracefully.
             logger.warning("Tool selection timed out; skipping tool routing for this turn")
-            _ledger(packet, path="decide" if decide else "llm", parsed=False, error="timeout")
+            _ledger(packet, **recall, path="decide" if decide else "llm", parsed=False, error="timeout")
             return None, []
 
         # Extract response content
@@ -746,7 +756,7 @@ If NO tool is appropriate, set selected_tool to empty string:
         selected = selection.get("selected_tool")
         if selected is None or selected == "":
             logger.info(f"Tool selector determined no tool needed: {selection.get('reasoning')}")
-            _ledger(packet, path="decide" if decide else "llm", parsed=True, tool="",
+            _ledger(packet, **recall, path="decide" if decide else "llm", parsed=True, tool="",
                     reasoning=outcome_ledger.clip(selection.get("reasoning")))
             return None, []
 
@@ -764,7 +774,7 @@ If NO tool is appropriate, set selected_tool to empty string:
         invalid = _invalid_selection(selected, raw_params)
         if invalid:
             logger.warning("Tool selector picked an invalid tool: %s", invalid)
-            _ledger(packet, path="decide" if decide else "llm", parsed=True, valid=False, tool=selected,
+            _ledger(packet, **recall, path="decide" if decide else "llm", parsed=True, valid=False, tool=selected,
                     param_keys=outcome_ledger.param_keys(raw_params), error=invalid)
             return None, []
 
@@ -800,7 +810,7 @@ If NO tool is appropriate, set selected_tool to empty string:
 
         logger.info(f"Tool selected: {primary.tool_name} (confidence={primary.selection_confidence}) "
                     f"params={json.dumps(primary.params, default=str)[:300]}")
-        _ledger(packet, path="decide" if decide else "llm", parsed=True, valid=True, tool=primary.tool_name,
+        _ledger(packet, **recall, path="decide" if decide else "llm", parsed=True, valid=True, tool=primary.tool_name,
                 param_keys=outcome_ledger.param_keys(raw_params),
                 confidence=primary.selection_confidence,
                 reasoning=outcome_ledger.clip(primary.selection_reasoning))
@@ -809,12 +819,12 @@ If NO tool is appropriate, set selected_tool to empty string:
     except json.JSONDecodeError as e:
         logger.error(f"Failed to parse tool selection JSON: {e}")
         # The raw output is the evidence: what shape the model wrote.
-        _ledger(packet, path="decide" if decide else "llm", parsed=False, error=str(e),
+        _ledger(packet, **recall, path="decide" if decide else "llm", parsed=False, error=str(e),
                 raw=outcome_ledger.clip(content, outcome_ledger.RAW_CHARS))
         return None, []
     except Exception as e:
         logger.error(f"Tool selection failed: {e}")
-        _ledger(packet, path="decide" if decide else "llm", parsed=False, error=outcome_ledger.clip(e))
+        _ledger(packet, **recall, path="decide" if decide else "llm", parsed=False, error=outcome_ledger.clip(e))
         return None, []
 
 
