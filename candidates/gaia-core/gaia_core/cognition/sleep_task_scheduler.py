@@ -511,6 +511,20 @@ class SleepTaskScheduler:
                 min_interval_seconds=4 * 3600,
             ))
 
+        # gjuh.3: the outcome ledger grouped into patterns (code counts, no
+        # model): what she did, how it turned out, how often, how recently.
+        # PATTERN_MINING_ENABLED=0 turns it off.
+        if os.environ.get("PATTERN_MINING_ENABLED", "1") != "0":
+            self.register_task(SleepTask(
+                task_id="pattern_mining",
+                task_type="MEMORY",
+                priority=5,
+                interruptible=True,
+                estimated_duration_seconds=5,
+                handler=self._run_pattern_mining,
+                min_interval_seconds=6 * 3600,
+            ))
+
     # ------------------------------------------------------------------
     # Scheduling
     # ------------------------------------------------------------------
@@ -1180,6 +1194,11 @@ class SleepTaskScheduler:
                                     confirm_generate=chat_generator(self.model_pool, roles=("core", "prime"),
                                                                     max_tokens=300, temperature=0.0))
         logger.info("samvega_review: %s", result)
+
+    def _run_pattern_mining(self, **kwargs) -> None:
+        """gjuh.3: outcome ledger -> patterns.json beside it."""
+        from gaia_core.cognition import pattern_miner
+        logger.info("pattern_mining: %s", pattern_miner.run())
 
     def _run_issue_investigation(self, **kwargs) -> None:
         """a0aw.9: look into one open issue and note where the bug is."""

@@ -16,7 +16,9 @@ DRILL_PREFIXES = ("simon-", "probe-", "cogtest-")
 # service diagnostics. Her record of her own experience (timeline, gear-shift
 # history) leaves them all out; the one list (rdq1.2: drills had reached the
 # timeline and the transmission's clean-turn count).
-MACHINE_PREFIXES = DRILL_PREFIXES + ("test_", "samvega-replay-", "diagnostics_")
+# smoke-test-: the promotion pipeline's cognitive battery (gjuh.3: ~1,400 of
+# its records sat in the outcome ledger as if people had asked).
+MACHINE_PREFIXES = DRILL_PREFIXES + ("test_", "samvega-replay-", "diagnostics_", "smoke-test-")
 
 
 def is_drill_session(session_id) -> bool:
