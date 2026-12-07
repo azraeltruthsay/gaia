@@ -160,6 +160,62 @@ def verify_evidence(evidence: List[str], base: Optional[Path] = None) -> List[bo
     return out
 
 
+# gjuh: an issue filed by code from the outcome ledger (counted, not seen).
+# Its evidence is ledger records, checked against the ledger itself.
+OUTCOME_LEDGER_SOURCE = "outcome_ledger"
+_RECORD_KEYS = ("ts", "kind", "packet_id", "tool", "action", "path", "gate", "ok", "error")
+
+
+def outcome_evidence_line(rec: dict) -> str:
+    """One ledger record as an evidence line: its identifying fields as JSON
+    (no session id, no request text)."""
+    d = {k: rec[k] for k in _RECORD_KEYS if k in rec}
+    if isinstance(d.get("error"), str) and len(d["error"]) > 200:
+        d["error"] = d["error"][:199] + "…"      # keeps the line under the evidence clip
+    return json.dumps(d, ensure_ascii=False)
+
+
+def _same(field: str, have, want) -> bool:
+    if field == "error" and isinstance(want, str) and want.endswith("…"):
+        return isinstance(have, str) and have.startswith(want[:-1])
+    return have == want
+
+
+def verify_outcome_evidence(evidence: List[str], ledger_path: Optional[str] = None) -> List[bool]:
+    """For each line: is it a record that is in the outcome ledger, field for field?"""
+    path = ledger_path or os.environ.get("OUTCOME_LEDGER_PATH", "/shared/outcomes/ledger.jsonl")
+    want: Dict[tuple, dict] = {}
+    for ev in evidence:
+        try:
+            d = json.loads(ev)
+            want[(d["packet_id"], d["kind"], d["ts"])] = d
+        except (ValueError, KeyError, TypeError):
+            continue
+    found = set()
+    for p in (path + ".1", path):
+        try:
+            with open(p, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    key = (rec.get("packet_id"), rec.get("kind"), rec.get("ts"))
+                    d = want.get(key)
+                    if d is not None and all(_same(k, rec.get(k), v) for k, v in d.items()):
+                        found.add(key)
+        except OSError:
+            continue
+    out = []
+    for ev in evidence:
+        try:
+            d = json.loads(ev)
+            out.append((d["packet_id"], d["kind"], d["ts"]) in found)
+        except (ValueError, KeyError, TypeError):
+            out.append(False)
+    return out
+
+
 def _beads_map(base: Optional[Path] = None) -> dict:
     path = _dir(base) / BEADS_MAP
     try:
@@ -234,8 +290,14 @@ def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
         return {"ok": False, "error": "evidence is required: quote the log lines or reply text you saw "
                                       "(introspect logs first); an issue with no evidence is a guess"}
 
-    verified = verify_evidence(evidence, base)
-    reported = (source or "").lower().startswith("user")
+    if source == OUTCOME_LEDGER_SOURCE:
+        # counted by code: every line must be a record in the outcome ledger
+        verified = verify_outcome_evidence(evidence)
+        if not all(verified):
+            return {"ok": False, "error": "evidence lines that aren't outcome-ledger records"}
+    else:
+        verified = verify_evidence(evidence, base)
+    reported = (source or "").lower().startswith(("user", OUTCOME_LEDGER_SOURCE))
     if not reported and not any(verified):
         return {"ok": False, "error": "none of the evidence matches anything introspect showed you in the last "
                                       "two hours. Look first (introspect turns or logs), then quote the lines "

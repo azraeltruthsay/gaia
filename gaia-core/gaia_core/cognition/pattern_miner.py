@@ -29,6 +29,7 @@ import os
 import re
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger("GAIA.PatternMiner")
@@ -317,12 +318,91 @@ def _statement(key: tuple, g: _Group) -> str:
     return f"{' '.join(map(str, key))}: {g.n}"
 
 
+# ── Failures become issues (gjuh -> a0aw) ────────────────────────────────
+# A tool that keeps failing with an error is a bug with a place to look.
+# Filed into her issue ledger as counted evidence (source outcome_ledger),
+# where her sleep investigation and CodeMind pick it up.
+ISSUE_MIN_CONFIDENCE = 0.3
+ISSUE_MIN_FAILED = 3
+ISSUE_RECENT_DAYS = 7
+ISSUES_PER_RUN = 2
+ISSUE_EVIDENCE = 5
+_FILED = "patterns_filed.json"
+
+
+def issue_worthy(p: Dict[str, Any], now: float) -> bool:
+    """A tool erroring (not refused by authority, not rejected by her own
+    review), often enough, lately, with an error to look up."""
+    if p.get("kind") != "execution" or p.get("shape") != "fails" or p.get("who") not in ("person", "self"):
+        return False
+    if float(p.get("confidence", 0)) < ISSUE_MIN_CONFIDENCE:
+        return False
+    if (p.get("outcomes") or {}).get("failed", 0) < ISSUE_MIN_FAILED:
+        return False
+    if not any(d for d, _ in (p.get("details") or [])):
+        return False
+    try:
+        last = time.mktime(time.strptime(p["last_seen"], "%Y-%m-%d")) - time.timezone
+    except (KeyError, ValueError):
+        return False
+    return now - last <= ISSUE_RECENT_DAYS * 86400 + 86400
+
+
+def file_issues(result: Dict[str, Any], records: List[Dict[str, Any]], now: Optional[float] = None,
+                issues_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+    """File up to ISSUES_PER_RUN new issues for failing tools. Never twice for
+    one pattern."""
+    from gaia_common.utils import issue_ledger as L
+    now = now or time.time()
+    base = issues_dir or os.environ.get("GAIA_ISSUES_DIR", "/shared/issues")
+    state_path = os.path.join(base, _FILED)
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            filed = json.load(f)
+    except (OSError, ValueError):
+        filed = {}
+    out = []
+    for p in result.get("patterns", []):
+        if len(out) >= ISSUES_PER_RUN:
+            break
+        if p["id"] in filed or not issue_worthy(p, now):
+            continue
+        tool, action, path = (p.get("key") or ["?", "", ""])[:3]
+        failing = [r for r in records if r.get("kind") == "tool_execution" and r.get("tool") == tool
+                   and (r.get("action") or "") == action and (r.get("path") or "") == path
+                   and scope(r) == p["who"] and tool_outcome(r) == "failed"]
+        evidence = [L.outcome_evidence_line(r) for r in failing[-ISSUE_EVIDENCE:]]
+        if not evidence:
+            continue
+        top = next(d for d, _ in p["details"] if d)
+        res = L.file_issue(
+            title=f"{tool}({action}) keeps failing: {top}",
+            symptom=(f"{p['statement']} Counted from the outcome ledger by the pattern miner ({p['id']}); "
+                     f"the evidence lines are its last failing records."),
+            evidence=evidence, source=L.OUTCOME_LEDGER_SOURCE,
+            base=Path(base) if issues_dir else None)
+        if res.get("ok"):
+            filed[p["id"]] = {"issue": res.get("id"), "ts": round(now, 3), "duplicate": bool(res.get("duplicate"))}
+            out.append({"pattern": p["id"], **{k: res.get(k) for k in ("id", "duplicate")}})
+        else:
+            logger.info("pattern issue for %s not filed: %s", p["id"], res.get("error"))
+    if out:
+        os.makedirs(base, exist_ok=True)
+        tmp = state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(filed, f, indent=1)
+        os.replace(tmp, state_path)
+    return out
+
+
 def run(ledger_path: Optional[str] = None, out_path: Optional[str] = None,
         now: Optional[float] = None) -> Dict[str, Any]:
-    """Mine the ledger and write patterns.json. Never raises into sleep."""
+    """Mine the ledger, write patterns.json, file issues for failing tools.
+    Never raises into sleep."""
     from gaia_core.cognition import outcome_ledger
     try:
-        result = mine(outcome_ledger.read(ledger_path), now=now)
+        records = list(outcome_ledger.read(ledger_path))
+        result = mine(records, now=now)
         out = out_path or patterns_path()
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         tmp = out + ".tmp"
@@ -330,8 +410,14 @@ def run(ledger_path: Optional[str] = None, out_path: Optional[str] = None,
             json.dump(result, f, ensure_ascii=False, indent=1)
         os.replace(tmp, out)
         shapes = Counter(p["shape"] for p in result["patterns"])
-        return {"patterns": len(result["patterns"]), "shapes": dict(shapes),
-                "lived": result["lived"], "left_out": result["left_out_as_drills"], "path": out}
+        summary = {"patterns": len(result["patterns"]), "shapes": dict(shapes),
+                   "lived": result["lived"], "left_out": result["left_out_as_drills"], "path": out}
+        if os.environ.get("PATTERN_ISSUES_ENABLED", "1") != "0":
+            try:
+                summary["issues_filed"] = file_issues(result, records, now=now)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("pattern issues failed: %s", e, exc_info=True)
+        return summary
     except Exception as e:  # noqa: BLE001 - a sleep task never takes the cycle down
         logger.warning("pattern mining failed: %s", e, exc_info=True)
         return {"error": str(e)[:200]}

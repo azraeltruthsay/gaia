@@ -32,7 +32,11 @@ def _repo(repo_root: Optional[Path] = None) -> Path:
     return Path(repo_root) if repo_root else Path(os.environ.get("GAIA_REPO_ROOT", "/gaia/GAIA_Project"))
 
 # where a named file or function may be: the candidate packages CodeMind can test
-PACKAGES = (("gaia-core", "gaia_core"), ("gaia-common", "gaia_common"))
+# gaia-mcp too (gjuh -> a0aw): most tool errors are raised there ("Path not
+# allowed", "requires approval"). She can search it and name a place in it;
+# CodeMind's test step has no candidate target for gaia-mcp, so a fix there
+# is never kept, and tools.py is a vital organ regardless.
+PACKAGES = (("gaia-core", "gaia_core"), ("gaia-common", "gaia_common"), ("gaia-mcp", "gaia_mcp"))
 
 _PATH = re.compile(r"[\w./-]*\w+\.py\b")
 _DOTTED = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b")

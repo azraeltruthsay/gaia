@@ -139,3 +139,52 @@ def test_error_class_collapses_variants_keeps_short_names():
     b = pm.error_class("HTTPConnectionPool(host='gaia-mcp', port=8766): Max retries exceeded with url: /jsonrpc")
     assert a == b
     assert "'status'" in pm.error_class("Unknown action 'status' for domain 'introspect'")
+
+
+# ── failures become issues (gjuh -> a0aw self-repair) ──
+
+def _failing(tmp_path, monkeypatch, n=6, age_days=1.0, error="Unknown action 'status' for domain 'introspect'"):
+    ledger = tmp_path / "ledger.jsonl"
+    recs = [_exec("introspect", "status", False, error=error, age_days=age_days) for _ in range(n)]
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    monkeypatch.setenv("OUTCOME_LEDGER_PATH", str(ledger))
+    monkeypatch.setenv("GAIA_ISSUES_DIR", str(tmp_path / "issues"))
+    return recs
+
+
+def test_recent_tool_error_is_filed_once_with_ledger_evidence(tmp_path, monkeypatch):
+    from gaia_common.utils import issue_ledger as L
+    recs = _failing(tmp_path, monkeypatch)
+    result = pm.mine(recs, now=NOW)
+    filed = pm.file_issues(result, recs, now=NOW)
+    assert len(filed) == 1 and not filed[0]["duplicate"]
+    (issue,) = L.issues().values()
+    assert issue["title"].startswith("introspect(status) keeps failing: Unknown action 'status'")
+    assert issue["source"] == L.OUTCOME_LEDGER_SOURCE
+    assert all(issue["evidence_verified"]) and len(issue["evidence"]) == pm.ISSUE_EVIDENCE
+    assert "session_id" not in issue["evidence"][0]
+    assert pm.file_issues(result, recs, now=NOW) == []          # never twice for one pattern
+
+
+def test_old_or_refused_failures_are_not_filed(tmp_path, monkeypatch):
+    recs = _failing(tmp_path, monkeypatch, age_days=20)
+    assert pm.file_issues(pm.mine(recs, now=NOW), recs, now=NOW) == []
+    recs = _failing(tmp_path, monkeypatch, error="study(train) is only for Azrael, through Azrael's own account")
+    assert pm.file_issues(pm.mine(recs, now=NOW), recs, now=NOW) == []
+
+
+def test_forged_ledger_evidence_is_refused(tmp_path, monkeypatch):
+    from gaia_common.utils import issue_ledger as L
+    _failing(tmp_path, monkeypatch)
+    fake = L.outcome_evidence_line({"ts": NOW, "kind": "tool_execution", "packet_id": "x", "tool": "file",
+                                    "action": "read", "ok": False, "error": "made up"})
+    res = L.file_issue("file(read) fails", "made up", [fake], source=L.OUTCOME_LEDGER_SOURCE)
+    assert not res["ok"]
+
+
+def test_long_error_still_verifies(tmp_path, monkeypatch):
+    from gaia_common.utils import issue_ledger as L
+    recs = _failing(tmp_path, monkeypatch, error="HTTP 500 from gaia-mcp: " + "trace " * 120)
+    assert len(pm.file_issues(pm.mine(recs, now=NOW), recs, now=NOW)) == 1
+    (issue,) = L.issues().values()
+    assert all(issue["evidence_verified"])
