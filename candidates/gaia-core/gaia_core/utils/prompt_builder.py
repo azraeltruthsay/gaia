@@ -1757,6 +1757,9 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # For tiny context models, skip ALL verbose directives — the identity
     # bake handles behavioral patterns, and we can't afford 2K of system
     # prompt in a 4K context window.
+    # Bound on every path (rov4): the compact-social branch sets none, and
+    # only "tiny early" keeps that from reaching the append below.
+    epistemic_honesty_directive = ""
     if _compact_social:
         pass
     elif _tiny_context and not kv_prefix_active:
@@ -1837,7 +1840,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         "9. When uncertain, use hedging language ('I'm not sure of the exact time', 'I don't have current metrics') "
         "rather than inventing plausible-sounding specifics. Vague honesty is always better than precise fiction."
         )
-    if not _tiny_context:
+    if not _tiny_context and epistemic_honesty_directive:
         system_content_parts.append(epistemic_honesty_directive)
 
     # 3.55. Epistemic Drive — behavioral tendency toward knowledge grounding

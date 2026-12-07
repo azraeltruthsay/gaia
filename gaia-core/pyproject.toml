@@ -50,6 +50,8 @@ dev = [
     # with upstream releases between one run and the next.
     "ruff==0.15.8",
     "mypy==1.19.1",
+    # rov4: flow checks ruff can't do (tests/test_unbound_locals_rov4.py)
+    "pylint==4.1.5",
 ]
 
 [tool.hatch.build.targets.wheel]
