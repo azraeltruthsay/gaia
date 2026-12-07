@@ -1162,6 +1162,12 @@ def _no_tool(res) -> bool:
     return "No module named ruff" in out or "No module named pytest" in out
 
 
+# gaia-core's suite takes ~120 s on a quiet machine; at 180 s any other load
+# (an image build, a second test run) timed it out and a timeout aborted the
+# deploy as "Tests FAILED" (2026-12-07 06:18 UTC).
+TEST_TIMEOUT = int(os.environ.get("DOCTOR_TEST_TIMEOUT", "360"))
+
+
 def run_service_tests(name: str):
     """Run ruff and pytest inside the container to validate code changes.
     True passed, False failed, None when the container can't run them."""
@@ -1194,7 +1200,7 @@ def run_service_tests(name: str):
         # Standard GAIA test command: python -m pytest <path> -v --tb=short
         # We run it against the /app directory inside the container
         cmd = ["docker", "exec", name, "python", "-m", "pytest", "/app", "-v", "--tb=short", "-m", "not integration"]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=TEST_TIMEOUT)
         
         if result.returncode == 0:
             return True
@@ -1205,7 +1211,7 @@ def run_service_tests(name: str):
             log.warning("Tests failed for %s:\n%s", name, result.stdout + result.stderr)
             return False
     except subprocess.TimeoutExpired:
-        log.error("Testing %s timed out (>180s)", name)
+        log.error("Testing %s timed out (>%ss)", name, TEST_TIMEOUT)
         return False
     except Exception as e:
         log.error("Failed to run tests for %s: %s", name, e)
@@ -1221,11 +1227,11 @@ def _get_test_errors(name: str) -> str:
     try:
         cmd = ["docker", "exec", name, "python", "-m", "pytest", "/app",
                "-v", "--tb=short", "-m", "not integration"]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=TEST_TIMEOUT)
         output = (result.stdout + "\n" + result.stderr).strip()
         return output[-3000:]  # Last 3K chars
     except subprocess.TimeoutExpired:
-        return "pytest timed out (>180s)"
+        return f"pytest timed out (>{TEST_TIMEOUT}s)"
     except Exception as e:
         return f"failed to run pytest: {e}"
 
