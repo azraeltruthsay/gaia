@@ -12,7 +12,8 @@ with palace(read); they are never compressed, archived or swept.
 Config (MEMPALACE):
   "wings": {"library": {"description": ..., "rooms": {"blueprints": ...}}}
   "sync_sources": {"library/blueprints": [{"glob": "/knowledge/blueprints/*.md"}],
-                   "library/tools": [{"generator": "domain_tools"}]}
+                   "library/tools": [{"generator": "domain_tools"}],
+                   "patterns/tools": [{"generator": "outcome_patterns", "args": {"room": "tools"}}]}
   "sync_interval_seconds": 600
 
 Each synced room keeps a manifest (.library.json) of what it mirrors and
@@ -78,7 +79,72 @@ def _gen_domain_tools() -> Dict[str, str]:
     return docs
 
 
-GENERATORS: Dict[str, Callable[[], Dict[str, str]]] = {"domain_tools": _gen_domain_tools}
+PATTERNS_PATH = "/shared/outcomes/patterns.json"
+_PATTERN_ROOM_TITLES = {
+    "tools": "What happened when I chose and used tools",
+    "memory": "What my memory lookups found",
+    "conversation": "Turns people disputed, and things I said I did without doing",
+}
+
+
+def _pattern_line(p: dict) -> str:
+    return (f"- {p.get('statement', '')} (evidence: {p.get('n', 0)} turns, recent weight "
+            f"{p.get('weight', 0)}, confidence {p.get('confidence', 0)}, last {p.get('last_seen', '?')}; "
+            f"{p.get('id', '')})")
+
+
+def _gen_outcome_patterns(room: str = "tools") -> Optional[Dict[str, str]]:
+    """gjuh.4: the patterns the sleep miner (gjuh.3) found in her outcome
+    ledger, as shelves. Counted by code from what happened, never
+    self-report. None when this process can't see patterns.json, so a
+    container without /shared never empties the shelf."""
+    path = Path(os.environ.get("OUTCOME_PATTERNS_PATH") or PATTERNS_PATH)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    mined = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(data.get("generated_at") or 0)))
+    pats = [p for p in data.get("patterns", []) if p.get("room") == room]
+    groups: Dict[str, List[dict]] = {}
+    for p in pats:
+        key = p.get("key") or []
+        if room == "tools":
+            if p.get("kind") == "execution":
+                name = f"{key[0] if key else 'unknown'}.md"
+            elif p.get("kind") == "choice":
+                name = f"{key[1] if len(key) > 1 else 'unknown'}.md"
+            else:
+                name = "_choosing_tools.md"
+        elif room == "memory":
+            name = "lookups.md"
+        else:
+            name = {"disputed": "disputed_turns.md", "unbacked": "unbacked_claims.md"}.get(
+                p.get("kind", ""), "other.md")
+        groups.setdefault(name, []).append(p)
+    docs: Dict[str, str] = {}
+    for name, items in sorted(groups.items()):
+        topic = name[:-3].strip("_").replace("_", " ")
+        lines = [f"# Patterns: {topic}", "",
+                 f"Counted from my outcome ledger, mined {mined}. Recent turns weigh more; "
+                 f"older ones fade (half-life {data.get('half_life_days', 14)} days).", ""]
+        for who, label in (("person", "Asked by people"), ("self", "In my own processes")):
+            mine = [p for p in items if p.get("who") == who]
+            if mine:
+                lines += [f"## {label}", ""] + [_pattern_line(p) for p in mine] + [""]
+        docs[name] = "\n".join(lines)
+    index = [f"# {_PATTERN_ROOM_TITLES.get(room, room)}", "",
+             f"Mined {mined} from {data.get('lived', 0)} turns (drills and tests left out).", ""]
+    for name, items in sorted(groups.items()):
+        fails = sum(1 for p in items if p.get("shape") == "fails")
+        index.append(f"- {name}: {len(items)} patterns" + (f", {fails} where things went wrong" if fails else ""))
+    docs["_index.md"] = "\n".join(index) + "\n"
+    return docs
+
+
+GENERATORS: Dict[str, Callable[..., Optional[Dict[str, str]]]] = {
+    "domain_tools": _gen_domain_tools,
+    "outcome_patterns": _gen_outcome_patterns,
+}
 
 
 def readable_blueprint(text: str) -> str:
@@ -217,8 +283,11 @@ class PalaceLibrary:
                 if not gen:
                     logger.warning("PalaceLibrary: unknown generator %r for %s", spec["generator"], key)
                     continue
+                produced = gen(**(spec.get("args") or {}))
+                if produced is None:      # its source isn't visible from here
+                    continue
                 visible_roots.add(f"generator:{spec['generator']}")
-                for name, text in gen().items():
+                for name, text in produced.items():
                     _put(name, text, f"generator:{spec['generator']}")
             elif "glob" in spec:
                 pattern = spec["glob"]

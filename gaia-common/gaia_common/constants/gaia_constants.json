@@ -866,6 +866,14 @@
           "services": "Each of your services as its code and compose describe it: what it serves, what it calls, how it runs (generated, so it can't drift)",
           "core_documents": "Your constitution, identity, cognitive protocol, and your history"
         }
+      },
+      "patterns": {
+        "description": "Patterns in what actually happened when you acted: counted by code from your outcome ledger in sleep, not from what you said about it",
+        "rooms": {
+          "tools": "What happened when you chose and used each tool",
+          "memory": "What your memory lookups found",
+          "conversation": "Turns people disputed, and things you said you did without doing them"
+        }
       }
     },
     "sync_interval_seconds": 600,
@@ -874,7 +882,10 @@
       "library/tools": [{"generator": "domain_tools"}],
       "library/services": [{"glob": "/knowledge/blueprints/generated/*.md"}],
       "library/core_documents": [{"glob": "/knowledge/system_reference/core_documents/*.md"},
-                                 {"glob": "/knowledge/primer/*.md"}]
+                                 {"glob": "/knowledge/primer/*.md"}],
+      "patterns/tools": [{"generator": "outcome_patterns", "args": {"room": "tools"}}],
+      "patterns/memory": [{"generator": "outcome_patterns", "args": {"room": "memory"}}],
+      "patterns/conversation": [{"generator": "outcome_patterns", "args": {"room": "conversation"}}]
     },
     "type_to_room": {
       "decision": "technical/architecture",
