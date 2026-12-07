@@ -131,3 +131,14 @@ def test_playbook_text_strips_front_matter(tmp_path):
     (tmp_path / "pb" / "SKILL.md").write_text(PLAYBOOK)
     assert I.playbook_text("pb", tmp_path).startswith("# A request")
     assert I.playbook_text("../x", tmp_path) == "" and I.playbook_text("", Path(tmp_path)) == ""
+
+
+def test_samvega_issue_without_a_place_is_left_to_its_replay(world):
+    """a0aw.10: 'Attribution Error' from Samvega has no code to search for."""
+    repo, base, skills, iid = world
+    L.record_shown(["You said: Zeus wrote the Iliad", "The source shows: Homer"], base=base)
+    sv = L.file_issue("Attribution Error", "named the wrong author",
+                      ["You said: Zeus wrote the Iliad", "The source shows: Homer"],
+                      suspected_cause="unknown", source="samvega", base=base)["id"]
+    assert [i["id"] for i in I.candidates(base, repo)] == [iid]
+    assert sv not in [i["id"] for i in I.candidates(base, repo)]

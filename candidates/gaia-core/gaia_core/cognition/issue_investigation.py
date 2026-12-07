@@ -34,6 +34,12 @@ logger = logging.getLogger("GAIA.IssueInvestigation")
 
 STATE = "investigate.json"
 LOG = "investigations.jsonl"
+# a0aw.10: of her last 5 investigations 1 named a place; the others were
+# Samvega findings ("Attribution Error", "Logical leap in categorical
+# syllogism") with no code to point at, searched as prose. Those are about
+# what she said; Samvega's own replay verifies them. A Samvega issue that
+# names a file or function still reaches CodeMind directly.
+REPLY_SOURCES = ("samvega",)
 MAX_STEPS = 8
 MAX_ATTEMPTS = 2
 SEARCH_HITS = 25
@@ -315,6 +321,8 @@ def candidates(base: Optional[Path] = None, repo_root: Optional[Path] = None) ->
             continue
         if C.where(issue, repo_root):
             continue  # already names a place: CodeMind has it
+        if issue.get("source") in REPLY_SOURCES:
+            continue  # something she said the source didn't hold up: Samvega's replay checks it
         out.append(issue)
     return out
 
