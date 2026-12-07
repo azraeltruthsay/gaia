@@ -784,6 +784,9 @@ def _build_mappings():
         # recall/introspect
         ("recall", "events"): ("introspect", "recall"),
         ("introspect", "events"): ("introspect", "recall"),
+        # gjuh.13: asked "how are you doing / what's your status", she called
+        # introspect(status) 11 times; her state now is introspect(world)
+        ("introspect", "status"): ("introspect", "world"),
     }
     # Her own verbs the architect has approved (yi22)
     try:
