@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""hostctl: talk to GAIA's host bridge (8xr4.28; knowledge/blueprints/HOST_BRIDGE.md).
+
+  hostctl status                      who holds the machine awake, gear, open requests
+  hostctl safe                        is it safe to sleep / reboot / `wsl --shutdown`? (read-only)
+  hostctl hold HOLDER REASON [TTL_S]  take a hold (default 1800 s); prints its id
+  hostctl renew ID [TTL_S]
+  hostctl release ID
+  hostctl notice KIND [DETAIL]        sleep|suspending|resumed|reboot|wsl_shutdown|
+                                      wslconfig_changed|update_pending  (sleep/reboot/
+                                      wsl_shutdown make GAIA release the GPU)
+  hostctl cancel                      the machine didn't go down after all: restore the gear
+  hostctl request KIND REASON         wsl_restart|windows_reboot (a person acts on it)
+  hostctl resolve ID BY [OUTCOME]
+
+`safe` warns; it never blocks. Exit codes: 0 safe/ok, 1 not safe, 2 error.
+Env: HOST_BRIDGE_URL (default http://127.0.0.1:6410; on Windows use 127.0.0.1,
+not "localhost"), HOST_BRIDGE_TOKEN_FILE (default ~/.gaia/secrets/host_bridge_token).
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = os.environ.get("HOST_BRIDGE_URL", "http://127.0.0.1:6410").rstrip("/")
+TOKEN_FILE = Path(os.environ.get("HOST_BRIDGE_TOKEN_FILE",
+                                 Path.home() / ".gaia" / "secrets" / "host_bridge_token"))
+
+
+def call(method, path, body=None, auth=True):
+    headers = {"Content-Type": "application/json"}
+    if auth:
+        try:
+            headers["X-Host-Bridge-Token"] = TOKEN_FILE.read_text().strip()
+        except OSError as e:
+            sys.exit(f"hostctl: can't read token {TOKEN_FILE}: {e.strerror}")
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        sys.stderr.write(f"hostctl: {e.code} {e.read().decode(errors='replace')[:300]}\n")
+        sys.exit(2)
+    except (urllib.error.URLError, OSError) as e:
+        sys.stderr.write(f"hostctl: GAIA unreachable at {URL}: {e}\n")
+        sys.exit(2)
+
+
+def show_status(st):
+    print(f"gear {st['gear']}  gpu_free={st['gpu_free']}  awake_required={st['awake_required']}")
+    for h in st["holds"]:
+        until = "until state ends" if h["system"] else f"until {h['expires_at']}"
+        print(f"  hold {h['id']}: {h['holder']}: {h['reason']} ({until})")
+    if st.get("preparing"):
+        p = st["preparing"]
+        print(f"  releasing GPU for {p['kind']} since {p['since']} (will restore gear {p['prior_gear']})")
+    for r in st["requests"]:
+        print(f"  REQUEST {r['id']}: {r['kind']}: {r['reason']} (x{r['count']}, by {r['by'] or '?'})")
+    hp = st.get("helper")
+    print("  windows helper: " + ("never seen" if not hp else
+          f"last seen {hp['age_s']} s ago" + (" (STALE)" if hp["stale"] else "")))
+    if st.get("last_notice"):
+        n = st["last_notice"]
+        print(f"  last notice: {n['kind']} from {n['source']} at {n['at']}")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, args = argv[0], argv[1:]
+    if cmd == "status":
+        show_status(call("GET", "/host/status", auth=False))
+    elif cmd == "safe":
+        st = call("GET", "/host/status", auth=False)
+        if st["holds"]:
+            print("NOT SAFE right now:")
+            for h in st["holds"]:
+                print(f"  {h['holder']}: {h['reason']}")
+            print("Going ahead anyway is your call; `hostctl notice wsl_shutdown` asks GAIA to get ready.")
+            return 1
+        if not st["gpu_free"]:
+            print(f"No holds, but the GPU is in use (gear {st['gear']}). "
+                  "`hostctl notice sleep|reboot|wsl_shutdown` releases it first; poll `hostctl safe`.")
+            return 1
+        print("Safe: no holds and the GPU is free.")
+    elif cmd == "hold" and len(args) >= 2:
+        ttl = float(args[2]) if len(args) > 2 else 1800
+        print(call("POST", "/host/holds", {"holder": args[0], "reason": args[1], "ttl_s": ttl})["id"])
+    elif cmd == "renew" and args:
+        ttl = float(args[1]) if len(args) > 1 else 1800
+        print(call("POST", f"/host/holds/{args[0]}/renew", {"ttl_s": ttl})["expires_at"])
+    elif cmd == "release" and args:
+        print(call("DELETE", f"/host/holds/{args[0]}"))
+    elif cmd == "notice" and args:
+        print(json.dumps(call("POST", "/host/notice", {"kind": args[0], "source": "hostctl",
+                                                       "detail": " ".join(args[1:])}), indent=1))
+    elif cmd == "cancel":
+        print(call("POST", "/host/notice/cancel"))
+    elif cmd == "request" and len(args) >= 2:
+        r = call("POST", "/host/requests", {"kind": args[0], "reason": " ".join(args[1:]), "by": "hostctl"})
+        print(r["id"])
+    elif cmd == "resolve" and len(args) >= 2:
+        print(call("POST", f"/host/requests/{args[0]}/resolve",
+                   {"by": args[1], "outcome": " ".join(args[2:])}))
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

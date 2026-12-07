@@ -2284,6 +2284,7 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/issue_investigation.py",
+      "gaia-core/gaia_core/cognition/pattern_miner.py",
       "gaia-core/gaia_core/cognition/self_review.py"
      ]
     },
@@ -3294,6 +3295,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py"
+     ]
+    },
+    "PATTERN_ISSUES_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/pattern_miner.py"
      ]
     },
     "PATTERN_MINING_ENABLED": {
@@ -6076,6 +6087,16 @@
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py"
      ]
     },
+    "HOST_BRIDGE_TOKEN_FILE": {
+     "candidate": null,
+     "code": [
+      "'/run/secrets/host_bridge_token'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+     ]
+    },
     "MODELS_DIR": {
      "candidate": null,
      "code": [
@@ -6510,6 +6531,76 @@
      "where": "gaia-orchestrator/gaia_orchestrator/main.py"
     },
     {
+     "handler": "heartbeat",
+     "method": "POST",
+     "path": "/host/heartbeat",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "add_hold",
+     "method": "POST",
+     "path": "/host/holds",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "release",
+     "method": "DELETE",
+     "path": "/host/holds/{hid}",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "renew",
+     "method": "POST",
+     "path": "/host/holds/{hid}/renew",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "notice",
+     "method": "POST",
+     "path": "/host/notice",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "cancel",
+     "method": "POST",
+     "path": "/host/notice/cancel",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "list_requests",
+     "method": "GET",
+     "path": "/host/requests",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "file_request",
+     "method": "POST",
+     "path": "/host/requests",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "resolve",
+     "method": "POST",
+     "path": "/host/requests/{rid}/resolve",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "status",
+     "method": "GET",
+     "path": "/host/status",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
      "handler": "lifecycle_history",
      "method": "GET",
      "path": "/lifecycle/history",
@@ -6700,7 +6791,8 @@
     }
    ],
    "secrets": [
-    "gaia_service_key"
+    "gaia_service_key",
+    "host_bridge_token"
    ],
    "volumes": [
     {

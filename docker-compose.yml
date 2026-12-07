@@ -44,6 +44,7 @@ services:
 
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
+      - host_bridge_token  # 8xr4.28: the Windows helper's key for /host/* (knowledge/blueprints/HOST_BRIDGE.md)
     volumes:
       # Docker socket for container management
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -1287,6 +1288,8 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/discord_bot_token
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
+  host_bridge_token:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/host_bridge_token
   gaia_mcp_pin_key:
     # 2nzm.6: HMAC key for /authority/pinned.json. Mounted in gaia-mcp
     # only, so nothing else can sign a pin; /run/secrets is Blast-Shielded

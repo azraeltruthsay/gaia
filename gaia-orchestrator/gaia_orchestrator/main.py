@@ -62,6 +62,7 @@ _watch_manager = None
 _tier_router = None
 _lifecycle_machine = None
 _consciousness_matrix = None
+_host_bridge = None
 
 
 @asynccontextmanager
@@ -165,6 +166,14 @@ async def lifespan(app: FastAPI):
                      {t: s["actual"] for t, s in _consciousness_matrix.get_matrix().items()})
     except Exception:
         logger.warning("Consciousness matrix initialization failed", exc_info=True)
+
+    # Host bridge (8xr4.28): the Windows helper's holds, notices and requests.
+    try:
+        global _host_bridge
+        _host_bridge = _make_host_bridge(config)
+        logger.info("Host bridge initialized")
+    except Exception:
+        logger.warning("Host bridge initialization failed", exc_info=True)
 
     # Start periodic container status refresh
     _container_poll_task = None
@@ -1761,6 +1770,21 @@ async def consciousness_training(tier: str = "prime"):
     return {"ok": True, "message": f"TRAINING ({tier}) transition started (via lifecycle clutch)"}
 
 
+def _gear_from_matrix(matrix: dict) -> tuple:
+    """(gear, name) from the tiers' actual levels."""
+    core_actual = matrix.get("core", {}).get("actual", "unconscious")
+    prime_actual = matrix.get("prime", {}).get("actual", "unconscious")
+    if core_actual == "conscious":
+        return "1", "AWAKE (Operator)"
+    if prime_actual == "conscious":
+        return "2", "FOCUSING (Sovereign)"
+    if core_actual == "subconscious":
+        return "P", "PARKED (Sentinel)"
+    if core_actual == "unconscious" and prime_actual == "unconscious":
+        return "0", "DEEP SLEEP"
+    return "?", "TRANSITIONING"
+
+
 @app.get("/consciousness/gear")
 async def consciousness_gear():
     """Get current gear status with VRAM estimates and tier states.
@@ -1772,21 +1796,9 @@ async def consciousness_gear():
         raise HTTPException(status_code=501, detail="Consciousness matrix not initialized")
 
     matrix = _consciousness_matrix.get_matrix()
-
-    # Determine current gear from tier states
     core_actual = matrix.get("core", {}).get("actual", "unconscious")
     prime_actual = matrix.get("prime", {}).get("actual", "unconscious")
-
-    if core_actual == "conscious":
-        gear, name = "1", "AWAKE (Operator)"
-    elif prime_actual == "conscious":
-        gear, name = "2", "FOCUSING (Sovereign)"
-    elif core_actual == "subconscious":
-        gear, name = "P", "PARKED (Sentinel)"
-    elif core_actual == "unconscious" and prime_actual == "unconscious":
-        gear, name = "0", "DEEP SLEEP"
-    else:
-        gear, name = "?", "TRANSITIONING"
+    gear, name = _gear_from_matrix(matrix)
 
     # Try to get gear metadata from states module
     gear_info = {}
@@ -1823,5 +1835,72 @@ def main():
     )
 
 
+
+# =============================================================================
+# Host bridge (8xr4.28): WSL <-> Windows. Spec: knowledge/blueprints/HOST_BRIDGE.md
+# =============================================================================
+
+def _make_host_bridge(config):
+    from .host_bridge import HostBridge
+
+    audio_slept = {"v": False}
+
+    def matrix() -> dict:
+        return _consciousness_matrix.get_matrix() if _consciousness_matrix else {}
+
+    def current_gear() -> str:
+        return _gear_from_matrix(matrix())[0] if _consciousness_matrix else "?"
+
+    def system_holds() -> list:
+        holds = []
+        cm = _consciousness_matrix
+        if cm is not None and cm._is_meditation_active():
+            holds.append({"id": "sys:meditation", "holder": "orchestrator",
+                          "reason": "training (MEDITATION): study owns the GPU"})
+        for tier, st in matrix().items():
+            if st.get("transitioning"):
+                holds.append({"id": f"sys:shift:{tier}", "holder": "orchestrator",
+                              "reason": f"{tier} is changing gear"})
+        return holds
+
+    def gpu_free() -> bool:
+        # The orchestrator's belief; the Windows helper verifies it against
+        # the WSL VM's own GPU memory before it sleeps the machine.
+        m = matrix()
+        tiers_out = bool(m) and all(st.get("actual") == "unconscious"
+                                    and not st.get("transitioning") for st in m.values())
+        return tiers_out and audio_slept["v"]
+
+    async def prepare():
+        if _consciousness_matrix is not None:
+            await _consciousness_matrix.deep_sleep()
+        if _gpu_manager is not None:
+            audio_slept["v"] = await _gpu_manager.sleep_audio()
+
+    async def restore(gear: str):
+        cm = _consciousness_matrix
+        if _gpu_manager is not None:
+            await _gpu_manager.wake_audio()
+        audio_slept["v"] = False
+        if cm is None:
+            return
+        if gear == "1":
+            await cm.awake()
+        elif gear == "2":
+            await cm.focusing()
+        elif gear == "P":
+            await cm.parked()
+
+    return HostBridge(Path(config.state_dir).parent / "host_bridge" / "state.json",
+                      system_holds=system_holds, gpu_free=gpu_free,
+                      current_gear=current_gear, prepare=prepare, restore=restore)
+
+
+from .host_bridge import make_router as _host_bridge_router  # noqa: E402
+
+app.include_router(_host_bridge_router(lambda: _host_bridge))
+
+
 if __name__ == "__main__":
     main()
+

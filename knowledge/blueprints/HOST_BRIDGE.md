@@ -24,6 +24,17 @@ On 2026-12-07 the host slept from 23:30 to 06:19 PST while CUDA work was live on
 
 Some high ports are already taken on the Windows side in mirrored mode: 47123 and 47391 both failed to bind.
 
+**Who can see GPU use:**
+
+- **From WSL:** `nvidia-smi` cannot attribute GPU memory.
+  - It shows the whole card's use, Windows apps included (13.8 GB on 2026-12-07).
+  - It lists no process names.
+- **From Windows:** all of WSL's GPU memory appears under the VM worker process `vmwp`.
+  - Counter: `\GPU Process Memory(pid_<vmwp>*)\Dedicated Usage`.
+  - Measured 12.47 + 0.26 GB, matching GAIA's own figure.
+
+So the orchestrator reports what it believes (`gpu_free`), and the **helper verifies it**: `vmwp` dedicated usage must be under a small threshold before it sleeps the machine.
+
 **Design consequence: the Windows helper is always the caller; GAIA only answers.**
 
 - Nothing listens on Windows.
@@ -104,7 +115,7 @@ The reply is one of:
 - `{"reply": "not_yet", "reason": "...", "eta_s": 720, "holds": [...]}`
 - `{"reply": "ack"}`: informational notices.
 
-For `sleep`, the helper waits for `ready` up to `deadline_s`, polling `/host/status` until `gpu_free` is true. Then it sleeps the machine itself. If the deadline passes, it does not sleep, and tries again at the next idle check.
+For `sleep`, the helper waits for `ready` up to `deadline_s`, polling `/host/status` until `gpu_free` is true. It then checks `vmwp`'s dedicated GPU usage itself, and only then sleeps the machine. If the deadline passes, it does not sleep, and tries again at the next idle check.
 
 ### Requests: "I need something only Windows can do"
 
