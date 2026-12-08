@@ -11,8 +11,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-import time
 import os
+import time
 from contextlib import asynccontextmanager
 
 import httpx
@@ -21,26 +21,26 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from gaia_audio.config import AudioConfig
 from gaia_audio.gpu_manager import GPUManager
 from gaia_audio.models import (
+    AnalyzeAudioRequest,
+    AnalyzeAudioResponse,
     AudioEventResponse,
     AudioStatusResponse,
     HealthResponse,
+    HearRequest,
+    HearResponse,
+    RefineRequest,
+    RefineResponse,
     SynthesizeRequest,
     SynthesizeResponse,
     TranscribeRequest,
     TranscribeResponse,
-    RefineRequest,
-    RefineResponse,
-    AnalyzeAudioRequest,
-    AnalyzeAudioResponse,
-    HearRequest,
-    HearResponse,
     VoiceInfo,
 )
+from gaia_audio.music_engine import MusicEngine
+from gaia_audio.refiner_engine import RefinerEngine
 from gaia_audio.status import status_tracker
 from gaia_audio.stt_engine import STTEngine, audio_bytes_to_array
-from gaia_audio.tts_engine import NanoSpeaker, PrimeSpeaker, EspeakFallback
-from gaia_audio.refiner_engine import RefinerEngine
-from gaia_audio.music_engine import MusicEngine
+from gaia_audio.tts_engine import EspeakFallback, NanoSpeaker, PrimeSpeaker
 
 logger = logging.getLogger("GAIA.Audio")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -120,7 +120,7 @@ async def lifespan(app: FastAPI):
 
     # Initialize audio processing queue with readiness gate
     global audio_queue, audio_watcher
-    from gaia_audio.audio_queue import AudioProcessingQueue, AudioFileWatcher
+    from gaia_audio.audio_queue import AudioFileWatcher, AudioProcessingQueue
 
     audio_queue = AudioProcessingQueue()
     audio_queue.set_ready_checker(lambda: stt_engine is not None and stt_engine.loaded)
@@ -340,7 +340,11 @@ async def analyze_audio(request: AnalyzeAudioRequest):
 
         latency_ms = (time.monotonic() - t0) * 1000
         status_tracker.state = "idle"
-        await status_tracker.emit("analyze_complete", f"BPM: {analysis_result['bpm']}, Key: {analysis_result['key']}", latency_ms)
+        await status_tracker.emit(
+            "analyze_complete",
+            f"BPM: {analysis_result['bpm']}, Key: {analysis_result['key']}",
+            latency_ms,
+        )
 
         return AnalyzeAudioResponse(**analysis_result)
 
@@ -360,6 +364,7 @@ def _decode_with_rate(audio_bytes: bytes, fallback_sr: int) -> tuple:
     import io
 
     import soundfile as sf
+
     from gaia_audio.stt_engine import _ffmpeg_to_wav
     for data in (audio_bytes, None):
         if data is None:
@@ -589,6 +594,10 @@ async def sleep_mode():
 
     if gpu_manager:
         await gpu_manager.sleep()
+    # A /wake still loading when this arrived finishes first (gpu lock) and
+    # may have set "idle"; sleep is the later request, so it wins.
+    status_tracker.muted = True
+    status_tracker.state = "sleeping"
 
     await status_tracker.emit("sleep_complete", "GPU models unloaded — Nano Speaker still on CPU")
     logger.info("Audio deep sleep: Listener unloaded, Nano Speaker available on CPU")
@@ -620,12 +629,14 @@ async def _background_wake():
         if gpu_manager:
             await gpu_manager.wake()
         elapsed = (time.monotonic() - t0) * 1000
-        status_tracker.state = "idle"
+        if status_tracker.state == "waking":  # a /sleep meanwhile keeps "sleeping"
+            status_tracker.state = "idle"
         await status_tracker.emit("wake_complete", f"Listener reloaded ({elapsed:.0f}ms)", elapsed)
         logger.info("Background Listener reload complete in %.0fms", elapsed)
     except Exception:
         logger.error("Background Listener reload failed (non-fatal)", exc_info=True)
-        status_tracker.state = "idle"
+        if status_tracker.state == "waking":
+            status_tracker.state = "idle"
         await status_tracker.emit("wake_error", "Listener reload failed — will lazy-load on demand")
 
 

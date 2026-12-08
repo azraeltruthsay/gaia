@@ -1,8 +1,10 @@
 """Audio service configuration — loads from gaia_constants.json."""
 
 from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
+
 from gaia_common.config import Config as CommonConfig
 
 logger = logging.getLogger("GAIA.Audio.Config")
@@ -42,11 +44,15 @@ class AudioConfig(CommonConfig):
 
     @property
     def nano_speaker_model_path(self) -> str:
-        return self.audio_cfg.get("nano_speaker_model_path") or self.model_path("audio", "tts_nano") or "/models/Qwen3-TTS-12Hz-0.6B-Base"
+        return (self.audio_cfg.get("nano_speaker_model_path")
+                or self.model_path("audio", "tts_nano")
+                or "/models/Qwen3-TTS-12Hz-0.6B-Base")
 
     @property
     def prime_speaker_model_path(self) -> str:
-        return self.audio_cfg.get("prime_speaker_model_path") or self.model_path("audio", "tts_prime") or "/models/Qwen3-TTS-12Hz-1.7B-Base"
+        return (self.audio_cfg.get("prime_speaker_model_path")
+                or self.model_path("audio", "tts_prime")
+                or "/models/Qwen3-TTS-12Hz-1.7B-Base")
 
     @property
     def voice_ref_audio(self) -> str | None:

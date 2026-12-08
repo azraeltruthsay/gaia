@@ -65,7 +65,9 @@ class TranscribeResponse(BaseModel):
     duration_seconds: float = 0.0
     latency_ms: float = 0.0
     segments: list[dict] = Field(default_factory=list, description="Per-segment metadata (timing, confidence, words)")
-    context_markers: list[str] = Field(default_factory=list, description="Derived context signals (pace, pauses, noise)")
+    context_markers: list[str] = Field(
+        default_factory=list, description="Derived context signals (pace, pauses, noise)"
+    )
 
 
 class SynthesizeResponse(BaseModel):

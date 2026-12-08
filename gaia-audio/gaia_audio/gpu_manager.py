@@ -23,11 +23,12 @@ import functools
 import logging
 import os
 import time
+
 import httpx
 
 from gaia_audio.status import status_tracker
 from gaia_audio.stt_engine import STTEngine
-from gaia_audio.tts_engine import NanoSpeaker, PrimeSpeaker, EspeakFallback
+from gaia_audio.tts_engine import EspeakFallback, NanoSpeaker, PrimeSpeaker
 
 logger = logging.getLogger("GAIA.Audio.GPU")
 

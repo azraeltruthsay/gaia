@@ -320,7 +320,7 @@ def hud_line(m: dict, labels: list[dict]) -> str:
         parts.append(f"broadband noise ({m['noise_colour']})")
     line = "Your hearing measured this clip: " + "; ".join(parts) + "."
     if labels:
-        line += " Sounds like: " + ", ".join(f"{l['label']} ({l['score']:.2f})" for l in labels) + "."
+        line += " Sounds like: " + ", ".join(f"{lab['label']} ({lab['score']:.2f})" for lab in labels) + "."
     return line
 
 

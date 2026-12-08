@@ -6,6 +6,7 @@ Uses librosa when available; falls back to basic numpy/scipy analysis.
 from __future__ import annotations
 
 import logging
+
 import numpy as np
 
 logger = logging.getLogger("GAIA.Audio.Music")

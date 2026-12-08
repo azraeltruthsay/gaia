@@ -265,7 +265,7 @@ class AudioProcessingQueue:
 
     async def _transcribe_item(self, item: QueuedAudio) -> Optional[dict]:
         """Transcribe a single queued audio file."""
-        from gaia_audio.stt_engine import STTEngine, audio_bytes_to_array
+        from gaia_audio.stt_engine import audio_bytes_to_array
 
         file_path = Path(item.file_path)
         if not file_path.exists():
