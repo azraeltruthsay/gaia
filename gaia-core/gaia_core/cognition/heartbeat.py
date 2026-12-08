@@ -186,6 +186,13 @@ class ThoughtSeedHeartbeat:
         # Initial boot delay — let models and services stabilize
         time.sleep(60)
         while self._running:
+            # The foyer (gjuh.9): a snapshot of how things stand at most every
+            # half hour, asleep or awake; reads state only, never wakes anything.
+            try:
+                from gaia_common.utils import foyer
+                foyer.snapshot()
+            except Exception:
+                logger.debug("foyer snapshot failed", exc_info=True)
             try:
                 from gaia_core.utils.generation_stream_logger import generation_source
                 with generation_source("heartbeat:thought-seed"):
