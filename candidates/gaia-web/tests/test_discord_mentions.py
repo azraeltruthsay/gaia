@@ -50,5 +50,13 @@ def test_incoming_mentions_of_others_become_names():
     from gaia_web.mentions import resolve_mentions
     her, other = N(id=1, display_name="GAIA"), N(id=2, display_name="Sam")
     text = "<@1> I met <@!2> yesterday. What does <@2> like?"
-    assert resolve_mentions(text, [her, other], 1).strip() == \
+    assert resolve_mentions(text, [her, other], 1, name_for=None).strip() == \
         "I met @Sam yesterday. What does @Sam like?"
+
+
+def test_known_person_named_as_she_knows_them():
+    from types import SimpleNamespace as N
+    from gaia_web.mentions import resolve_mentions
+    other = N(id=2, display_name="ServerNick")
+    out = resolve_mentions("what does <@2> like?", [other], 1, name_for=lambda i: "Sam" if i == 2 else "")
+    assert out == "what does @Sam like?"

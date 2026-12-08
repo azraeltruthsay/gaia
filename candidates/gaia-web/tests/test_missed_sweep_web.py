@@ -43,4 +43,5 @@ def test_not_past_her_own_message():
 def test_mention_of_someone_else_matches_her_history():
     m = NS(author=NS(id=2), content="<@1> what does <@3> like?",
            mentions=[NS(id=1, display_name="GAIA"), NS(id=3, display_name="Sam")])
+    # No people registry in the test container: the display name is used.
     assert asyncio.run(find_missed_message(_Chan([m]), ME, "what does @Sam like?")) is m
