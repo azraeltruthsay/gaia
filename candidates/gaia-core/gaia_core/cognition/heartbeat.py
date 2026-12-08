@@ -193,6 +193,13 @@ class ThoughtSeedHeartbeat:
                 foyer.snapshot()
             except Exception:
                 logger.debug("foyer snapshot failed", exc_info=True)
+            # Project records (2fmh): what new messages in a project's
+            # channels added. Background generation; never wakes her.
+            try:
+                from gaia_core.cognition import project_notes
+                project_notes.run(model_pool=self.model_pool)
+            except Exception:
+                logger.debug("project notes failed", exc_info=True)
             try:
                 from gaia_core.utils.generation_stream_logger import generation_source
                 with generation_source("heartbeat:thought-seed"):

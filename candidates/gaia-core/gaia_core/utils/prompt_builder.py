@@ -430,6 +430,17 @@ def conversation_recall_text(packet) -> Optional[str]:
     return None
 
 
+def project_block_for(session_id: str) -> str:
+    """The project record for a project channel ("" elsewhere, or on error)."""
+    try:
+        from gaia_common.utils import project_record
+        name = project_record.project_for_session(session_id or "")
+        return project_record.block(name) if name else ""
+    except Exception:
+        logger.debug("project record unavailable", exc_info=True)
+        return ""
+
+
 def offers_tools(intent: str, packet=None) -> bool:
     """Whether a turn with this intent may call tools (see TOOL_FREE_INTENTS).
 
@@ -2736,6 +2747,11 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         final_prompt.append({"role": "system", "content": council_ctx})
     if session_rag_prompt:
         final_prompt.append(session_rag_prompt)     # Tier 1.5
+    # 2fmh: in a project's channel, its record (decided / open / ideas) on
+    # every turn, casual ones too: a decision from hours ago is still decided.
+    _project = project_block_for(_safe_session_id(packet))
+    if _project:
+        final_prompt.append({"role": "system", "content": _project})
 
     # CFR-for-conversation Phase 2 breadcrumb: list the turns the relevance policy
     # set aside this turn (gist only) so GAIA KNOWS what she is not seeing and
