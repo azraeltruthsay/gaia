@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -21,6 +22,8 @@ _LINE = re.compile(r"^\s*(?:[-*]\s*)?(IDEA|QUESTION|DECIDED)\s*\|\s*(\d+)\s*\|\s
 _SPEAKER = re.compile(r"^([^:\n]{1,40}):\s+")
 _DECIDES = re.compile(r"\b(decid|we'?ll (use|go|do|make)|let'?s (go|use|do|make|stick)|we'?re (using|going)|"
                       r"agreed|settled|final answer|for sure|definitely)", re.I)
+
+_NOT = re.compile(r"\b(not|haven'?t|hasn'?t|isn'?t|aren'?t|won'?t|don'?t|didn'?t|undecided|maybe|might|could)\b", re.I)
 
 SYSTEM = ("You keep the notes for a game-design brainstorm. You list what was said; "
           "you don't add ideas of your own.")
@@ -44,22 +47,30 @@ def _speaker(text: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _after(at: str, since: str) -> bool:
+    if not since:
+        return True
+    try:
+        return datetime.fromisoformat(at) > datetime.fromisoformat(since)
+    except ValueError:
+        return at > since
+
+
 def new_messages(name: str, meta: dict, since: str) -> List[dict]:
     """Messages in the project's channels after `since`, oldest first:
-    {n, at, by, text}. Hers are included (they can raise ideas too)."""
-    from gaia_common.utils.conversation_memory import HEARD_REPLY, ConversationMemory
-    memory = ConversationMemory()
+    {n, at, by, text}. From the chat log, which has each message as it
+    arrives (her conversation memory gets one she doesn't answer only when
+    she next replies). Hers are included: they can raise ideas too."""
+    from gaia_core.memory.chat_log import messages
     rows = []
     for sid in meta.get("channels") or []:
-        for r in memory._read(memory._path(sid)):
-            at = r.get("ts") or ""
-            if at <= since:
+        for role, at, text in messages(sid):
+            if not at or not _after(at, since):
                 continue
-            for line in (r.get("user") or "").split("\n"):
-                if line.strip():
-                    rows.append({"at": at, "by": _speaker(line), "text": line.strip(), "side": 0})
-            if r.get("reply") and r["reply"] != HEARD_REPLY:
-                rows.append({"at": at, "by": "GAIA", "text": "GAIA: " + r["reply"].strip(), "side": 1})
+            if role == "assistant":
+                rows.append({"at": at, "by": "GAIA", "text": "GAIA: " + text, "side": 1})
+            else:
+                rows.append({"at": at, "by": _speaker(text), "text": text, "side": 0})
     rows.sort(key=lambda r: (r["at"], r["side"]))
     if len(rows) > MAX_MESSAGES:
         # Cut at an exchange boundary: the next pass starts after the last kept.
@@ -88,7 +99,10 @@ def parse(text: str, msgs: List[dict]) -> List[dict]:
         msg = by_n.get(n)
         if not msg or len(_norm(quote)) < 8 or _norm(quote) not in _norm(msg["text"]):
             continue
-        if kind == "decided" and (msg["by"] == "GAIA" or not _DECIDES.search(msg["text"])):
+        # The deciding words must be in what was quoted, not merely in the
+        # message: "we haven't settled on what to call those" isn't a
+        # decision about the region the same message liked (2026-12-08).
+        if kind == "decided" and (msg["by"] == "GAIA" or not _DECIDES.search(quote) or _NOT.search(quote)):
             kind = "idea"
         out.append({"kind": kind, "text": said.strip(), "by": msg["by"], "quote": quote, "at": msg["at"]})
     return out
