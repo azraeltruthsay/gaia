@@ -16,12 +16,13 @@ def proj(tmp_path, monkeypatch):
     d = tmp_path / "projects" / "game"
     d.mkdir(parents=True)
     (d / "project.json").write_text(json.dumps({"title": "G", "channels": [SID]}))
-    from gaia_common.utils.conversation_memory import HEARD_REPLY, ConversationMemory
-    m = ConversationMemory()
-    m.record_exchange(SID, "Sam: what if the factory ran on alchemy instead of mining?", HEARD_REPLY,
-                      ts="2026-12-08T21:00:00+00:00")
-    m.record_exchange(SID, "Lee: ok we're using Godot for sure", "Great, Godot it is. Let's go with 3D too.",
-                      ts="2026-12-08T21:01:00+00:00")
+    monkeypatch.setenv("LOGS_DIR", str(tmp_path / "logs"))
+    (tmp_path / "logs" / "chat_history").mkdir(parents=True)
+    (tmp_path / "logs" / "chat_history" / f"{SID}.md").write_text(
+        f"# Session History: {SID}\n\n"
+        "### USER (2026-12-08 21:00:00 UTC)\n\nSam: what if the factory ran on alchemy instead of mining?\n\n---\n\n"
+        "### USER (2026-12-08 21:01:00 UTC)\n\nLee: ok we're using Godot for sure. We haven't settled the name.\n\n---\n\n"
+        "### ASSISTANT (2026-12-08 21:01:05 UTC)\n\nGreat, Godot it is. Let's go with 3D too.\n\n---\n\n")
     return "game"
 
 
@@ -35,11 +36,13 @@ def test_kept_only_when_quoted_and_decisions_only_from_people(proj):
     out = ("IDEA | 1 | the factory ran on alchemy | An alchemy factory\n"
            "IDEA | 1 | words nobody said here | Invented\n"
            "DECIDED | 2 | we're using Godot for sure | Godot is the engine\n"
+           "DECIDED | 2 | We haven't settled the name | The name\n"
            "DECIDED | 3 | Let's go with 3D too | 3D\n"
            "QUESTION | 9 | anything at all | Out of range")
     items = N.parse(out, msgs)
     assert [(i["kind"], i["text"], i["by"]) for i in items] == [
-        ("idea", "An alchemy factory", "Sam"), ("decided", "Godot is the engine", "Lee"), ("idea", "3D", "GAIA")]
+        ("idea", "An alchemy factory", "Sam"), ("decided", "Godot is the engine", "Lee"),
+        ("idea", "The name", "Lee"), ("idea", "3D", "GAIA")]
 
 
 def test_run_keeps_items_and_moves_on(proj):
