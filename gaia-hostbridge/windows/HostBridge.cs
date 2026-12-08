@@ -318,7 +318,7 @@ namespace GaiaHostBridge
     class Helper : Form
     {
         public const string Version = "0.1.0";
-        public bool Drill;
+        public bool Drill, SleepNow;
         readonly Config cfg; readonly Bridge bridge;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -363,11 +363,13 @@ namespace GaiaHostBridge
             Hide();
             Log.W("gaia-hostbridge {0} up{5}; url={1} sleep_mode={2} vmwp_threshold={3} MB dry_run={4}",
                   Version, cfg.Url, sleepMode, cfg.VmwpThresholdMb, cfg.DryRun, Drill ? " (DRILL)" : "");
-            if (Drill)
+            if (Drill || SleepNow)
             {
-                // Full graceful path with dry_run forced: real sleep notice, real wait, real vmwp check, no suspend.
-                cfg.DryRun = true;
-                Thread t = new Thread(delegate () { GracefulSleep("drill", false); BeginInvoke((MethodInvoker)delegate { Close(); }); });
+                // drill: full graceful path with dry_run forced (no suspend).
+                // sleepnow: the tray's "Sleep now (GAIA-safe)", from the command line.
+                if (Drill) cfg.DryRun = true;
+                string why = Drill ? "drill" : "cli: sleep now";
+                Thread t = new Thread(delegate () { GracefulSleep(why, false); BeginInvoke((MethodInvoker)delegate { Close(); }); });
                 t.IsBackground = true; t.Start();
                 return;
             }
@@ -685,10 +687,10 @@ namespace GaiaHostBridge
             }
 
             // `drill`: one dry-run graceful sleep, then exit (runs beside the resident helper).
-            if (args.Length > 0 && args[0] == "drill")
+            if (args.Length > 0 && (args[0] == "drill" || args[0] == "sleepnow"))
             {
                 Application.EnableVisualStyles();
-                Helper h = new Helper(cfg); h.Drill = true;
+                Helper h = new Helper(cfg); h.Drill = args[0] == "drill"; h.SleepNow = args[0] == "sleepnow";
                 Application.Run(h);
                 return 0;
             }
