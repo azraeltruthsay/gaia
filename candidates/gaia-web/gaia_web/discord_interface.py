@@ -304,10 +304,8 @@ class DiscordInterface:
                         f"is_ambient={is_ambient}, content={message.content[:50]}")
 
             if should_respond or is_ambient:
-                content = message.content
-                for mention in message.mentions:
-                    content = content.replace(f"<@{mention.id}>", "").replace(f"<@!{mention.id}>", "")
-                content = content.strip()
+                from gaia_web.mentions import resolve_mentions
+                content = resolve_mentions(message.content, message.mentions, bot.user.id).strip()
 
                 # Process file attachments (PDF, txt, md, images, etc.)
                 attachments = []
@@ -1006,9 +1004,8 @@ class DiscordInterface:
         if message is None:
             logger.info("Discord: missed message picked but not found in channel %s", channel_id)
             return
-        content = message.content
-        for mention in message.mentions:
-            content = content.replace(f"<@{mention.id}>", "").replace(f"<@!{mention.id}>", "")
+        from gaia_web.mentions import resolve_mentions
+        content = resolve_mentions(message.content, message.mentions, bot.user.id)
         logger.info("Discord: answering a missed message from %s", message.author.display_name)
         self._note_activity(channel_id, +1)
         try:
@@ -1293,7 +1290,8 @@ async def find_missed_message(channel, me, text: str, within: int = 40):
     async for msg in channel.history(limit=within):
         if msg.author.id == me.id:
             return None
-        have = _plain(msg.content)
+        from gaia_web.mentions import resolve_mentions
+        have = _plain(resolve_mentions(msg.content, getattr(msg, "mentions", None), me.id))
         if have and (have == want or want.startswith(have) or have.startswith(want)):
             return msg
     return None

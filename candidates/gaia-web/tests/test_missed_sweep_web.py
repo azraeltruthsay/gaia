@@ -38,3 +38,9 @@ def test_gif_note_and_mentions_ignored():
 def test_not_past_her_own_message():
     ch = _Chan([_m(1, "Got it."), _m(2, "Try this")])
     assert asyncio.run(find_missed_message(ch, ME, "Try this")) is None
+
+
+def test_mention_of_someone_else_matches_her_history():
+    m = NS(author=NS(id=2), content="<@1> what does <@3> like?",
+           mentions=[NS(id=1, display_name="GAIA"), NS(id=3, display_name="Sam")])
+    assert asyncio.run(find_missed_message(_Chan([m]), ME, "what does @Sam like?")) is m
