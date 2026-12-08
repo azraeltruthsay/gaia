@@ -430,6 +430,11 @@ def conversation_recall_text(packet) -> Optional[str]:
     return None
 
 
+def packet_session_id(packet) -> str:
+    hdr = getattr(packet, "header", None)
+    return str(getattr(hdr, "session_id", None) or getattr(packet, "session_id", "") or "")
+
+
 def project_block_for(session_id: str) -> str:
     """The project record for a project channel ("" elsewhere, or on error)."""
     try:
@@ -1502,7 +1507,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 # prompt instead.
                 _intent = getattr(getattr(packet, 'intent', None), 'user_intent', '') or ''
                 if (isinstance(output, dict) and output.get('found') is False
-                        and _intent in GENERATIVE_INTENTS):
+                        and (_intent in GENERATIVE_INTENTS or project_block_for(packet_session_id(packet)))):
                     logger.info("PromptBuilder: routed %s found nothing for generative intent '%s' — full prompt",
                                 tool_name, _intent)
                     break
@@ -1526,6 +1531,15 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             _routed_answer = (ABOUT_ASKER_LABEL, _about)
     if not _routed_answer:
         _recall_text = conversation_recall_text(packet)
+        # l474: in a project's channel, a search of the record that found
+        # nothing isn't the answer to an idea; the full prompt (with the
+        # project record and the conversation) is. "Nothing about <topic>."
+        # as her whole prompt came out as "The recall yielded no relevant
+        # past discussion on this topic." (#gamedev, 2026-12-08).
+        if (_recall_text is not None and _recall_text.startswith("Nothing")
+                and project_block_for(packet_session_id(packet))):
+            logger.info("PromptBuilder: empty recall in a project channel; full prompt (l474)")
+            _recall_text = None
         if _recall_text is not None:
             # 6qzb: the record was searched for this turn, so it is answered
             # like a tool that already ran. As a grounding block ahead of the
@@ -2749,7 +2763,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         final_prompt.append(session_rag_prompt)     # Tier 1.5
     # 2fmh: in a project's channel, its record (decided / open / ideas) on
     # every turn, casual ones too: a decision from hours ago is still decided.
-    _project = project_block_for(_safe_session_id(packet))
+    _project = project_block_for(packet_session_id(packet))
     if _project:
         final_prompt.append({"role": "system", "content": _project})
 

@@ -111,6 +111,34 @@ def _cfg_float(key: str, default: float) -> float:
         return default
 
 
+# l474: a report of her own lookup, opening a reply or a sentence ("The
+# recall yielded no relevant past discussion on this topic.", "Palace has no
+# stored material on that topic. But I can think on it: ...", "No recent web
+# results — let me think.", "The search confirmed it: ..."), #gamedev
+# 2026-12-08. Only the report is cut; what follows it stays.
+_LOOKUP_SUBJECT = (r"(?:the |my |a )?(?:recall|search(?:es)?|lookup|look-up|web search|palace(?: recall)?|"
+                   r"memory search)")
+_LOOKUP_REPORT = re.compile(
+    r"(?:(?<=^)|(?<=[.!?]\s))\s*(?:"
+    + _LOOKUP_SUBJECT + r"\s+(?:confirmed it|came back (?:empty|with nothing)|"
+    r"(?:yielded|returned|found|turned up|has|had|shows?|showed) (?:no|nothing)[^.:\u2014!?]*)"
+    r"|no (?:recent |relevant )?(?:web )?results(?: (?:found|came back))?"
+    r")\s*(?:[.:!\u2014]+|\s-+)\s*"
+    r"(?:(?:but |so )?(?:let me|I can|I'll) think(?: (?:on|about) it)?(?: for a moment)?\s*[.:,!\u2014-]+\s*)?",
+    re.I)
+
+
+def strip_lookup_narration(text: str) -> Tuple[str, int]:
+    """Cut reports of her own lookups; (text, how many were cut)."""
+    out, n = _LOOKUP_REPORT.subn("", text or "")
+    if not n:
+        return text, 0
+    out = re.sub(r"(^|(?<=[.!?]\s))([a-z])", lambda m: m.group(1) + m.group(2).upper(), out.strip())
+    if len(out) < 12:
+        return text, 0
+    return out, n
+
+
 def _split_sentences(text: str) -> List[str]:
     """Lightweight sentence split that preserves delimiters and whitespace runs."""
     parts = re.split(r"(?<=[.!?])\s+", text.strip())
@@ -133,6 +161,11 @@ def filter_voiced(text: str, measure_only: bool = None) -> Tuple[str, Dict]:
     debug: Dict = {"dropped": [], "kept": 0, "measure_only": measure_only}
     if not text or not text.strip():
         return text, debug
+    stripped, cut = strip_lookup_narration(text)
+    if cut:
+        debug["lookup_reports_cut"] = cut
+        if not measure_only:
+            text = stripped
 
     sentences = _split_sentences(text)
     if len(sentences) <= 1 and not _matches_tell(text):

@@ -184,6 +184,14 @@ def campaign_lookup(packet, user_input: str, session_id: str):
     return False, change, entries
 
 
+def in_project_channel(session_id: str) -> bool:
+    try:
+        from gaia_common.utils.project_record import project_for_session
+        return bool(project_for_session(session_id or ""))
+    except Exception:
+        return False
+
+
 def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp) -> Optional[str]:
     """Why the routing loop doesn't run this turn, or None."""
     if routed.campaign_pre_executed:
@@ -331,6 +339,13 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
     decide = False
     if not (change or agent._should_use_tool_routing(plan, user_input)):
         # aidw.1: no keyword fired; her selector decides whether this turn needs a lookup.
+        # l474: not in a project's channel. There most messages are ideas, and
+        # her selector looked them up: "It sounds like we are aiming at
+        # Generation Ship" got a list of games by that name (#gamedev,
+        # 2026-12-08). Asking her to look something up still routes.
+        if in_project_channel(session_id):
+            logger.info("Tool routing: project channel, no selector (l474)")
+            return routed
         decide = bool(agent._decide_every_turn(
             plan, user_input, intent_reading.minds if intent_reading is not None else None))
         if not decide:
