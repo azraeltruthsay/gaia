@@ -588,8 +588,10 @@ class SleepTaskScheduler:
         self._wake_event.clear()
         start = time.monotonic()
         try:
+            from gaia_core.models.vllm_remote_model import no_wake
             from gaia_core.utils.generation_stream_logger import generation_source
-            with generation_source(f"sleep:{task.task_id}"):
+            # A sleep task never wakes her (gi-2d8e35).
+            with generation_source(f"sleep:{task.task_id}"), no_wake():
                 task.handler()
             elapsed = time.monotonic() - start
             task.last_run = datetime.now(timezone.utc)
