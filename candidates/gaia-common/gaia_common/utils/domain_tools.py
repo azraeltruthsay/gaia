@@ -227,7 +227,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
 
     # ── Samvega: her ledger of mistakes (aidw.5) ───────────────────────
     "samvega": {
-        "description": "Your ledger of mistakes: findings where something you said didn't hold up against the evidence — list them, show one, add a note, or move its status (investigating, fixed, dismissed)",
+        "description": "Your ledger of mistakes: findings where something you said didn't hold up against the evidence — list them (status=ready: what to work on next; status=patterns: repeats grouped, with counts), show one, add a note, or move its status (investigating, fixed, dismissed)",
         "actions": {
             "list": {"params": {"status": "string?", "limit": "integer?"}, "maps_to": "samvega_list"},
             "show": {"params": {"id": "string"}, "maps_to": "samvega_show"},

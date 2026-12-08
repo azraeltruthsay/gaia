@@ -99,11 +99,27 @@ def save_samvega_artifact(artifact: SamvegaArtifact) -> Optional[Path]:
     try:
         if not _ensure_dir(SAMVEGA_DIR):
             return None
-        fname = f"samvega_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S%f')}.json"
-        out_path = SAMVEGA_DIR / fname
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(artifact.to_dict(), f, indent=2)  # type: ignore[attr-defined]
-        logger.info("Samvega artifact saved: %s (weight=%.2f)", fname, artifact.weight)
+        data = artifact.to_dict()  # type: ignore[attr-defined]
+        # gjuh.10: the prose auditors' findings are noted, and a repeat is
+        # counted on the finding already there rather than written again.
+        merged = None
+        try:
+            from gaia_common.utils import samvega_ledger as ledger
+            if data.get("trigger") in ledger.PROSE_TRIGGERS:
+                merged = ledger.merge_repeat(data)
+                if merged is None:
+                    data.update(ledger.prose_fields(data))
+        except Exception:
+            logger.debug("Samvega: repeat check failed", exc_info=True)
+        if merged is not None:
+            out_path = merged
+            logger.info("Samvega artifact repeated: counted on %s (weight=%.2f)", merged.name, artifact.weight)
+        else:
+            fname = f"samvega_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S%f')}.json"
+            out_path = SAMVEGA_DIR / fname
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            logger.info("Samvega artifact saved: %s (weight=%.2f)", fname, artifact.weight)
         # Affect integration (audit finding #2): the coherence drive is the slow-
         # decaying *felt residue* of Samvega. Every saved artifact nudges it,
         # weighted by the (severity-folded) artifact weight. This is the single
