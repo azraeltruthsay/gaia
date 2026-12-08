@@ -18,7 +18,7 @@ from typing import Callable, Dict, List, Optional
 logger = logging.getLogger("GAIA.ProjectNotes")
 
 MAX_MESSAGES = 12
-_LINE = re.compile(r"^\s*(?:[-*]\s*)?(IDEA|QUESTION|DECIDED)\s*\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$", re.I)
+_LINE = re.compile(r"^\s*(?:[-*]\s*)?(IDEA|QUESTION|DECIDED|DROPPED|ANSWERED)\s*\|\s*(\d+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$", re.I)
 _SPEAKER = re.compile(r"^([^:\n]{1,40}):\s+")
 _DECIDES = re.compile(r"\b(decid|we'?ll (use|go|do|make)|let'?s (go|use|do|make|stick)|we'?re (using|going)|"
                       r"agreed|settled|final answer|for sure|definitely)", re.I)
@@ -33,6 +33,8 @@ List what these messages add to the record, one line each:
 IDEA | <message number> | <exact words from that message> | <the idea, in one short line>
 QUESTION | <message number> | <exact words from that message> | <the open question, in one short line>
 DECIDED | <message number> | <exact words from that message> | <what was settled, in one short line>
+DROPPED | <message number> | <exact words from that message> | <the [id] of the idea or question they set aside>
+ANSWERED | <message number> | <exact words from that message> | <the [id] of the question it answers>
 
 In a brainstorm most messages hold an idea or a question: list every one, several from one message if it has several. A QUESTION line is the question itself, as a question. DECIDED only when someone settles something. Skip greetings, thanks and plain agreement. Write NONE if nothing is new."""
 
@@ -104,6 +106,12 @@ def parse(text: str, msgs: List[dict]) -> List[dict]:
         # decision about the region the same message liked (2026-12-08).
         if kind == "decided" and (msg["by"] == "GAIA" or not _DECIDES.search(quote) or _NOT.search(quote)):
             kind = "idea"
+        if kind in ("dropped", "answered"):
+            # Only a person sets an item aside or answers it, and it must name one.
+            ref = re.search(r"\bp\d+\b", said)
+            if msg["by"] == "GAIA" or not ref:
+                continue
+            said = ref.group(0)
         out.append({"kind": kind, "text": said.strip(), "by": msg["by"], "quote": quote, "at": msg["at"]})
     return out
 
@@ -118,7 +126,7 @@ def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str]) ->
     msgs = new_messages(name, meta, state.get("since", ""))
     if not msgs:
         return {"project": name, "messages": 0, "added": 0}
-    record = project_record.block(name) or "(nothing yet)"
+    record = project_record.block(name, with_ids=True, every_idea=True) or "(nothing yet)"
     numbered = "\n".join(f"{m['n']}. {m['text'][:1200]}" for m in msgs)
     out = generate([{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": f"{record}\n\nNew messages:\n{numbered}\n\n{INSTRUCTION}"}])
@@ -126,7 +134,11 @@ def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str]) ->
         return {"project": name, "messages": len(msgs), "added": 0, "error": "no answer"}
     added = 0
     for it in parse(out, msgs):
-        if project_record.add(name, it["kind"], it["text"], by=it["by"], quote=it["quote"], at=it["at"]):
+        if it["kind"] in ("dropped", "answered"):
+            status = "dropped" if it["kind"] == "dropped" else "answered"
+            if project_record.set_status(name, it["text"], status, note=f'{it["by"]}: "{it["quote"]}"'):
+                added += 1
+        elif project_record.add(name, it["kind"], it["text"], by=it["by"], quote=it["quote"], at=it["at"]):
             added += 1
     state["since"] = msgs[-1]["at"]
     _state_path(name).parent.mkdir(parents=True, exist_ok=True)

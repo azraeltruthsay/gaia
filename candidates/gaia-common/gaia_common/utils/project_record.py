@@ -110,6 +110,12 @@ def add(name: str, kind: str, text: str, by: str = "", quote: str = "", at: str 
                     it.setdefault("also_by", []).append(by)
                 _write(path, rec)
                 return it
+        if kind == "decided":
+            # What it settles is no longer open.
+            for it in its:
+                if (it.get("kind") in ("idea", "question") and it.get("status") == "open"
+                        and _similar(it.get("text", ""), text)):
+                    it["status"], it["note"] = "answered", f"decided: {text[:200]}"
         item = {"id": f"p{len(its) + 1}", "kind": kind, "text": text[:300], "by": by[:60],
                 "quote": quote[:400], "at": at or _now(), "status": "open", "count": 1}
         its.append(item)
@@ -133,8 +139,9 @@ def set_status(name: str, item_id: str, status: str, note: str = "") -> bool:
     return False
 
 
-def block(name: str) -> str:
-    """The record as declarative lines for her prompt ("" if nothing)."""
+def block(name: str, with_ids: bool = False, every_idea: bool = False) -> str:
+    """The record as declarative lines for her prompt ("" if nothing). With
+    ids and every idea for the notes pass, which can drop or answer them."""
     meta = projects().get(name) or {}
     its = [i for i in items(name) if i.get("status") != "dropped"]
     decided = [i for i in its if i["kind"] == "decided"]
@@ -145,7 +152,7 @@ def block(name: str) -> str:
 
     def who(i):
         names = [n for n in [i.get("by")] + list(i.get("also_by") or []) if n]
-        return f" ({', '.join(names)})" if names else ""
+        return (f" ({', '.join(names)})" if names else "") + (f" [{i['id']}]" if with_ids else "")
 
     lines = [f"[Project: {meta.get('title') or name}]"]
     if meta.get("about"):
@@ -158,9 +165,10 @@ def block(name: str) -> str:
         lines += [f"- {i['text']}{who(i)}" for i in questions[-_SHOW_QUESTIONS:]]
     if ideas:
         # The most raised first, then the newest.
+        limit = len(ideas) if every_idea else _SHOW_IDEAS
         shown = sorted(ideas, key=lambda i: (i.get("count") or 1, i.get("at") or ""), reverse=True)
-        shown = sorted(shown[:_SHOW_IDEAS], key=lambda i: i.get("at") or "")
+        shown = sorted(shown[:limit], key=lambda i: i.get("at") or "")
         lines.append(f"Ideas on the table ({len(ideas)}; the most raised shown):"
-                     if len(ideas) > _SHOW_IDEAS else "Ideas on the table:")
+                     if len(ideas) > limit else "Ideas on the table:")
         lines += [f"- {i['text']}{who(i)}" for i in shown]
     return "\n".join(lines)
