@@ -20,6 +20,16 @@ Who sets what:
 The artifact files stay where they are (/knowledge/samvega/samvega_*.json)
 and the fields are additive, so the sleep-cycle introspection and KV fold,
 which read and rewrite whole files, keep working.
+
+gjuh.10 adds what beads do with repeats:
+  - the auditors that write prose of their own (confidence_mismatch,
+    consistency_violation, user_correction) write "noted", and a repeat of
+    a finding from the last two weeks (same trigger, same opening words) is
+    counted on the one already there instead of written again;
+  - patterns(): findings grouped by that signature, with counts, across the
+    archive too (the parent view); samvega(list, status=patterns);
+  - ready(): active findings not waiting on an open issue, heaviest first;
+    samvega(list, status=ready).
 """
 from __future__ import annotations
 
@@ -28,7 +38,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -117,6 +127,9 @@ def summary(p: Path, d: dict, full: bool = False) -> dict:
     }
     if d.get("issue_id"):
         out["issue_id"] = d["issue_id"]
+    if count_of(d) > 1:
+        out["count"] = count_of(d)
+        out["last_seen"] = (d.get("last_seen") or "")[:16].replace("T", " ")
     if full:
         out.update({
             "you_said": (d.get("original_output_summary") or "")[:800],
@@ -201,6 +214,10 @@ def stamp(path, fields: dict) -> bool:
 def list_findings(status: str = "active", limit: int = 10, include_archive: bool = False) -> dict:
     """Findings by status ("active" = open/amended/investigating; "all"),
     newest first, with counts of every status."""
+    if status == "ready":
+        return ready(limit)
+    if status in ("patterns", "pattern"):
+        return patterns(limit=limit)
     want = ACTIVE if status in ("", "active") else None if status == "all" else (status,)
     counts: Dict[str, int] = {}
     rows = []
@@ -235,6 +252,139 @@ def note(ref: str, text: str, by: str = "GAIA") -> dict:
     d.setdefault("history", []).append({"at": _now(), "status": _status_of(d), "by": by, "note": text[:1000]})
     _write(p, d)
     return {"ok": True, "id": short_id(p.stem), "status": _status_of(d)}
+
+
+# ── Repeats and patterns (gjuh.10) ──────────────────────────────────────
+# Auditors that write their own prose; cross_tier_audit's findings are
+# quoted sentences in context ("Three."), never merged.
+PROSE_TRIGGERS = ("confidence_mismatch", "consistency_violation", "user_correction")
+MERGE_WINDOW_DAYS = 14
+_MERGE_INTO = ("open", "amended", "investigating", "noted", "legacy", "dismissed")
+_SIG_WORDS = 12
+_MAX_OCCURRENCES = 50
+
+
+def signature(d: dict) -> str:
+    """trigger + the first words of what it says went wrong (or her claim),
+    lowercased, punctuation and quote styles dropped."""
+    text = (d.get("what_went_wrong") or d.get("claim") or "").lower().replace("\u2019", "'")
+    words = re.sub(r"[^a-z0-9 ]+", " ", text).split()[:_SIG_WORDS]
+    return f"{d.get('trigger') or ''}|{' '.join(words)}"
+
+
+def count_of(d: dict) -> int:
+    try:
+        return max(1, int(d.get("count") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _stem_day(stem: str) -> str:
+    m = re.match(r"samvega_(\d{8})", stem)
+    return m.group(1) if m else ""
+
+
+def merge_repeat(d: dict, now: Optional[datetime] = None) -> Optional[Path]:
+    """If d repeats a finding from the last MERGE_WINDOW_DAYS (same
+    signature, not fixed/verified: a repeat after a fix is news), count it
+    there and return that path; None to write d as new. Prose triggers only."""
+    if d.get("trigger") not in PROSE_TRIGGERS:
+        return None
+    sig = signature(d)
+    if sig.endswith("|"):
+        return None
+    now = now or datetime.now(timezone.utc)
+    floor = (now - timedelta(days=MERGE_WINDOW_DAYS)).strftime("%Y%m%d")
+    for p in _files():
+        day = _stem_day(p.stem)
+        if day and day < floor:
+            break  # newest first
+        old = _load(p)
+        if not old or _status_of(old) not in _MERGE_INTO or signature(old) != sig:
+            continue
+        occ = list(old.get("occurrences") or [])
+        occ.append({"at": d.get("timestamp") or _now(), "session_id": d.get("session_id", ""),
+                    "weight": d.get("weight", 0)})
+        old["occurrences"] = occ[-_MAX_OCCURRENCES:]
+        old["count"] = count_of(old) + 1
+        old["last_seen"] = d.get("timestamp") or _now()
+        try:
+            old["weight"] = max(float(old.get("weight") or 0), float(d.get("weight") or 0))
+        except (TypeError, ValueError):
+            pass
+        _write(p, old)
+        return p
+    return None
+
+
+def prose_fields(d: dict) -> dict:
+    """Ledger fields for a new prose-auditor finding: noted (nothing checked
+    it against a source), with its signature and a count of one."""
+    return {"status": "noted", "issue_id": "", "count": 1, "signature": signature(d),
+            "history": [{"at": _now(), "status": "noted", "by": "audit",
+                         "note": "the auditor's own reading; not checked against a source"}]}
+
+
+def patterns(min_count: int = 2, limit: int = 20, include_archive: bool = True) -> dict:
+    """Findings grouped by signature, biggest first: the parent view."""
+    groups: Dict[str, dict] = {}
+    for p in _files(include_archive):
+        d = _load(p)
+        if d is None:
+            continue
+        sig = d.get("signature") or signature(d)
+        if sig.endswith("|"):
+            continue
+        g = groups.setdefault(sig, {"trigger": d.get("trigger") or "", "count": 0, "findings": 0,
+                                    "statuses": {}, "first": "", "last": "", "ids": [],
+                                    "says": (d.get("what_went_wrong") or d.get("claim") or "")[:200]})
+        n = count_of(d)
+        g["count"] += n
+        g["findings"] += 1
+        st = _status_of(d) + (" (archived)" if p.parent.name == "archive" else "")
+        g["statuses"][st] = g["statuses"].get(st, 0) + 1
+        ts = (d.get("timestamp") or "")[:10]
+        last = (d.get("last_seen") or d.get("timestamp") or "")[:10]
+        g["first"] = min(g["first"] or ts, ts) if ts else g["first"]
+        g["last"] = max(g["last"], last)
+        if len(g["ids"]) < 5:
+            g["ids"].append(short_id(p.stem))
+    rows = sorted((dict(g, signature=k) for k, g in groups.items() if g["count"] >= min_count),
+                  key=lambda g: (-g["count"], g["last"]))
+    return {"ok": True, "patterns": rows[:limit], "total_patterns": len(rows),
+            "summary": f"{len(rows)} patterns seen at least {min_count} times; "
+                       f"the largest: {rows[0]['count']}x." if rows else "No repeated findings."}
+
+
+def _waiting_on_issue(d: dict, issues: Optional[Dict[str, dict]]) -> bool:
+    iid = d.get("issue_id")
+    if not iid or issues is None:
+        return False
+    issue = issues.get(iid)
+    return bool(issue) and str(issue.get("status") or "open") not in ("closed", "resolved", "fixed", "done")
+
+
+def ready(limit: int = 10) -> dict:
+    """Active findings not waiting on an open issue, heaviest first
+    (weight x how often it happened)."""
+    try:
+        from gaia_common.utils import issue_ledger
+        issues = issue_ledger.issues()
+    except Exception:  # noqa: BLE001 - no issue ledger: nothing is waiting
+        issues = None
+    rows, waiting = [], 0
+    for p in _files():
+        d = _load(p)
+        if d is None or _status_of(d) not in ACTIVE:
+            continue
+        if _waiting_on_issue(d, issues):
+            waiting += 1
+            continue
+        rows.append((float(d.get("weight") or 0) * count_of(d), p, d))
+    rows.sort(key=lambda r: -r[0])
+    out = [dict(summary(p, d), count=count_of(d)) for _, p, d in rows[:limit]]
+    return {"ok": True, "status": "ready", "findings": out,
+            "summary": f"{len(rows)} ready; {waiting} waiting on an open issue."}
 
 
 def set_status(ref: str, status: str, reason: str = "", by: str = "GAIA",
