@@ -69,6 +69,9 @@ CORRECTED_REPLY = "(they corrected this reply, so it isn't worth repeating)"
 # A reply marked by hand or by a check: it said something nothing backed, so it
 # is held back like a corrected one ("I do recall that conversation now", said
 # after the palace refused the lookup; recalled the next day as her memory).
+# Messages in a channel she follows that she heard and didn't answer (the
+# brainstorm on #gamedev, 2026-12-08: 35 of 65 messages were never kept).
+HEARD_REPLY = "(I heard this and didn't reply)"
 HELD_BACK_REPLY = "(this reply said something nothing backed, so it isn't worth repeating)"
 _CHANNELS = (("discord_dm_", "Discord DM"), ("discord_channel_", "Discord channel"),
              ("web_", "web chat"), ("voice_", "voice chat"))

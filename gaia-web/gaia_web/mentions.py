@@ -54,14 +54,28 @@ def mention_names(text: str, names: Dict[str, str], skip_ids: Optional[Iterable[
     return text
 
 
-def resolve_mentions(content: str, mentions: Iterable, bot_id) -> str:
+def registry_name(account_id) -> str:
+    """The name she knows a Discord account's person by ("" if none)."""
+    try:
+        from gaia_common.utils.people import person_for_discord
+        person = person_for_discord(str(account_id))
+        return (person or {}).get("names", [""])[0] if person and person.get("names") else ""
+    except Exception:  # noqa: BLE001 - no registry: fall back to the display name
+        return ""
+
+
+def resolve_mentions(content: str, mentions: Iterable, bot_id, name_for=registry_name) -> str:
     """Incoming text: drop the mention that addresses her; any other person's
-    mention becomes @their name. Stripping them all left a gap where a person
-    was named, so she couldn't tell who a question was about (2026-12-08)."""
+    mention becomes @their name: the one she knows them by (the speaker
+    labels use it too), else their Discord display name. Stripping them all
+    left a gap where a person was named; a display name she didn't know
+    ("@<server nickname>" for the person she knows as someone else) made
+    her answer questions meant for them as if they were hers (2026-12-08)."""
     for m in mentions or []:
         mid = getattr(m, "id", None)
         if mid is None:
             continue
-        name = "" if mid == bot_id else "@" + (getattr(m, "display_name", "") or getattr(m, "name", "") or "someone")
+        known = "" if mid == bot_id or name_for is None else name_for(mid)
+        name = "" if mid == bot_id else "@" + (known or getattr(m, "display_name", "") or getattr(m, "name", "") or "someone")
         content = content.replace(f"<@{mid}>", name).replace(f"<@!{mid}>", name)
     return content

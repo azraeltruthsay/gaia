@@ -121,10 +121,18 @@ class SessionHistoryIndexer:
             logger.warning(f"Embedding failed: {e}")
             return None
 
+    # The index keeps the whole conversation (it used to be wiped every 20
+    # messages, at each archive): an idea from hours or weeks ago still comes
+    # back by relevance. Oldest exchanges past the cap drop off.
+    MAX_TURNS = 1000
+
     def index_turn(self, turn_idx: int, user_msg: str, assistant_msg: str):
-        """Embed a completed user-assistant pair. Called after assistant response."""
-        # Skip if already indexed
-        if any(t["idx"] == turn_idx for t in self.turns):
+        """Embed a completed exchange. Called after her reply (or for messages
+        she heard and didn't answer). turn_idx is kept for reference only:
+        history positions restart when the session is trimmed, so the same
+        exchange is recognised by its text instead."""
+        if any(t["user"] == user_msg[:2000] and t["assistant"] == assistant_msg[:2000]
+               for t in self.turns[-50:]):
             return
 
         combined = f"User: {user_msg[:1000]}\nAssistant: {assistant_msg[:500]}"
@@ -139,6 +147,11 @@ class SessionHistoryIndexer:
             "timestamp": datetime.now(timezone.utc).isoformat()
         })
         self.turn_embeddings.append(embedding)
+        over = len(self.turns) - self.MAX_TURNS
+        if over > 0:
+            del self.turns[:over]
+            del self.turn_embeddings[:over]
+            self._last_topic_turn_idx = max(-1, self._last_topic_turn_idx - over)
 
         self._maybe_generate_topic_summary()
         self._save()
@@ -255,6 +268,16 @@ class SessionHistoryIndexer:
         })
         self.topic_embeddings.append(embedding)
         self._last_topic_turn_idx = unsummarized_start + _TOPIC_INTERVAL - 1
+
+    def snapshot(self):
+        """Save a dated copy of the index; the index itself carries on."""
+        if not self.turns and not self.topics:
+            return
+        path = os.path.join(self.persist_dir, "archive", f"{self.session_id}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.json")
+        try:
+            self._save_to(path)
+        except Exception as e:
+            logger.warning(f"Failed to snapshot session vector index: {e}")
 
     def archive_and_reset(self):
         """Move current index to archive and start fresh. Called before history clear."""

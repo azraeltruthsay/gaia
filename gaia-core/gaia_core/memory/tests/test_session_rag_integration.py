@@ -307,8 +307,8 @@ class TestArchiveFlowIntegration:
             # Now trigger archive explicitly
             sm.summarize_and_archive("archive-sess")
 
-            # Vector index should be cleared after archive
-            assert len(indexer.turns) == 0
+            # The index carries on across the trim (it used to be wiped)
+            assert len(indexer.turns) == 10
 
             # Archive file should exist
             archive_dir = os.path.join(persist_dir, "archive")

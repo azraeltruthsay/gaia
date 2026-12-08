@@ -146,11 +146,12 @@ class TestTurnIndexing:
         assert len(indexer.turns) == 5
         assert len(indexer.turn_embeddings) == 5
 
-    def test_duplicate_turn_idx_is_skipped(self, indexer):
+    def test_duplicate_exchange_is_skipped(self, indexer):
+        # Recognised by text: history positions restart after a trim.
         indexer.index_turn(0, "First", "Response")
-        indexer.index_turn(0, "Duplicate", "Should be skipped")
-        assert len(indexer.turns) == 1
-        assert indexer.turns[0]["user"] == "First"
+        indexer.index_turn(3, "First", "Response")
+        indexer.index_turn(0, "Second", "Another")
+        assert [t["user"] for t in indexer.turns] == ["First", "Second"]
 
     def test_long_messages_are_truncated(self, indexer):
         long_msg = "x" * 5000
