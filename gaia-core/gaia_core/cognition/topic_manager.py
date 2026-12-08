@@ -21,7 +21,9 @@ def _load_topic_cache(path: str) -> List[Dict[str, Any]]:
         with open(path, 'r') as f:
             return json.load(f)
     except FileNotFoundError:
-        logger.warning(f"🟡 No existing topic cache found at {path}. Initializing new one.")
+        # No file is an empty cache, not a fault: nothing has added a topic
+        # yet. Logged at debug; it warned on every initiative tick (gi-5943e5).
+        logger.debug("No topic cache at %s yet: no topics", path)
         return []
     except json.JSONDecodeError as e:
         logger.error(f"❌ Failed to decode topic cache: {e}")

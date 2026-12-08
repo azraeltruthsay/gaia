@@ -245,15 +245,21 @@ def run_self_review(generate: Callable[[str, str], str], *, log_file: Path, hist
 
 def chat_generator(model_pool, roles=("prime", "core"), max_tokens: int = 700,
                    temperature: float = 0.3) -> Callable[[List[dict]], str]:
-    """Like model_generator, for a whole conversation: messages in, her reply out."""
+    """Like model_generator, for a whole conversation: messages in, her reply out.
+
+    Background work only, so it never wakes her: a mind that isn't loaded is
+    skipped and the next one answers (gi-2d8e35)."""
+    from gaia_core.models.vllm_remote_model import no_wake
+
     def _generate(messages: List[dict]) -> str:
         for role in roles:
             try:
                 llm = model_pool.get_model_for_role(role)
                 if llm is None:
                     continue
-                result = llm.create_chat_completion(messages=messages, temperature=temperature,
-                                                    max_tokens=max_tokens, stream=False)
+                with no_wake():
+                    result = llm.create_chat_completion(messages=messages, temperature=temperature,
+                                                        max_tokens=max_tokens, stream=False)
                 text = _THINK.sub("", result["choices"][0]["message"]["content"] or "").strip()
                 if text:
                     return text

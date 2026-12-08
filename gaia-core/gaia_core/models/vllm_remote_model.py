@@ -13,7 +13,9 @@ Environment:
 import logging
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Optional
 
 from gaia_core.models.turn_context import turn_ids
@@ -21,6 +23,30 @@ from gaia_core.models.turn_context import turn_ids
 import requests
 
 logger = logging.getLogger("GAIA.VLLMRemote")
+
+# Adapter names already reported missing (warned once per process).
+_MISSING_ADAPTERS_WARNED: set = set()
+
+# Background work never wakes her (gi-2d8e35): the missed-message sweep asked
+# Prime every 30 min through the night, the 503 "self-healing" posted
+# /gpu/wake, and at 22:04 PST on 2026-12-07 it moved her parked -> awake.
+_BACKGROUND = threading.local()
+
+
+@contextmanager
+def no_wake():
+    """Calls in this scope (this thread) fail fast when the model isn't
+    loaded, instead of asking the orchestrator to wake her."""
+    prev = getattr(_BACKGROUND, "on", False)
+    _BACKGROUND.on = True
+    try:
+        yield
+    finally:
+        _BACKGROUND.on = prev
+
+
+def waking_allowed() -> bool:
+    return not getattr(_BACKGROUND, "on", False)
 
 
 class VLLMRemoteModel:
@@ -483,7 +509,11 @@ class VLLMRemoteModel:
         if adapter_name not in self._loaded_adapters_remote:
             adapter_path = self._resolve_adapter_path(adapter_name)
             if adapter_path is None:
-                logger.warning(
+                # Said once per name: Core v2 has no core_thinking_v1, and
+                # the warning ran 150-500 times a day (gi-737854).
+                log = logger.debug if adapter_name in _MISSING_ADAPTERS_WARNED else logger.warning
+                _MISSING_ADAPTERS_WARNED.add(adapter_name)
+                log(
                     "VLLMRemoteModel(gaia): adapter '%s' not found under tier roots; "
                     "skipping load. Generation will use base model.",
                     adapter_name,
@@ -766,6 +796,8 @@ class VLLMRemoteModel:
             try:
                 r = self._session.post(url, json=payload, timeout=self.timeout)
                 # Retry on 503 (vLLM model-loading state), not other errors
+                if r.status_code == 503 and not waking_allowed():
+                    raise RuntimeError("model not loaded (503); background work doesn't wake her")
                 if r.status_code == 503 and attempt < self._MAX_RETRIES:
                     # 6fez: while training holds the GPU, Prime is not woken.
                     # A plain call is answered by Core on the CPU; one that needs
@@ -800,7 +832,8 @@ class VLLMRemoteModel:
                     continue
                 # Self-healing: ask orchestrator to load Prime before giving up
                 try:
-                    self._request_prime_load()
+                    if waking_allowed():
+                        self._request_prime_load()
                 except Exception as _wake_exc:
                     logger.warning("VLLMRemoteModel: prime wake request failed on final attempt: %s", _wake_exc)
                 raise RuntimeError(

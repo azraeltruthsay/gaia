@@ -51,12 +51,12 @@ STATE_PATH = Path(os.environ.get("SHARED_DIR", "/shared")) / "heartbeat" / "time
 
 def _extract_time_from_response(text: str) -> Optional[tuple]:
     """Extract hours and minutes from a time string like '3:47 PM'."""
-    match = re.search(r'(\d{1,2}):(\d{2})\s*(AM|PM)', text, re.IGNORECASE)
+    match = re.search(r'(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\b\.?', text, re.IGNORECASE)
     if not match:
         return None
     hour = int(match.group(1))
     minute = int(match.group(2))
-    ampm = match.group(3).upper()
+    ampm = match.group(3).upper() + "M"
     if ampm == "PM" and hour != 12:
         hour += 12
     elif ampm == "AM" and hour == 12:
@@ -70,12 +70,18 @@ def _get_local_time() -> tuple:
     return now.hour, now.minute
 
 
-def validate_time_response(response_text: str, max_drift: int = MAX_DRIFT_MINUTES) -> Dict[str, Any]:
+def validate_time_response(response_text: str, max_drift: int = MAX_DRIFT_MINUTES,
+                           told: Optional[datetime] = None) -> Dict[str, Any]:
     """Check if a time response matches actual time within tolerance.
+
+    ``told`` is the time written into her prompt. She can only know the time
+    she was told, so she is judged against it: compared with the clock after
+    she answered, a reply that waited behind a sleep task failed as drift
+    ("claimed 8:05, actual 8:08"). The canary records the wait separately.
 
     Returns dict with: valid, actual_time, claimed_time, drift_minutes, error
     """
-    actual_h, actual_m = _get_local_time()
+    actual_h, actual_m = (told.hour, told.minute) if told is not None else _get_local_time()
     actual_str = f"{actual_h % 12 or 12}:{actual_m:02d} {'AM' if actual_h < 12 else 'PM'}"
 
     extracted = _extract_time_from_response(response_text)
@@ -120,7 +126,9 @@ def run_time_check(endpoint: str = NANO_ENDPOINT) -> Dict[str, Any]:
     try:
         # Inject the actual clock so Nano can read it — Nano doesn't have
         # an internal clock; it relies on the prompt for time awareness.
-        _clock = local_now().strftime("%-I:%M %p %Z, %A, %B %d, %Y")
+        told = local_now()
+        _clock = told.strftime("%-I:%M %p %Z, %A, %B %d, %Y")
+        started = time.monotonic()
 
         # Ask via Nano's OpenAI-compatible chat endpoint
         payload = json.dumps({
@@ -147,7 +155,7 @@ def run_time_check(endpoint: str = NANO_ENDPOINT) -> Dict[str, Any]:
             .strip()
         )
 
-        validation = validate_time_response(response_text)
+        validation = validate_time_response(response_text, told=told)
 
         return {
             "timestamp": timestamp,
@@ -158,6 +166,7 @@ def run_time_check(endpoint: str = NANO_ENDPOINT) -> Dict[str, Any]:
             "drift_minutes": validation["drift_minutes"],
             "error": validation["error"],
             "endpoint": endpoint,
+            "elapsed_s": round(time.monotonic() - started, 1),
         }
 
     except Exception as e:
@@ -277,8 +286,9 @@ def _heartbeat_loop(interval: int, endpoint: str) -> None:
                 )
             elif result["status"] == "fail":
                 logger.warning(
-                    "Heartbeat: FAIL — claimed %s, actual %s (drift %s min)",
+                    "Heartbeat: FAIL — claimed %s, told %s (drift %s min, %ss): %r",
                     result["claimed_time"], result["actual_time"], result["drift_minutes"],
+                    result.get("elapsed_s"), (result.get("response") or "")[:120],
                 )
                 # Only a wrong time is a timing error for CodeMind: "claimed
                 # None" (no time in the reply) produced 105 identical plans to
@@ -292,7 +302,7 @@ def _heartbeat_loop(interval: int, endpoint: str) -> None:
                             file_path="gaia-core/gaia_core/utils/prompt_builder.py",
                             description=(
                                 f"Heartbeat time check failed: Nano claimed {result['claimed_time']} "
-                                f"but actual is {result['actual_time']} (drift {result['drift_minutes']}min)"
+                                f"but was told {result['actual_time']} (drift {result['drift_minutes']}min)"
                             ),
                             severity="warn",
                         )
