@@ -65,6 +65,8 @@ None found.
 
 | Variable | Code default | Compose | Candidate |
 |---|---|---|---|
+| AUDIO_GPU_SUBPROCESS | `'1'` | - | - |
+| AUDIO_GPU_WORKER_LOAD_TIMEOUT | `'300'` | - | - |
 | AUDIO_IDLE_TIMEOUT | `'300'` | - | - |
 | AUDIO_STT_PRELOAD | `'auto'` | - | - |
 | GAIA_AUDIO_PROCESSED_DIR | `'/shared/audio_queue/processed'` | - | - |

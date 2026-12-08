@@ -100,6 +100,7 @@ None found.
 |---|---|---|---|
 | GAIA_CPP_CONTINUITY | `'1'` | - | - |
 | GAIA_CPP_CONTINUITY_DIR | `'/shared/kv_states/continuity'` | - | - |
+| GAIA_CPP_GPU_PROCESS | `'1'` | - | - |
 | GAIA_CPP_IMAGE_TOKENS | `'0'` | - | - |
 | GAIA_CPP_KV_BASELINE | `''` | - | - |
 | GAIA_CPP_KV_SNAPSHOTS | `'2'` | - | - |
@@ -109,6 +110,7 @@ None found.
 | GAIA_CPP_MTP_DRAFT | `''` | - | - |
 | GAIA_CPP_MTP_N | `'3'` | - | - |
 | GAIA_CPP_PREFIX_REUSE | `'1'` | - | - |
+| GAIA_CPP_PROCESS_LOAD_TIMEOUT | `'600'` | - | - |
 | GAIA_CPP_SNAPSHOT_MIN_TOKENS | `'128'` | - | - |
 
 Set in compose but not read by its own code (a library may read it): `ACTIVATION_STREAM_MAX_MB`, `GAIA_ENGINE_MOE_OFFLOAD`, `GAIA_ENGINE_QUANTIZE`, `GAIA_ENGINE_SAE_ENABLE`, `GAIA_ENGINE_TIER`, `GAIA_SAE_ATLAS`, `GAIA_SAE_ATLAS_LAYERS`, `GAIA_SAE_STREAM_EVERY_N`, `GGUF_THREADS`, `LD_LIBRARY_PATH`, `PRIME_AUTOLOAD`, `PRIME_DEVICE`, `PRIME_MODEL_PATH`, `PRIME_PORT`, `PYTHONDONTWRITEBYTECODE`, `PYTHONPATH`, `PYTORCH_CUDA_ALLOC_CONF`, `SHARED_DIR`, `VLLM_GPU_MEMORY_UTILIZATION`

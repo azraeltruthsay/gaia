@@ -164,6 +164,13 @@
   {
    "exists": true,
    "from": "gaia-core",
+   "path": "/lifecycle/history",
+   "to": "gaia-orchestrator",
+   "where": "gaia-core/gaia_core/cognition/system_digest.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-core",
    "path": "/lifecycle/state",
    "to": "gaia-orchestrator",
    "where": "gaia-core/gaia_core/cognition/cross_tier_audit.py"
@@ -1417,6 +1424,26 @@
     "PYTHONPATH"
    ],
    "env": {
+    "AUDIO_GPU_SUBPROCESS": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/gpu_worker.py"
+     ]
+    },
+    "AUDIO_GPU_WORKER_LOAD_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'300'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/gpu_worker.py"
+     ]
+    },
     "AUDIO_IDLE_TIMEOUT": {
      "candidate": null,
      "code": [
@@ -2342,6 +2369,16 @@
       "gaia-core/gaia_core/models/_model_pool_impl.py"
      ]
     },
+    "GAIA_LOG_DIR": {
+     "candidate": null,
+     "code": [
+      "'/logs'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/system_digest.py"
+     ]
+    },
     "GAIA_LORA_ADAPTER": {
      "candidate": null,
      "code": [
@@ -3253,8 +3290,8 @@
      "where": [
       "gaia-core/gaia_core/cognition/gear_switch.py",
       "gaia-core/gaia_core/cognition/rest_request.py",
-      "gaia-core/gaia_core/cognition/transmission.py",
-      "gaia-core/gaia_core/cognition/turn/model_select.py"
+      "gaia-core/gaia_core/cognition/system_digest.py",
+      "gaia-core/gaia_core/cognition/transmission.py"
      ]
     },
     "OUTCOME_LEDGER_ENABLED": {
@@ -3608,6 +3645,27 @@
       "gaia-core/gaia_core/cognition/study_syllabus.py"
      ]
     },
+    "SYSTEM_DIGEST_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
+     ]
+    },
+    "SYSTEM_DIGEST_PATH": {
+     "candidate": null,
+     "code": [
+      "'/shared/system/digest.json'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/initiative_review.py",
+      "gaia-core/gaia_core/cognition/system_digest.py"
+     ]
+    },
     "THOUGHT_SEED_MAX_PENDING": {
      "candidate": null,
      "code": [
@@ -3637,6 +3695,16 @@
      "compose": "1",
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py"
+     ]
+    },
+    "TOPIC_CACHE_PATH": {
+     "candidate": null,
+     "code": [
+      "DEFAULT_TOPIC_CACHE"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/topic_manager.py"
      ]
     },
     "TQDM_DISABLE": {
@@ -6942,6 +7010,16 @@
       "gaia-engine/gaia_engine/cpp/backend.py"
      ]
     },
+    "GAIA_CPP_GPU_PROCESS": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/process.py"
+     ]
+    },
     "GAIA_CPP_IMAGE_TOKENS": {
      "candidate": null,
      "code": [
@@ -7030,6 +7108,16 @@
      "compose": null,
      "where": [
       "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
+    "GAIA_CPP_PROCESS_LOAD_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/process.py"
      ]
     },
     "GAIA_CPP_SNAPSHOT_MIN_TOKENS": {
@@ -10042,6 +10130,7 @@
   "self_review",
   "session_hygiene",
   "skill_creator_cycle",
+  "system_digest",
   "tier5_training",
   "wiki_doc_regen"
  ],
