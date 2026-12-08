@@ -143,7 +143,8 @@ class NanoSpeaker:
         if not ref_audio or not os.path.isfile(ref_audio):
             ref_audio = os.environ.get("GAIA_VOICE_REF", "/shared/voice/gaia_identity.wav")
         if not ref_text:
-            ref_text = "I am GAIA, a sovereign artificial intelligence. I was created by Azrael to be curious, truthful, and helpful."
+            ref_text = ("I am GAIA, a sovereign artificial intelligence. "
+                        "I was created by Azrael to be curious, truthful, and helpful.")
 
         if ref_audio and os.path.isfile(ref_audio):
             wavs, sr = self._model.generate_voice_clone(
@@ -193,6 +194,7 @@ class PrimeSpeaker:
         model_path: str | None = None,
         voice_ref_audio: str | None = None,
         voice_ref_text: str | None = None,
+        subprocess: bool | None = None,
     ) -> None:
         if model_path is None:
             try:
@@ -204,17 +206,38 @@ class PrimeSpeaker:
         self.voice_ref_audio = voice_ref_audio
         self.voice_ref_text = voice_ref_text
         self._model = None
+        # Runs in a child process (8xr4.28.6) so unloading frees the CUDA
+        # context too, not only the weights.
+        if subprocess is None:
+            from gaia_audio.gpu_worker import subprocess_enabled
+            subprocess = subprocess_enabled()
+        self._worker = None
+        if subprocess:
+            from gaia_audio.gpu_worker import GPUWorker
+            self._worker = GPUWorker(
+                "gaia_audio.tts_engine:PrimeSpeaker",
+                {"model_path": model_path, "voice_ref_audio": voice_ref_audio,
+                 "voice_ref_text": voice_ref_text, "subprocess": False},
+                name="prime-speaker",
+            )
 
     @property
     def loaded(self) -> bool:
+        if self._worker is not None:
+            return self._worker.alive
         return self._model is not None
 
     @property
     def vram_mb(self) -> int:
+        if self._worker is not None:
+            return 4300 if self._worker.alive else 0
         return 4300 if self._model is not None else 0
 
     def load(self) -> None:
         """Load Qwen3-TTS 1.7B on GPU."""
+        if self._worker is not None:
+            self._worker.start()
+            return
         if self._model is not None:
             return
         logger.info("Loading PrimeSpeaker (Qwen3-TTS 1.7B) on GPU from %s", self.model_path)
@@ -237,6 +260,9 @@ class PrimeSpeaker:
 
     def unload(self) -> None:
         """Free GPU memory."""
+        if self._worker is not None:
+            self._worker.stop()
+            return
         if self._model is None:
             return
         logger.info("Unloading PrimeSpeaker")
@@ -262,6 +288,10 @@ class PrimeSpeaker:
         Per-request override accepted; otherwise falls back to constructor-time
         voice_ref_text.
         """
+        if self._worker is not None:
+            if not self._worker.alive:
+                raise RuntimeError("PrimeSpeaker not loaded — call load() first")
+            return self._worker.call("synthesize_sync", text, voice=voice, ref_text=ref_text)
         if self._model is None:
             raise RuntimeError("PrimeSpeaker not loaded — call load() first")
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import logging
 import time
+
 import numpy as np
 
 from gaia_audio.status import status_tracker
@@ -35,6 +36,7 @@ class STTEngine:
         self,
         model_path: str | None = None,
         device: str = "auto",
+        subprocess: bool | None = None,
     ) -> None:
         if model_path is None:
             try:
@@ -46,18 +48,39 @@ class STTEngine:
         self.device = device
         self._model = None
         self._on_gpu: bool = False
+        # A GPU load runs in a child process (8xr4.28.6): unloading then exits
+        # it, which frees the CUDA context that empty_cache() cannot.
+        if subprocess is None:
+            from gaia_audio.gpu_worker import subprocess_enabled
+            subprocess = subprocess_enabled() and (device in ("auto", "cuda") or str(device).startswith("cuda:"))
+        self._worker = None
+        if subprocess:
+            from gaia_audio.gpu_worker import GPUWorker
+            self._worker = GPUWorker(
+                "gaia_audio.stt_engine:STTEngine",
+                {"model_path": model_path, "device": device, "subprocess": False},
+                name="listener",
+            )
 
     @property
     def loaded(self) -> bool:
+        if self._worker is not None:
+            return self._worker.alive
         return self._model is not None
 
     @property
     def vram_mb(self) -> int:
         """Estimated VRAM usage when loaded on GPU."""
+        if self._worker is not None:
+            return self._worker.vram_mb if self._worker.alive else 0
         return 1800 if self._on_gpu else 0
 
     def load(self) -> None:
         """Load Qwen3-ASR model. Called by GPUManager."""
+        if self._worker is not None:
+            self._worker.start()
+            status_tracker.stt_model = "Qwen3-ASR-0.6B"
+            return
         if self._model is not None:
             return
         logger.info("Loading Qwen3-ASR from %s (device=%s)", self.model_path, self.device)
@@ -90,6 +113,10 @@ class STTEngine:
 
     def unload(self) -> None:
         """Free GPU memory. Called by GPUManager."""
+        if self._worker is not None:
+            self._worker.stop()
+            status_tracker.stt_model = None
+            return
         if self._model is None:
             return
         logger.info("Unloading Qwen3-ASR")
@@ -121,6 +148,10 @@ class STTEngine:
             Dict with keys: text, language, confidence, duration_seconds,
             segments, context_markers.
         """
+        if self._worker is not None:
+            if not self._worker.alive:
+                raise RuntimeError("STT model not loaded — call load() first")
+            return self._worker.call("transcribe_sync", audio_array, sample_rate, language)
         if self._model is None:
             raise RuntimeError("STT model not loaded — call load() first")
 
@@ -159,7 +190,8 @@ class STTEngine:
                 stamps = result.time_stamps
                 if stamps:
                     seg_start = stamps[0].get("start", 0.0) if isinstance(stamps[0], dict) else 0.0
-                    seg_end = stamps[-1].get("end", duration_seconds) if isinstance(stamps[-1], dict) else duration_seconds
+                    last = stamps[-1]
+                    seg_end = last.get("end", duration_seconds) if isinstance(last, dict) else duration_seconds
                     seg_info["start"] = round(seg_start, 2)
                     seg_info["end"] = round(seg_end, 2)
                     seg_duration = seg_end - seg_start
