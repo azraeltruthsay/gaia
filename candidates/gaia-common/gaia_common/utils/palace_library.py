@@ -30,6 +30,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -141,9 +142,93 @@ def _gen_outcome_patterns(room: str = "tools") -> Optional[Dict[str, str]]:
     return docs
 
 
+SYSTEM_DIGEST_PATH = "/shared/system/digest.json"
+_TREND_WORDS = {"new": "new in the last day", "rising": "rising", "steady": "steady",
+                "falling": "falling", "stopped": "stopped"}
+
+
+def _local(iso: str) -> str:
+    try:
+        from gaia_common.utils.locality import local_now
+        return datetime.fromisoformat(iso).astimezone(local_now().tzinfo).strftime("%a %b %d %H:%M %Z")
+    except Exception:  # noqa: BLE001 - a time we can't localise is shown as written
+        return (iso or "?")[:16].replace("T", " ") + " UTC"
+
+
+def _gen_system_digest(room: str = "errors") -> Optional[Dict[str, str]]:
+    """gjuh.9: the system wing, rendered from the digest her sleep writes
+    (gaia_core.cognition.system_digest). Read-only, counted by code: what
+    her services logged, her gear shifts, the doctor's alarms, and whether
+    the errors her open issues quote are still happening. None when this
+    process can't see the digest, so the shelf is never emptied."""
+    path = Path(os.environ.get("SYSTEM_DIGEST_PATH") or SYSTEM_DIGEST_PATH)
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    made = _local(d.get("generated_at", ""))
+    head = f"Counted by code from my services' logs, {made}; the last {d.get('window_days', 7)} days."
+    docs: Dict[str, str] = {}
+    if room == "errors":
+        by_service: Dict[str, List[dict]] = {}
+        for g in d.get("signatures") or []:
+            by_service.setdefault(g.get("service", "?"), []).append(g)
+        index = ["# What my services logged as warnings and errors", "", head,
+                 "Each line is one kind of message, its numbers and names taken out, with how often it "
+                 "came in the last day, in the whole window, and whether it is new, rising, steady, "
+                 "falling or stopped.", ""]
+        for svc, items in sorted(by_service.items()):
+            lines = [f"# {svc}: warnings and errors", "", head, ""]
+            for level in ("CRITICAL", "ERROR", "WARNING"):
+                mine = [g for g in items if g.get("level") == level]
+                if not mine:
+                    continue
+                lines += [f"## {level.title()}s", ""]
+                for g in mine:
+                    lines.append(f"- {g.get('signature', '')} ({g.get('last24', 0)} in the last day, "
+                                 f"{g.get('total', 0)} in all; {_TREND_WORDS.get(g.get('trend'), g.get('trend'))}; "
+                                 f"last {_local(g.get('last_seen', ''))}; from {g.get('logger', '?')})")
+                lines.append("")
+            docs[f"{svc}.md"] = "\n".join(lines)
+            live = sum(1 for g in items if g.get("trend") != "stopped")
+            new = sum(1 for g in items if g.get("trend") in ("new", "rising"))
+            index.append(f"- {svc}.md: {len(items)} kinds, {live} still happening, {new} new or rising")
+        docs["_index.md"] = "\n".join(index) + "\n"
+    elif room == "gears":
+        shifts = d.get("gear_shifts") or []
+        lines = ["# My gear shifts", "", f"From the orchestrator's lifecycle history, {made}; newest last.",
+                 "The trigger says what moved me: a person or Azrael (external_sync), idleness "
+                 "(idle_timeout), a wake request (wake_signal), sleep, training.", ""]
+        for s_ in shifts:
+            err = f"; refused: {s_['error']}" if s_.get("error") else ""
+            lines.append(f"- {_local(s_.get('at', ''))}: {s_.get('from_state')} -> {s_.get('to_state')} "
+                         f"(trigger {s_.get('trigger')}, reason {s_.get('reason')}{err})")
+        docs["shifts.md"] = "\n".join(lines) + "\n"
+    elif room == "health":
+        doc = d.get("doctor") or {}
+        lines = ["# My health: the doctor's alarms and my open issues", "", head, ""]
+        active = doc.get("active") or []
+        lines += ["## Alarms now", ""] + ([f"- {a}" for a in active] or ["- none"]) + [""]
+        if doc.get("maintenance_mode"):
+            lines += ["Maintenance mode is on.", ""]
+        issues = [i for i in d.get("issues") or []]
+        if issues:
+            lines += ["## Open issues that quote a log line", "",
+                      "Whether the error each one quotes is still in the logs. One that stopped may be "
+                      "fixed already: check before working on it.", ""]
+            for i in issues:
+                seen = (f"still happening: {i.get('last24', 0)} in the last day, last {_local(i.get('last_seen') or '')}"
+                        if i.get("still_seen") else "not seen in the window")
+                lines.append(f"- {i.get('id')} {i.get('title', '')}: {seen}")
+            lines.append("")
+        docs["health.md"] = "\n".join(lines)
+    return docs
+
+
 GENERATORS: Dict[str, Callable[..., Optional[Dict[str, str]]]] = {
     "domain_tools": _gen_domain_tools,
     "outcome_patterns": _gen_outcome_patterns,
+    "system_digest": _gen_system_digest,
 }
 
 

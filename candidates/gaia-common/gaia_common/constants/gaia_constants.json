@@ -874,6 +874,14 @@
           "memory": "What your memory lookups found",
           "conversation": "Turns people disputed, and things you said you did without doing them"
         }
+      },
+      "system": {
+        "description": "What your own systems did, counted by code in sleep from their logs and the orchestrator: read-only, evidence of what the system did, not of what is true in the world",
+        "rooms": {
+          "errors": "Warnings and errors from each service, grouped by kind, with counts and whether each is new, rising, steady, falling or stopped",
+          "gears": "Your gear shifts: when, from what to what, and what moved you",
+          "health": "The doctor's alarms, and whether the errors your open issues quote are still happening"
+        }
       }
     },
     "sync_interval_seconds": 600,
@@ -885,7 +893,10 @@
                                  {"glob": "/knowledge/primer/*.md"}],
       "patterns/tools": [{"generator": "outcome_patterns", "args": {"room": "tools"}}],
       "patterns/memory": [{"generator": "outcome_patterns", "args": {"room": "memory"}}],
-      "patterns/conversation": [{"generator": "outcome_patterns", "args": {"room": "conversation"}}]
+      "patterns/conversation": [{"generator": "outcome_patterns", "args": {"room": "conversation"}}],
+      "system/errors": [{"generator": "system_digest", "args": {"room": "errors"}}],
+      "system/gears": [{"generator": "system_digest", "args": {"room": "gears"}}],
+      "system/health": [{"generator": "system_digest", "args": {"room": "health"}}]
     },
     "type_to_room": {
       "decision": "technical/architecture",
