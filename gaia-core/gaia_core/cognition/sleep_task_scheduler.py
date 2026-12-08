@@ -524,6 +524,19 @@ class SleepTaskScheduler:
                 handler=self._run_pattern_mining,
                 min_interval_seconds=6 * 3600,
             ))
+        # gjuh.9: the system wing's digest (errors by kind, gear shifts, the
+        # doctor's alarms, whether her open issues' errors still happen).
+        # SYSTEM_DIGEST_ENABLED=0 turns it off.
+        if os.environ.get("SYSTEM_DIGEST_ENABLED", "1") != "0":
+            self.register_task(SleepTask(
+                task_id="system_digest",
+                task_type="MEMORY",
+                priority=5,
+                interruptible=True,
+                estimated_duration_seconds=5,
+                handler=self._run_system_digest,
+                min_interval_seconds=3 * 3600,
+            ))
 
     # ------------------------------------------------------------------
     # Scheduling
@@ -1201,6 +1214,11 @@ class SleepTaskScheduler:
         """gjuh.3: outcome ledger -> patterns.json beside it."""
         from gaia_core.cognition import pattern_miner
         logger.info("pattern_mining: %s", pattern_miner.run())
+
+    def _run_system_digest(self, **kwargs) -> None:
+        """gjuh.9: logs + lifecycle + doctor + ledger -> /shared/system/digest.json."""
+        from gaia_core.cognition import system_digest
+        logger.info("system_digest: %s", system_digest.run())
 
     def _run_issue_investigation(self, **kwargs) -> None:
         """a0aw.9: look into one open issue and note where the bug is."""
