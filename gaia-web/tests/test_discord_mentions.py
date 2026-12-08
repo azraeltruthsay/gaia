@@ -43,3 +43,12 @@ def test_passing_mention_is_text():
 def test_once_per_person_and_skip_author():
     assert mention_names("Nick, hi. Sure, Nick.", NAMES) == "<@111>, hi. Sure, Nick."
     assert mention_names("Nick, hi.", NAMES, skip_ids=["111"]) == "Nick, hi."
+
+
+def test_incoming_mentions_of_others_become_names():
+    from types import SimpleNamespace as N
+    from gaia_web.mentions import resolve_mentions
+    her, other = N(id=1, display_name="GAIA"), N(id=2, display_name="Sam")
+    text = "<@1> I met <@!2> yesterday. What does <@2> like?"
+    assert resolve_mentions(text, [her, other], 1).strip() == \
+        "I met @Sam yesterday. What does @Sam like?"

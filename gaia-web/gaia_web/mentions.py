@@ -52,3 +52,16 @@ def mention_names(text: str, names: Dict[str, str], skip_ids: Optional[Iterable[
             if n:
                 break
     return text
+
+
+def resolve_mentions(content: str, mentions: Iterable, bot_id) -> str:
+    """Incoming text: drop the mention that addresses her; any other person's
+    mention becomes @their name. Stripping them all left a gap where a person
+    was named, so she couldn't tell who a question was about (2026-12-08)."""
+    for m in mentions or []:
+        mid = getattr(m, "id", None)
+        if mid is None:
+            continue
+        name = "" if mid == bot_id else "@" + (getattr(m, "display_name", "") or getattr(m, "name", "") or "someone")
+        content = content.replace(f"<@{mid}>", name).replace(f"<@!{mid}>", name)
+    return content
