@@ -3,7 +3,6 @@
 import logging
 from typing import Any, List, Dict
 from gaia_core.config import Config as GAIAConfig
-import requests
 import os
 
 logger = logging.getLogger("GAIA.ConversationSummarizer")
@@ -36,6 +35,16 @@ def _gpu_mind() -> str:
         return "prime" if state == "focusing" else "core"
     except Exception:
         return "core"
+
+
+SUMMARY_SYSTEM = ("You write summaries of conversations for the people who run GAIA. "
+                  "You don't take part in the conversation and you don't answer it.")
+
+
+def summary_prompt(conversation_text: str) -> str:
+    return ("<conversation>\n" + conversation_text + "\n</conversation>\n\n"
+            "Summarize the conversation above in 3 to 5 sentences: who took part, what they "
+            "talked about, and anything they decided. Then list up to 3 important facts as bullets.")
 
 
 class ConversationSummarizer:
@@ -105,140 +114,12 @@ class ConversationSummarizer:
             # Compose a human-friendly conversation excerpt for the LLM
             conversation_text = "\n".join(f"{m['role'].capitalize()}: {m['content']}" for m in smart_history)
 
-            # Inject active persona and architecture hints into the prompt when available
-            persona = None
-            try:
-                mp = _get_model_pool()
-                persona = mp.get_active_persona() if mp is not None else None
-            except Exception:
-                persona = None
-
-            persona_desc = ""
-            if persona:
-                try:
-                    persona_desc = f"Active persona: {getattr(persona, 'name', getattr(persona, 'id', 'unknown'))}. "
-                except Exception:
-                    persona_desc = ""
-
-            # If a packet is provided, include a compact snapshot to ground the
-            # summary in the current CognitionPacket. This helps the LLM know
-            # what immutable identity and other metadata to reference.
-            packet_desc = ""
-            try:
-                if packet is not None:
-                    # Support both dict-like and object packet representations
-                    if hasattr(packet, 'header'):
-                        hdr = packet.header
-                        pid = getattr(hdr.persona, 'identity_id', None) if hdr else None
-                        pname = getattr(hdr.persona, 'persona_id', None) if hdr else None
-                        packet_desc = f"Packet persona_identity={pid} persona_id={pname}. "
-                        # include any short immutable identity fields from content
-                        try:
-                            data_fields = getattr(packet.content, 'data_fields', [])
-                            if data_fields:
-                                kvs = []
-                                for df in data_fields:
-                                    k = getattr(df, 'key', None)
-                                    v = getattr(df, 'value', None)
-                                    if k and v:
-                                        kvs.append(f"{k}={str(v)[:120]}")
-                                if kvs:
-                                    packet_desc += "Packet content fields: " + ", ".join(kvs) + ". "
-                        except Exception:
-                            pass
-                    elif isinstance(packet, dict):
-                        hdr = packet.get('header', {})
-                        persona_hdr = hdr.get('persona', {})
-                        pid = persona_hdr.get('identity_id')
-                        pname = persona_hdr.get('persona_id')
-                        packet_desc = f"Packet persona_identity={pid} persona_id={pname}. "
-                        try:
-                            data_fields = packet.get('content', {}).get('data_fields', [])
-                            if data_fields:
-                                kvs = []
-                                for df in data_fields:
-                                    k = df.get('key')
-                                    v = df.get('value')
-                                    if k and v:
-                                        kvs.append(f"{k}={str(v)[:120]}")
-                                if kvs:
-                                    packet_desc += "Packet content fields: " + ", ".join(kvs) + ". "
-                        except Exception:
-                            pass
-            except Exception:
-                packet_desc = ""
-
-            # Attempt to discover MCP endpoint capabilities (best-effort, non-fatal)
-            mcp_info = ""
-            try:
-                endpoint = GAIAConfig().constants.get('MCP_LITE_ENDPOINT') or None
-                if endpoint:
-                    # try common discovery endpoints
-                    for p in ["/capabilities", "/methods", "/jsonrpc"]:
-                        try:
-                            url = endpoint.replace('/jsonrpc', p)
-                            r = requests.get(url, timeout=3)
-                            if r.ok:
-                                try:
-                                    payload = r.json()
-                                    mcp_info = f"MCP discovery ({p}): {list(payload.keys()) if isinstance(payload, dict) else str(payload)[:200]}"
-                                    break
-                                except Exception:
-                                    mcp_info = f"MCP discovery ({p}): {r.text[:200]}"
-                                    break
-                        except Exception:
-                            continue
-            except Exception:
-                mcp_info = ""
-
-            # Best-effort: include the Tier-1 Core Identity summary from the
-            # configured identity file (if present) to ground the LLM in GAIA's
-            # immutable identity and rules. We parse the JSON and extract the
-            # `identity_summary` list when possible to avoid dumping raw JSON.
-            core_identity_text = ""
-            try:
-                cfg = GAIAConfig()
-                id_path = getattr(cfg, 'identity_file_path', None) or getattr(cfg, 'IDENTITY_FILE', None)
-                if id_path and isinstance(id_path, str) and os.path.exists(id_path):
-                    try:
-                        import json as _json
-                        with open(id_path, 'r', encoding='utf-8') as fh:
-                            core_obj = _json.load(fh)
-                            if isinstance(core_obj, dict):
-                                summary_lines = core_obj.get('identity_summary') or core_obj.get('identity_summary', [])
-                                if isinstance(summary_lines, list) and summary_lines:
-                                    core_identity_text = ' '.join(str(x) for x in summary_lines[:6])
-                                else:
-                                    # Fallback: include a short excerpt of the JSON
-                                    core_identity_text = _json.dumps(core_obj)[:800]
-                    except Exception:
-                        core_identity_text = ""
-            except Exception:
-                core_identity_text = ""
-
-            # Attempt a JSON-RPC discovery call to the MCP endpoint (best-effort).
-            try:
-                if endpoint:
-                    rpc_payload = {"jsonrpc": "2.0", "method": "rpc.discover", "params": {}, "id": "discover"}
-                    r = requests.post(endpoint, json=rpc_payload, timeout=3)
-                    if r.ok:
-                        try:
-                            resp = r.json()
-                            if isinstance(resp, dict):
-                                keys = list(resp.keys())
-                                mcp_info = mcp_info or f"MCP rpc.discover: keys={keys}"
-                        except Exception:
-                            mcp_info = mcp_info or f"MCP rpc.discover: {r.text[:200]}"
-            except Exception:
-                pass
-
-            prompt = (
-                f"You are a concise assistant summarizing a conversation for human operators. {persona_desc} {packet_desc}"
-                f"If available, include any relevant MCP capabilities discovered: {mcp_info}\n\n"
-                f"Core Identity (excerpt): {core_identity_text}\n\n"
-                "Provide a short (3-5 sentence) summary of the following excerpt and list 3 bullet points for action items or important facts:\n\n"
-                + conversation_text
-            )
+            # rcoe: the conversation, marked off, then what to do with it. With
+            # the instruction first, her identity text in the middle and the
+            # conversation last, Core read it as a chat and answered the last
+            # message: every archived "summary" of a brainstorm was a reply in
+            # her voice ending in a question to the people (2026-12-08).
+            prompt = summary_prompt(conversation_text)
 
             logger.debug("🧠 Requesting LLM-based conversation summary...")
             # Defensive: some callers accidentally pass an embedding model as `llm`.
@@ -270,7 +151,8 @@ class ConversationSummarizer:
             # Prefer the create_chat_completion API when present
             if hasattr(llm, 'create_chat_completion'):
                 try:
-                    result = llm.create_chat_completion(messages=[{'role':'user','content':prompt}], max_tokens=256)
+                    result = llm.create_chat_completion(messages=[{'role': 'system', 'content': SUMMARY_SYSTEM},
+                                                                  {'role': 'user', 'content': prompt}], max_tokens=256)
                     raw = result
                 except Exception as e:
                     logger.debug("LLM create_chat_completion failed, falling back to other call methods: %s", e)
