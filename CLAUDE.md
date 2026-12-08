@@ -74,14 +74,13 @@ GAIA's GPU lifecycle is a transmission system. States map to "gears":
 
 Gear 1 measured 2026-11-10 on WSL: 12.95 GB of 16.3 (whole GPU, nvidia-smi) with Core on gaia_cpp: 49/49 layers, 70–85 tok/s (was 21 on the torch NF4 path). Core's media replies match the bf16 model 30/36 greedy (NF4 path: 15/36); `scripts/media_gate.py` checks it. Rollback to the torch path: orchestrator `CORE_GPU_MODEL_PATH=/models/core` (bead `frlp`). Listening adds gaia-audio's ASR (1.8 GB; TTS stays on CPU, the 1.7B voice only via a GPU lease): 15.3 of 16.3 GB measured (`h6mo`). gaia_cpp reports its VRAM (measured at load) so the gearbox budgets it as Core, not as an outside tenant.
 
-VRAM figures for P/S/0 corrected 2026-07-02 — measured via `nvidia-smi`, not the
-theoretical "fully offloaded" value. Even with Core/Prime "unloaded" per the
-orchestrator's own tier tracking, real resident VRAM is ~2.5GB: Core's CPU-gear
-`llama-server` (CUDA-built, `--n-gpu-layers 0`) still reserves ~1.95GB context/compute
-buffer overhead; Prime's engine-manager process holds ~336MB even with weights
-unloaded; `gaia-audio`'s STT model (~260MB) is permanently GPU-resident and isn't
-tracked by this state machine at all — it sits outside the P/1/2/S/0/T tier system
-entirely, so no gear ever frees it.
+GPU floor after a release, measured 2026-12-08 (8xr4.28): deep sleep leaves **3 MB** in WSL's
+GPU process (vmwp; nvidia-smi's ~700 MB is Windows and other apps). A process that touches CUDA
+keeps its context (~260–320 MB) until it exits, so every GPU load now lives in a process that
+ends on release: gaia-audio's STT/TTS (`gpu_worker.py`) and Core's gaia_cpp (gaia-engine
+`cpp/process.py`, off with `GAIA_CPP_GPU_PROCESS=0`), and CPU gaia_cpp loads create no context
+(gaia-engine 5388c16). The P/S/0 figures in the table above (~2.5 GB) predate this and are
+higher than what's left now; P and S weren't remeasured.
 
 **Transition flow**: `OFF → PARKED → AWAKE ↔ FOCUSING → PARKED`
 
