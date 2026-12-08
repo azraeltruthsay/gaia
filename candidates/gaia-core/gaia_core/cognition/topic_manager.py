@@ -11,10 +11,19 @@ Location: /app/utils/topic_manager.py
 
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import List, Dict, Optional, Any
 
 logger = logging.getLogger("GAIA.TopicManager")
+
+# Her topics live on the shared volume, not in the repo's knowledge tree
+# (they're drawn from her logs; the repo is public). gjuh.9.
+DEFAULT_TOPIC_CACHE = "/shared/initiative/topics.json"
+
+
+def topic_cache_path() -> str:
+    return os.environ.get("TOPIC_CACHE_PATH", DEFAULT_TOPIC_CACHE)
 
 def _load_topic_cache(path: str) -> List[Dict[str, Any]]:
     try:
@@ -31,8 +40,11 @@ def _load_topic_cache(path: str) -> List[Dict[str, Any]]:
 
 def _save_topic_cache(path: str, cache: List[Dict[str, Any]]):
     try:
-        with open(path, 'w') as f:
-            json.dump(cache, f, indent=2)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = f"{path}.tmp"
+        with open(tmp, 'w') as f:
+            json.dump(cache, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
         logger.info(f"✅ Topic cache updated at {path} with {len(cache)} topics.")
     except Exception as e:
         logger.error(f"❌ Failed to write topic cache to {path}: {e}")
