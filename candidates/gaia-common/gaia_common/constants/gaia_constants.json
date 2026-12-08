@@ -880,7 +880,8 @@
         "rooms": {
           "errors": "Warnings and errors from each service, grouped by kind, with counts and whether each is new, rising, steady, falling or stopped",
           "gears": "Your gear shifts: when, from what to what, and what moved you",
-          "health": "The doctor's alarms, and whether the errors your open issues quote are still happening"
+          "health": "The doctor's alarms, and whether the errors your open issues quote are still happening",
+          "foyer": "How things stood, day by day: snapshots of your world state (time, changes, concerns, where your minds were), kept two weeks"
         }
       }
     },
@@ -896,7 +897,8 @@
       "patterns/conversation": [{"generator": "outcome_patterns", "args": {"room": "conversation"}}],
       "system/errors": [{"generator": "system_digest", "args": {"room": "errors"}}],
       "system/gears": [{"generator": "system_digest", "args": {"room": "gears"}}],
-      "system/health": [{"generator": "system_digest", "args": {"room": "health"}}]
+      "system/health": [{"generator": "system_digest", "args": {"room": "health"}}],
+      "system/foyer": [{"generator": "foyer"}]
     },
     "type_to_room": {
       "decision": "technical/architecture",

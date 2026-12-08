@@ -225,7 +225,39 @@ def _gen_system_digest(room: str = "errors") -> Optional[Dict[str, str]]:
     return docs
 
 
+def _gen_foyer() -> Optional[Dict[str, str]]:
+    """gjuh.9: the foyer, one shelf per day of how things stood (foyer.py).
+    None when this process can't see the snapshots."""
+    from gaia_common.utils import foyer
+    rows = foyer.read()
+    if not rows:
+        return None
+    try:
+        from gaia_common.utils.locality import local_now
+        tz = local_now().tzinfo
+    except Exception:  # noqa: BLE001 - fall back to UTC
+        tz = None
+    days: Dict[str, List[str]] = {}
+    for row in rows:
+        when = datetime.fromtimestamp(row["ts"], tz)
+        day = days.setdefault(when.strftime("%Y-%m-%d"), [])
+        day += [f"## {when.strftime('%H:%M %Z')}", ""] + [f"- {ln}" for ln in row.get("lines") or []] + [""]
+    docs: Dict[str, str] = {}
+    for day, lines in days.items():
+        label = datetime.strptime(day, "%Y-%m-%d").strftime("%A %B %d, %Y")
+        docs[f"{day}.md"] = "\n".join([f"# How things stood on {label}", "",
+                                       "Snapshots of my world state, taken by code about every 40 minutes.", ""]
+                                      + lines)
+    index = ["# The foyer: how things stood, day by day", "",
+             "My world state is live in every turn; these are snapshots of it, kept two weeks, so I can "
+             "tell what was going on at a given time.", ""]
+    index += [f"- {day}.md: {sum(1 for ln in lines if ln.startswith('## '))} snapshots" for day, lines in sorted(days.items())]
+    docs["_index.md"] = "\n".join(index) + "\n"
+    return docs
+
+
 GENERATORS: Dict[str, Callable[..., Optional[Dict[str, str]]]] = {
+    "foyer": _gen_foyer,
     "domain_tools": _gen_domain_tools,
     "outcome_patterns": _gen_outcome_patterns,
     "system_digest": _gen_system_digest,
