@@ -78,6 +78,18 @@ class Session:
         return None
 
 
+def _since_last_reply(history: list) -> list:
+    """The people's turns after her last reply, oldest first (tool results
+    and other non-conversational turns left out)."""
+    out = []
+    for t in reversed(history):
+        if t.get("role") == "assistant":
+            break
+        if t.get("role") == "user" and not (t.get("meta") or {}).get("tool") and (t.get("content") or "").strip():
+            out.append(t)
+    return list(reversed(out))
+
+
 class SessionManager:
     """
     Manages loading, saving, and accessing all persistent conversation sessions.
@@ -206,15 +218,25 @@ class SessionManager:
         # Update Markdown chat log for human/AI readability
         self._update_markdown_log(session_id, role, content)
 
-        # Index completed turn-pairs for session RAG retrieval
-        if role == "assistant" and len(session.history) >= 2:
+        # Everything people said since her last reply, in order: in a channel
+        # she follows, most messages aren't answered one by one, and keeping
+        # only the last one lost the rest (#gamedev, 2026-12-08).
+        # Each earlier one is kept as heard; the latest pairs with her reply.
+        _pending = _since_last_reply(session.history[:-1]) if role == "assistant" else []
+        _said = _pending[-1]["content"] if _pending else ""
+        if _pending[:-1]:
+            try:
+                self._keep_heard(session_id, _pending[:-1])
+            except Exception:
+                logger.debug("Keeping heard messages failed (non-fatal)", exc_info=True)
+
+        # Index completed exchanges for session RAG retrieval
+        if role == "assistant" and _said:
             try:
                 from gaia_core.memory.session_history_indexer import SessionHistoryIndexer
                 indexer = SessionHistoryIndexer.instance(session_id)
-                user_msg = session.history[-2].get("content", "")
-                assistant_msg = session.history[-1].get("content", "")
                 turn_idx = len(session.history) // 2 - 1
-                indexer.index_turn(turn_idx, user_msg, assistant_msg)
+                indexer.index_turn(turn_idx, _said, session.history[-1].get("content", ""))
             except Exception as e:
                 logger.warning(f"Session indexing failed (non-fatal): {e}")
 
@@ -222,8 +244,7 @@ class SessionManager:
         # here, by code, and nowhere else (no tool writes it). The user turn
         # is the latest one, past any tool-result turns in between.
         if role == "assistant" and not (meta or {}).get("unprompted"):
-            _user = next((t.get("content") or "" for t in reversed(session.history[:-1])
-                          if t.get("role") == "user"), "")
+            _user = _said
             if _user:
                 try:
                     from gaia_common.utils.conversation_memory import ConversationMemory
@@ -342,6 +363,22 @@ class SessionManager:
         except Exception as e:
             logger.warning(f"Could not update Markdown log for {session_id}: {e}")
 
+    def _keep_heard(self, session_id: str, turns: list) -> int:
+        """Messages she heard and didn't answer: each into her conversation
+        memory and her session index, as heard."""
+        from gaia_common.utils.conversation_memory import ConversationMemory, HEARD_REPLY
+        from gaia_core.memory.session_history_indexer import SessionHistoryIndexer
+        memory, index = ConversationMemory(), SessionHistoryIndexer.instance(session_id)
+        for t in turns:
+            memory.record_exchange(session_id, t["content"], HEARD_REPLY, ts=t.get("timestamp"))
+            index.index_turn(-1, t["content"], HEARD_REPLY)
+        return len(turns)
+
+    def _keep_unanswered(self, session_id: str, cut: list) -> int:
+        """People's messages in `cut` after her last reply there: once trimmed,
+        no reply of hers will carry them into memory, so they're kept now."""
+        return self._keep_heard(session_id, _since_last_reply(cut))
+
     def _archive_soon(self, session_id: str) -> None:
         """Archive in the background, one at a time per session."""
         busy = self.__dict__.setdefault("_archiving", set())
@@ -390,13 +427,20 @@ class SessionManager:
                 keywords=keywords
             )
 
-            # 3.5 Archive session vector index alongside conversation archive
+            # 3.5 Keep what people said that she didn't answer and that the
+            # trim below would cut: her memory and her index get it as heard.
+            try:
+                self._keep_unanswered(session_id, session.history[:-self.keep_after_archive])
+            except Exception:
+                logger.debug("Keeping unanswered messages failed (non-fatal)", exc_info=True)
+            # The session index carries on across the trim (it was wiped here,
+            # so nothing older than ~20 messages could come back by relevance);
+            # a dated copy is kept.
             try:
                 from gaia_core.memory.session_history_indexer import SessionHistoryIndexer
-                indexer = SessionHistoryIndexer.instance(session_id)
-                indexer.archive_and_reset()
+                SessionHistoryIndexer.instance(session_id).snapshot()
             except Exception:
-                logger.debug("Session vector index archive failed (non-fatal)", exc_info=True)
+                logger.debug("Session vector index snapshot failed (non-fatal)", exc_info=True)
 
             # 3.6 Curate notable conversations for knowledge examples
             try:
