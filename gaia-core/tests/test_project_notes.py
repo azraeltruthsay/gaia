@@ -62,3 +62,22 @@ def test_project_block_in_prompt(proj):
     R.add(proj, "decided", "Godot", by="Lee")
     assert "Decided:\n- Godot (Lee)" in project_block_for(SID)
     assert project_block_for("discord_channel_9") == ""
+
+
+def test_a_person_can_drop_or_answer_by_id(proj):
+    q = R.add(proj, "question", "2D or 3D?", by="Sam")
+    i = R.add(proj, "idea", "Moving castle", by="Sam")
+    msgs = [{"n": 1, "by": "Lee", "text": "Lee: let's forget the moving castle, and it's 2D for sure", "at": "t"},
+            {"n": 2, "by": "GAIA", "text": "GAIA: we could drop the castle", "at": "t"}]
+    out = (f"DROPPED | 1 | forget the moving castle | [{i['id']}]\n"
+           f"ANSWERED | 1 | it's 2D for sure | {q['id']}\n"
+           f"DROPPED | 2 | we could drop the castle | {i['id']}\n"
+           "DROPPED | 1 | forget the moving castle | the castle one")
+    items = N.parse(out, msgs)
+    assert [(x["kind"], x["text"]) for x in items] == [("dropped", i["id"]), ("answered", q["id"])]
+
+
+def test_a_decision_closes_what_it_settles(proj):
+    R.add(proj, "question", "Which engine: Godot or Unity?", by="Sam")
+    R.add(proj, "decided", "Godot engine, not Unity", by="Lee")
+    assert [i["status"] for i in R.items(proj)] == ["answered", "open"]

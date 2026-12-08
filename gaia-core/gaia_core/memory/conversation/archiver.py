@@ -25,7 +25,10 @@ class ConversationArchiver:
         try:
             base_path = os.path.join(self.config.HISTORY_DIR, "conversations", persona)
             os.makedirs(base_path, exist_ok=True)
-            file_path = os.path.join(base_path, f"{session_id}.json")
+            # rcoe: one file per archive. The same name each time kept only
+            # the latest 20 messages of a long conversation.
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            file_path = os.path.join(base_path, f"{session_id}_{stamp}.json")
 
             archive = {
                 "session_id": session_id,
