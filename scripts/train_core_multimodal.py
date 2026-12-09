@@ -1019,6 +1019,10 @@ def main():
     parser.add_argument("--lazy-vision", action="store_true",
                         help="Process each image when its sample is drawn instead of holding every "
                              "sample's pixels in memory (the 12B's 3,186 images were OOM-killed).")
+    parser.add_argument("--attn-impl", default="eager", choices=["eager", "sdpa"],
+                        help="Attention kernel. eager builds the [heads, seq, seq] matrix: on Qwen3-VL-8B "
+                             "it peaks 13.5 GB at 3584 tokens and fails at 4096; sdpa holds 8.9 GB at 5500 "
+                             "(measured 2026-12-09).")
     parser.add_argument("--chunked-loss", action="store_true",
                         help="Compute the loss over the vocabulary in checkpointed chunks instead "
                              "of full logits (Gemma 4 12B: 262k vocab; full logits failed at 1024 tokens).")
@@ -1263,7 +1267,7 @@ def main():
                 quantization_config=bnb_config,
                 device_map={"": 0},
                 low_cpu_mem_usage=True,
-                attn_implementation="eager",
+                attn_implementation=args.attn_impl,
             )
             _model_loaded = True
             log.info("Loaded via AutoModelForImageTextToText (VL arch detected)")
@@ -1276,7 +1280,7 @@ def main():
             quantization_config=bnb_config,
             device_map={"": 0},
             low_cpu_mem_usage=True,
-            attn_implementation="eager",
+            attn_implementation=args.attn_impl,
         )
     model.config.use_cache = False
     model.gradient_checkpointing_enable(

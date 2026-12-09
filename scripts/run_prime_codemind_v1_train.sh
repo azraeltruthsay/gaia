@@ -33,7 +33,7 @@ docker stop gaia-core gaia-audio gaia-prime >/dev/null
 for i in $(seq 1 30); do [ "$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits)" -lt 1500 ] && break; sleep 3; done
 nvidia-smi --query-gpu=memory.used --format=csv,noheader
 say "training $TAG ($STEPS steps)"
-study "export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True; TRAIN_LOG=$R/$TAG.log bash /gaia/GAIA_Project/scripts/train_core_multimodal_resilient.sh --base-model $B --text-curriculum $K/codemind/prime_codemind_v1/train.jsonl --no-vision --no-audio --lora-r 16 --steps $STEPS --save-steps 100 --steps-warmup 10 --lr 1e-4 --max-seq-length 6144 --version-tag $TAG --skip-merge --target-modules-regex '$TARGETS' --chat-template chatml --chunked-loss"; rc=$?
+study "export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True; TRAIN_LOG=$R/$TAG.log bash /gaia/GAIA_Project/scripts/train_core_multimodal_resilient.sh --base-model $B --text-curriculum $K/codemind/prime_codemind_v1/train.jsonl --no-vision --no-audio --lora-r 16 --steps $STEPS --save-steps 100 --steps-warmup 10 --lr 1e-4 --max-seq-length 6144 --version-tag $TAG --skip-merge --target-modules-regex '$TARGETS' --chat-template chatml --chunked-loss --attn-impl sdpa"; rc=$?
 say "training exited rc=$rc"
 study "grep -E 'Text samples|skipped|max_memory|CUDA out of memory|train_runtime' $R/$TAG.log | tail -6"
 if study "ls $A/gemma4_e4b_core_multimodal_$TAG/adapter_model.safetensors" >/dev/null 2>&1; then
