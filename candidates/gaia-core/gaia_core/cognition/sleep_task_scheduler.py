@@ -2159,41 +2159,26 @@ class SleepTaskScheduler:
             return ""
 
     def _codemind_propose(self, prompt: str) -> str | None:
-        """A fix proposal from whichever of her minds is loaded: Prime (with
-        the code-architect adapter when it exists), then Core. Never wakes
-        her. When no mind could answer, the detection being worked is kept
-        for a later cycle (a0aw.11: one was dropped, the cycle said
+        """A fix proposal from Prime (with the code-architect adapter when it
+        exists). Code is Prime's work, never Core's (Azrael, 2026-12-09); she
+        isn't woken for it. When Prime can't answer, the detection being worked
+        is kept for a later cycle (a0aw.11: one was dropped and the cycle said
         "complete"). Returns the proposed content, or None."""
         from gaia_core.models.vllm_remote_model import no_wake
-        messages = [{"role": "user", "content": prompt}]
-        failed = 0
-        pool = self.model_pool
-        for role in ("prime", "core"):
-            model = None
-            if pool is not None:
-                try:
-                    model = (pool.models.get("gpu_prime") or pool.models.get("prime")) if role == "prime" \
-                        else pool.get_model_for_role("core", lazy_load=False)
-                except Exception:  # noqa: BLE001 - this mind isn't there
-                    model = None
-            if model is None:
-                continue
+        model = None
+        if self.model_pool is not None:
+            model = self.model_pool.models.get("gpu_prime") or self.model_pool.models.get("prime")
+        if model is not None and hasattr(model, "create_chat_completion_with_adapter"):
             try:
                 with no_wake():
-                    if role == "prime" and hasattr(model, "create_chat_completion_with_adapter"):
-                        result = model.create_chat_completion_with_adapter(
-                            adapter_name="code-architect", messages=messages, max_tokens=4096, temperature=0.1)
-                    else:
-                        result = model.create_chat_completion(
-                            messages=messages, max_tokens=4096, temperature=0.1, stream=False)
+                    result = model.create_chat_completion_with_adapter(
+                        adapter_name="code-architect", messages=[{"role": "user", "content": prompt}],
+                        max_tokens=4096, temperature=0.1)
                 content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-                if content and content.strip():
-                    return self._clean_code_response(content)
-                return None   # a mind answered, with nothing: declined
-            except Exception as e:  # noqa: BLE001 - try the other mind
-                failed += 1
-                logger.info("CodeMind: %s couldn't propose (%s)", role, str(e)[:160])
-        logger.warning("CodeMind: no mind of hers is loaded to propose (%d tried); kept for later", failed)
+                return self._clean_code_response(content) if content and content.strip() else None
+            except Exception as e:  # noqa: BLE001 - Prime isn't there: keep the work
+                logger.info("CodeMind: Prime couldn't propose (%s)", str(e)[:160])
+        logger.warning("CodeMind: Prime isn't loaded to propose; kept for later")
         self._codemind_unavailable = True
         current = getattr(self, "_codemind_current", None)
         deferred = getattr(self, "_codemind_deferred", None)

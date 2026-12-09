@@ -14,6 +14,9 @@ class _Down:
 
 
 class _Up:
+    def create_chat_completion_with_adapter(self, **kw):
+        return self.create_chat_completion(**kw)
+
     def create_chat_completion(self, **kw):
         return {"choices": [{"message": {"content": "```\nfixed()\n```"}}]}
 
@@ -44,10 +47,16 @@ def test_no_mind_defers_the_current_detection():
     assert s._codemind_deferred == [{"description": "d"}]
 
 
-def test_core_answers_when_prime_is_down():
-    s = _sched(_Pool(_Down(), _Up()))
+def test_prime_answers():
+    s = _sched(_Pool(_Up(), None))
     assert s._codemind_propose("p") == "fixed()"
     assert s._codemind_unavailable is False and s._codemind_deferred == []
+
+
+def test_core_never_proposes_code():
+    s = _sched(_Pool(_Down(), _Up()))
+    assert s._codemind_propose("p") is None
+    assert s._codemind_deferred == [{"description": "d"}]
 
 
 def test_outside_a_cycle_it_just_returns_none():
