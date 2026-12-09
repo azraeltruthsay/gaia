@@ -54,9 +54,9 @@ _lock = threading.Lock()
 
 # 2026-12-09: a spot for each part of a name (Azrael). "names" stays the list of
 # everything someone answers to; these say which is which.
-# goes_by is the name she calls them, when it isn't their first name (an
-# Robert who goes by Rob).
-NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle", "goes_by")
+# preferred is the name she calls them when it isn't their first name (a
+# Robert who goes by Rob). Without it: first name, then handle.
+NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle", "preferred")
 
 
 def _now() -> str:
@@ -146,7 +146,7 @@ class PeopleRegistry:
                 parts[part] = value
                 if source:
                     person.setdefault("name_part_sources", {})[part] = source
-                if part in ("first", "handle", "goes_by") and value.lower() not in {n.lower() for n in person.get("names", [])}:
+                if part in ("first", "handle", "preferred") and value.lower() not in {n.lower() for n in person.get("names", [])}:
                     person.setdefault("names", []).append(value)
             else:
                 parts.pop(part, None)
@@ -730,11 +730,13 @@ def _display(person: Dict) -> str:
 
 
 def _main_name(person: Dict) -> str:
-    """What she calls them: the name they go by, else their first name, else
-    the name they were introduced by (told), else the first name on record."""
+    """What she calls them: their preferred name, else their first name, else
+    their handle; for someone with no name parts yet, the name they were
+    introduced by (told), else the first name on record."""
     parts = person.get("name") or {}
-    if parts.get("goes_by") or parts.get("first"):
-        return parts.get("goes_by") or parts["first"]
+    for part in ("preferred", "first", "handle"):
+        if parts.get(part):
+            return parts[part]
     sources = person.get("name_sources") or {}
     told = [n for n in person.get("names", []) if sources.get(n, "").startswith("told")
             and n != _screen_name(person)]
@@ -771,9 +773,9 @@ def answers_to(person: Dict) -> List[str]:
     and first + last."""
     parts = person.get("name") or {}
     out = list(person.get("names", []))
-    out += [parts[k] for k in ("goes_by", "first", "handle") if parts.get(k)]
+    out += [parts[k] for k in ("preferred", "first", "handle") if parts.get(k)]
     last = parts.get("last") or person.get("last_name")
-    out += [f"{parts[k]} {last}" for k in ("goes_by", "first") if parts.get(k) and last]
+    out += [f"{parts[k]} {last}" for k in ("preferred", "first") if parts.get(k) and last]
     return out
 
 

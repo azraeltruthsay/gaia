@@ -63,12 +63,20 @@ def test_merge_keeps_parts(reg):
     assert kept["name"] == {"first": "Sam", "last": "Smith"}
 
 
-def test_goes_by_is_what_she_calls_them(reg):
+def test_preferred_is_what_she_calls_them(reg):
     pid = reg.create("Robbie")["id"]
     reg.set_name(pid, "first", "Robert")
     reg.set_name(pid, "last", "Lane")
     assert P.called(reg.get(pid)) == "Robert"
-    reg.set_name(pid, "goes_by", "Rob")
+    reg.set_name(pid, "preferred", "Rob")
     p = reg.get(pid)
     assert P.called(p) == "Rob" and P.full_name(p) == "Robert Lane" and P._display(p) == "Rob Lane"
     assert {x["id"] for x in reg.find_by_name("robert lane")} == {x["id"] for x in reg.find_by_name("Rob")} == {pid}
+
+
+def test_a_handle_only_is_what_she_calls_them(reg):
+    pid = reg.create("someone")["id"]
+    reg.set_name(pid, "handle", "Skyfox")
+    assert P.called(reg.get(pid)) == "Skyfox"
+    reg.set_name(pid, "first", "Sam")
+    assert P.called(reg.get(pid)) == "Sam"
