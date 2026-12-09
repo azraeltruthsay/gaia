@@ -830,6 +830,8 @@ class DiscordInterface:
             # Accumulated response for the main model
             full_response = ""
             _sent_responses = set()  # Track sent messages to avoid double-sending
+            _pages_out: list = []    # pages she wrote this turn, attached to her next message
+            _page_sent = False
             completed_packet = None
 
             # Show typing indicator while GAIA processes the request
@@ -876,6 +878,10 @@ class DiscordInterface:
                                         # Accumulate Operator/Thinker tokens to send as a block
                                         full_response += val
                             
+                            elif event_type == "page":
+                                # A page she wrote (gaia_common.utils.pages): attached to her reply.
+                                _pages_out.append(event.get("value") or {})
+
                             elif event_type == "retract":
                                 # zdrj: the text before a tool call, taken back
                                 full_response = ""
@@ -890,7 +896,10 @@ class DiscordInterface:
                                 if full_response.strip():
                                     _sent_responses.add(full_response.strip())
                                     _voiced = await self._apply_voice_gate(full_response.strip())
-                                    await self._send_response(message_obj, _voiced, is_dm)
+                                    _voiced = self._honest_about_pages(_voiced, bool(_pages_out) or _page_sent)
+                                    _page_sent = await self._send_response(
+                                        message_obj, _voiced, is_dm, pages=_pages_out) or _page_sent
+                                    _pages_out = []
                                     full_response = ""
                             
                             elif event_type == "packet":
@@ -917,7 +926,10 @@ class DiscordInterface:
             # Skip if it duplicates something already sent via a flush event.
             if full_response.strip() and full_response.strip() not in _sent_responses:
                 _voiced = await self._apply_voice_gate(full_response.strip())
-                await self._send_response(message_obj, _voiced, is_dm)
+                _voiced = self._honest_about_pages(_voiced, bool(_pages_out) or _page_sent)
+                await self._send_response(message_obj, _voiced, is_dm, pages=_pages_out)
+            elif _pages_out:
+                await self._send_response(message_obj, "", is_dm, pages=_pages_out)
 
             # Record GAIA reply for typing-wake 48h gate
             if is_dm and _dm_blocklist:
@@ -1124,30 +1136,74 @@ class DiscordInterface:
             logger.debug("Addressed-name mentions unavailable", exc_info=True)
             return content
 
-    async def _send_response(self, message_obj: Any, content: str, is_dm: bool):
-        """Send response back to Discord."""
+    @staticmethod
+    def _honest_about_pages(text: str, page_sent: bool) -> str:
+        """A reply that says a page is ready when none was sent loses that
+        claim and offers one instead (2026-12-09: "The new page is ready")."""
+        if page_sent or not text:
+            return text
         try:
-            if not is_dm:
+            from gaia_common.utils.pages import claims_a_page, drop_page_claims
+            if claims_a_page(text):
+                logger.warning("Discord: her reply claimed a page that wasn't sent; claim replaced with an offer")
+                return drop_page_claims(text)
+        except Exception:
+            logger.debug("page-claim check unavailable", exc_info=True)
+        return text
+
+    @staticmethod
+    def _page_files(pages: list) -> list:
+        """discord.File for each page whose file lies in the pages folder."""
+        files = []
+        try:
+            import discord
+            from gaia_common.utils.pages import page_file
+            for rec in pages or []:
+                path = page_file(rec)
+                if path is None:
+                    logger.warning("Discord: page %s has no file in the pages folder", rec.get("id"))
+                    continue
+                files.append(discord.File(str(path), filename=rec.get("filename") or path.name))
+        except Exception:
+            logger.warning("Discord: couldn't attach page(s)", exc_info=True)
+        return files
+
+    async def _send_response(self, message_obj: Any, content: str, is_dm: bool, pages: list = None) -> bool:
+        """Send response back to Discord; pages are attached to its first message.
+        Returns True when a page was attached."""
+        attached = False
+        try:
+            if not is_dm and content:
                 content = self._mention_addressed(message_obj, content)
             # Split long messages (Discord 2000 char limit)
-            messages = self._split_message(content)
-            for msg in messages:
+            messages = self._split_message(content) if content else []
+            files = self._page_files(pages)
+            if files and not messages:
+                messages = [""]
+            for i, msg in enumerate(messages):
+                extra = {"files": files} if (i == 0 and files) else {}
                 if not is_dm and self._first_reply_to(message_obj):
                     # In a channel, her answer replies to the message it
                     # answers and pings its author, once per message.
                     try:
-                        await message_obj.reply(msg, mention_author=True)
+                        await message_obj.reply(msg, mention_author=True, **extra)
+                        attached = attached or bool(extra)
                         continue
                     except Exception:
                         logger.debug("Discord reply failed; sending plainly", exc_info=True)
-                await message_obj.channel.send(msg)
-            logger.info(f"Discord: Sent {len(messages)} message(s) to {'DM' if is_dm else 'channel'}")
+                        if extra:
+                            files = extra["files"] = self._page_files(pages)  # a File is read once
+                await message_obj.channel.send(msg, **extra)
+                attached = attached or bool(extra)
+            logger.info(f"Discord: Sent {len(messages)} message(s) to {'DM' if is_dm else 'channel'}"
+                        + (f" with {len(files)} page(s)" if attached else ""))
         except Exception as e:
             try:
                 from gaia_common.utils.error_logging import log_gaia_error
                 log_gaia_error(logger, "GAIA-WEB-040", f"target={'DM' if is_dm else 'channel'} error={e}", exc_info=True)
             except ImportError:
                 logger.error(f"Discord: Failed to send response: {e}", exc_info=True)
+        return attached
 
     def _split_message(self, content: str, max_length: int = 2000) -> list:
         """Split message into chunks respecting Discord's character limit."""

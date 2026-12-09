@@ -241,6 +241,11 @@ register("GAIA-CORE-079", "Attachment ingestion failed",
          "Check file size limits, supported formats, and disk space.",
          logging.ERROR, ErrorCategory.INTERNAL)
 
+register("GAIA-CORE-081", "Page writing failed",
+         "Writing a page she was asked for failed; the turn was answered "
+         "normally instead. Check the model's health and /shared/pages.",
+         logging.ERROR, ErrorCategory.INTERNAL)
+
 register("GAIA-CORE-080", "Model stream error",
          "Error during model streaming in ExternalVoice. "
          "The generation was aborted. Check model server health and VRAM.",

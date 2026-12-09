@@ -1577,6 +1577,13 @@ class AgentCore:
             if knowledge_base_name:
                 packet.content.data_fields.append(DataField(key='knowledge_base_name', value=knowledge_base_name, type='string'))
             packet = enhance_packet(packet)
+
+            _mark("pages")
+            # A page she writes and sends with her reply, or the last one again (turn/pages.py).
+            from gaia_core.cognition.turn import pages as _t_pages
+            if (yield from _t_pages.handle(self, packet, user_input, session_id, source, _metadata,
+                                           build=build_from_packet, selected_model_name=selected_model_name)):
+                return
             from gaia_core.cognition.turn import goal as _t_goal
             _goal_detector, _goal_inference = _t_goal.start(self, packet, session_id, pipeline_depth,
                                                             intent_reading=_intent_reading,
