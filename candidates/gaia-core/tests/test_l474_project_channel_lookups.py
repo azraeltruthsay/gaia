@@ -46,10 +46,11 @@ def test_project_channel_known(project):
     assert not tool_routing.in_project_channel("discord_channel_1")
 
 
-def _recall_packet(sid):
+def _recall_packet(sid, results=()):
     p = CognitionPacket(
         content=Content(original_prompt="What if the spirits run the tribes?", data_fields=[DataField(
-            key="web_grounding", value={"memory": {"conversation": True, "results": [], "topic": "spirits"}})]),
+            key="web_grounding", value={"memory": {"conversation": True, "results": list(results),
+                                                   "topic": "spirits"}})]),
         intent=Intent(user_intent="brainstorming"))
     p.header.session_id = sid
     return p
@@ -63,4 +64,20 @@ def test_empty_recall_in_project_channel_gets_the_full_prompt(project):
 
 def test_empty_recall_elsewhere_keeps_its_shape(project):
     msgs = prompt_builder.build_from_packet(_recall_packet("discord_dm_100000000000000001"))
+    assert msgs[0]["content"].startswith(TOOL_ANSWER_SYSTEM[:200])
+
+
+FOUND = [{"snippet": "Sam: the spirits could trade with the tribes"}]
+
+
+def test_found_recall_in_project_channel_gets_the_full_prompt(project):
+    # 2026-12-09: three old exchanges as her whole prompt; what was said minutes
+    # ago was gone and she made it up.
+    msgs = prompt_builder.build_from_packet(_recall_packet(SID, FOUND))
+    assert not msgs[0]["content"].startswith(TOOL_ANSWER_SYSTEM[:200])
+    assert any("[Project: The game]" in str(m.get("content")) for m in msgs)
+
+
+def test_found_recall_elsewhere_keeps_its_shape(project):
+    msgs = prompt_builder.build_from_packet(_recall_packet("discord_dm_100000000000000001", FOUND))
     assert msgs[0]["content"].startswith(TOOL_ANSWER_SYSTEM[:200])

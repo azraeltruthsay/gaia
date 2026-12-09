@@ -1531,14 +1531,16 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             _routed_answer = (ABOUT_ASKER_LABEL, _about)
     if not _routed_answer:
         _recall_text = conversation_recall_text(packet)
-        # l474: in a project's channel, a search of the record that found
-        # nothing isn't the answer to an idea; the full prompt (with the
-        # project record and the conversation) is. "Nothing about <topic>."
-        # as her whole prompt came out as "The recall yielded no relevant
-        # past discussion on this topic." (#gamedev, 2026-12-08).
-        if (_recall_text is not None and _recall_text.startswith("Nothing")
-                and project_block_for(packet_session_id(packet))):
-            logger.info("PromptBuilder: empty recall in a project channel; full prompt (l474)")
+        # l474: in a project's channel the full prompt (the conversation, its
+        # recalled turns and the project record) answers a question about the
+        # conversation; a recall in its place drops what was said minutes ago.
+        # Empty, "Nothing about <topic>." came out as "The recall yielded no
+        # relevant past discussion" (#gamedev, 2026-12-08). Found, "what do
+        # you think about the earlier discussion about streams?" got 3 old
+        # exchanges as her whole prompt, and she made up what was said and
+        # spoke of "the snippet above" (2026-12-09).
+        if _recall_text is not None and project_block_for(packet_session_id(packet)):
+            logger.info("PromptBuilder: recall in a project channel; full prompt (l474)")
             _recall_text = None
         if _recall_text is not None:
             # 6qzb: the record was searched for this turn, so it is answered
