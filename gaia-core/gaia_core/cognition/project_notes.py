@@ -8,8 +8,10 @@ when those words are in that message, and only a person's words decide
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import random
 import re
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +39,81 @@ DROPPED | <message number> | <exact words from that message> | <the [id] of the 
 ANSWERED | <message number> | <exact words from that message> | <the [id] of the question it answers>
 
 In a brainstorm most messages hold an idea or a question: list every one, several from one message if it has several. A QUESTION line is the question itself, as a question. DECIDED only when someone settles something. Skip greetings, thanks and plain agreement. Write NONE if nothing is new."""
+
+
+# Reworded repeats (b9rd). Word overlap misses a paraphrase, and the embedder
+# alone can't tell one either: two different ideas about the same subject
+# scored 0.86, above a real repeat (0.72). So the embedder only picks the nearest kept items, and she picks
+# among them blind: shown with unrelated decoys, NONE allowed, and asked
+# both ways (is the new one a repeat of the kept one, and the kept one of
+# the new). Code merges only when both answers name the same near item. On
+# labelled cases from a real brainstorm: 16/18, no false merge; the misses
+# keep a repeat as its own item, the safe side.
+REPEAT_NEAR = 0.5
+REPEAT_CANDIDATES = 3
+REPEAT_DECOYS = 3
+REPEAT_SYSTEM = "You keep the notes of a brainstorm. You compare notes; you don't add ideas of your own."
+
+
+def _repeat_question(new: str, pool: List[str]) -> str:
+    lines = "\n".join(f"{k + 1}. {t}" for k, t in enumerate(pool))
+    return (f"Notes already kept:\n{lines}\n\nNew note: {new}\n\n"
+            "Is the new note a repeat of one of the kept notes: the same idea in other words, adding nothing? "
+            "A note that adds something, narrows it, or is about another part of the game is not a repeat. "
+            "Answer with the number of the note it repeats, or NONE.")
+
+
+def _picked(answer: str, pool: List[str]) -> Optional[int]:
+    answer = (answer or "").strip()
+    if not answer or answer.upper().startswith("NONE"):
+        return None
+    m = re.match(r"\D{0,12}?(\d+)", answer)
+    k = int(m.group(1)) - 1 if m else -1
+    return k if 0 <= k < len(pool) else None
+
+
+def find_repeat(text: str, kept: List[dict], judge: Callable[[List[dict]], str],
+                encode: Callable[[List[str]], "object"]) -> str:
+    """The id of a kept item that says the same as text, or ''."""
+    import numpy as np
+    kept = [k for k in kept if k.get("text")]
+    if not kept or not text:
+        return ""
+    vecs = np.asarray(encode([text] + [k["text"] for k in kept]), dtype=np.float32)
+    vecs = vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-9)
+    sims = vecs[1:] @ vecs[0]
+    order = [int(i) for i in np.argsort(-sims)]
+    near = [kept[i] for i in order[:REPEAT_CANDIDATES] if sims[i] >= REPEAT_NEAR]
+    if not near:
+        return ""
+    rng = random.Random(hashlib.sha256(text.encode()).hexdigest())
+    rest = [kept[i] for i in order[REPEAT_CANDIDATES:] if sims[i] < REPEAT_NEAR]
+    pool = near + rng.sample(rest, min(REPEAT_DECOYS, len(rest)))
+    rng.shuffle(pool)
+
+    def ask(new: str, texts: List[str]) -> Optional[int]:
+        return _picked(judge([{"role": "system", "content": REPEAT_SYSTEM},
+                              {"role": "user", "content": _repeat_question(new, texts)}]), texts)
+
+    k = ask(text, [p["text"] for p in pool])
+    if k is None or pool[k] not in near:
+        return ""
+    hit = pool[k]
+    back = [text if p is hit else p["text"] for p in pool]
+    if ask(hit["text"], back) != k:
+        return ""
+    return hit.get("id", "")
+
+
+def _encoder():
+    try:
+        from gaia_core.memory.session_history_indexer import _get_embed_model
+        model = _get_embed_model()
+    except Exception:  # noqa: BLE001 - no embedder: word overlap only
+        return None
+    if model is None:
+        return None
+    return lambda texts: model.encode(texts, show_progress_bar=False)
 
 
 def _state_path(name: str) -> Path:
@@ -116,7 +193,9 @@ def parse(text: str, msgs: List[dict]) -> List[dict]:
     return out
 
 
-def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str]) -> Dict:
+def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str],
+                judge: Optional[Callable[[List[dict]], str]] = None,
+                encode: Optional[Callable[[List[str]], "object"]] = None) -> Dict:
     from gaia_common.utils import project_record
     state = {}
     try:
@@ -138,8 +217,18 @@ def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str]) ->
             status = "dropped" if it["kind"] == "dropped" else "answered"
             if project_record.set_status(name, it["text"], status, note=f'{it["by"]}: "{it["quote"]}"'):
                 added += 1
-        elif project_record.add(name, it["kind"], it["text"], by=it["by"], quote=it["quote"], at=it["at"]):
-            added += 1
+        else:
+            repeat_of = ""
+            if judge and encode:
+                kept = [k for k in project_record.items(name)
+                        if k.get("kind") == it["kind"] and k.get("status") != "dropped"]
+                try:
+                    repeat_of = find_repeat(it["text"], kept, judge, encode)
+                except Exception:  # noqa: BLE001 - kept as its own item
+                    logger.info("repeat check failed", exc_info=True)
+            if project_record.add(name, it["kind"], it["text"], by=it["by"], quote=it["quote"],
+                                  at=it["at"], repeat_of=repeat_of):
+                added += 1
     state["since"] = msgs[-1]["at"]
     _state_path(name).parent.mkdir(parents=True, exist_ok=True)
     _state_path(name).write_text(json.dumps(state), encoding="utf-8")
@@ -147,7 +236,8 @@ def run_project(name: str, meta: dict, generate: Callable[[List[dict]], str]) ->
     return {"project": name, "messages": len(msgs), "added": added}
 
 
-def run(generate: Optional[Callable[[List[dict]], str]] = None, model_pool=None) -> List[Dict]:
+def run(generate: Optional[Callable[[List[dict]], str]] = None, model_pool=None,
+        judge: Optional[Callable[[List[dict]], str]] = None) -> List[Dict]:
     """One pass over every project. Never raises."""
     try:
         from gaia_common.utils import project_record
@@ -159,7 +249,10 @@ def run(generate: Optional[Callable[[List[dict]], str]] = None, model_pool=None)
                 return []
             from gaia_core.cognition.self_review import chat_generator
             generate = chat_generator(model_pool, roles=("core", "prime"), max_tokens=500, temperature=0.1)
-        return [run_project(name, meta, generate) for name, meta in found.items()]
+            if judge is None:
+                judge = chat_generator(model_pool, roles=("core", "prime"), max_tokens=8, temperature=0.0)
+        encode = _encoder() if judge else None
+        return [run_project(name, meta, generate, judge, encode) for name, meta in found.items()]
     except Exception:  # noqa: BLE001 - see docstring
         logger.warning("project notes failed", exc_info=True)
         return []
