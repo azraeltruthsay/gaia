@@ -1015,9 +1015,9 @@ def recall_answer(question: str) -> Optional[GroundingContext]:
 def _who(session_id: str) -> str:
     """The name on a past conversation, if she knows it (751u)."""
     try:
-        from gaia_common.utils.people import PeopleRegistry
+        from gaia_common.utils.people import PeopleRegistry, called
         person = PeopleRegistry().for_session(session_id)
-        return person["names"][0] if person else "the person there"
+        return called(person) or "the person there"
     except Exception:
         return "the person there"
 
@@ -1029,7 +1029,8 @@ def _belongs_to(session_id: str, topic: str) -> bool:
         person = PeopleRegistry().for_session(session_id)
     except Exception:
         return False
-    return bool(person) and bool({n.lower() for n in person.get("names", [])} & set(topic.lower().split()))
+    from gaia_common.utils.people import answers_to
+    return bool(person) and bool({n.lower() for n in answers_to(person)} & set(topic.lower().split()))
 
 
 def _people_named(topic: str) -> List[Dict[str, Any]]:
@@ -1070,7 +1071,8 @@ def _elsewhere(memory, session_id: str, topic: str, question: str, top_k: int = 
     picked: List[Dict[str, Any]] = []
     for person in _people_named(topic):
         theirs = {a.get("id") for a in person.get("accounts", []) if a.get("kind") == "session"}
-        for name in person.get("names", [])[:1]:
+        from gaia_common.utils.people import called
+        for name in [n for n in [called(person)] if n]:
             for h in memory.recall_elsewhere(session_id, name, top_k=8):
                 if h.get("session_id") in theirs and not _echo(h):
                     picked.append(h)
@@ -1112,13 +1114,13 @@ def _askers_other_sessions(session_id: str, memory) -> List[str]:
             found.append(f"discord_dm_{op_id}")
         op_name = os.environ.get("GAIA_OPERATOR_NAME", "Azrael").casefold()
         try:
-            from gaia_common.utils.people import PeopleRegistry
+            from gaia_common.utils.people import PeopleRegistry, answers_to
             registry = PeopleRegistry()
         except Exception:
             registry = None
         for path in sorted(memory.root.glob("web_*.jsonl")):
             owner = registry.for_session(path.stem) if registry else None
-            if owner and op_name not in {n.casefold() for n in owner.get("names", [])}:
+            if owner and op_name not in {n.casefold() for n in answers_to(owner)}:
                 continue
             found.append(path.stem)
     out, seen = [], {session_id}

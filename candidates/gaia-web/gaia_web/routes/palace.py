@@ -119,7 +119,8 @@ async def overview() -> dict:
 @router.get("/people")
 async def people(q: str = "", limit: int = Query(50, ge=1, le=MAX_LIMIT), offset: int = Query(0, ge=0)) -> dict:
     found = [p for p in _people() if _matches(q, p.get("names"), p.get("relationship"), p.get("facts"))]
-    return _page(sorted(found, key=lambda p: (p.get("names") or [""])[0].lower()), limit, offset)
+    from gaia_common.utils.people import called
+    return _page(sorted(found, key=lambda p: called(p).lower()), limit, offset)
 
 
 @router.get("/lookups")
@@ -153,7 +154,8 @@ async def conversations(q: str = "", limit: int = Query(50, ge=1, le=MAX_LIMIT),
     for path in (_root() / "conversations").glob("*.jsonl"):
         records = _conversation(path)
         person = _person_of(path.stem, everyone)
-        name = (person.get("names") or [""])[0] if person else ""
+        from gaia_common.utils.people import called
+        name = called(person)
         if not _matches(q, path.stem, name, [r.get("user") for r in records], [r.get("reply") for r in records]):
             continue
         rows.append({"session_id": path.stem, "person": name, "exchanges": len(records),
