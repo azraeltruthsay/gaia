@@ -92,9 +92,11 @@ def _similar(a: str, b: str) -> bool:
     return bool(ta and tb) and len(ta & tb) / min(len(ta), len(tb)) >= _SIMILAR
 
 
-def add(name: str, kind: str, text: str, by: str = "", quote: str = "", at: str = "") -> Optional[dict]:
+def add(name: str, kind: str, text: str, by: str = "", quote: str = "", at: str = "",
+        repeat_of: str = "") -> Optional[dict]:
     """Add an item; a near-repeat of an open item of the same kind is noted on
-    it instead (count). Returns the item, or None if refused."""
+    it instead (count). repeat_of names an item already judged the same idea in
+    other words (project_notes.find_repeat). Returns the item, or None if refused."""
     kind = (kind or "").strip().lower()
     text = (text or "").strip()
     if kind not in KINDS or not text:
@@ -104,7 +106,8 @@ def add(name: str, kind: str, text: str, by: str = "", quote: str = "", at: str 
         rec = _read(path, {"items": []})
         its = rec.setdefault("items", [])
         for it in its:
-            if it.get("kind") == kind and it.get("status") != "dropped" and _similar(it.get("text", ""), text):
+            if it.get("kind") == kind and it.get("status") != "dropped" and (
+                    it.get("id") == repeat_of or _similar(it.get("text", ""), text)):
                 it["count"] = int(it.get("count") or 1) + 1
                 if by and by not in (it.get("also_by") or []) and by != it.get("by"):
                     it.setdefault("also_by", []).append(by)
