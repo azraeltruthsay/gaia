@@ -61,3 +61,14 @@ def test_merge_keeps_parts(reg):
     reg.set_name(b, "last", "Smith")
     kept = reg.merge(a, b, why="same person", by="test")
     assert kept["name"] == {"first": "Sam", "last": "Smith"}
+
+
+def test_goes_by_is_what_she_calls_them(reg):
+    pid = reg.create("Robbie")["id"]
+    reg.set_name(pid, "first", "Robert")
+    reg.set_name(pid, "last", "Lane")
+    assert P.called(reg.get(pid)) == "Robert"
+    reg.set_name(pid, "goes_by", "Rob")
+    p = reg.get(pid)
+    assert P.called(p) == "Rob" and P.full_name(p) == "Robert Lane" and P._display(p) == "Rob Lane"
+    assert {x["id"] for x in reg.find_by_name("robert lane")} == {x["id"] for x in reg.find_by_name("Rob")} == {pid}

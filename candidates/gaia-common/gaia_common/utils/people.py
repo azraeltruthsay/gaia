@@ -54,7 +54,9 @@ _lock = threading.Lock()
 
 # 2026-12-09: a spot for each part of a name (Azrael). "names" stays the list of
 # everything someone answers to; these say which is which.
-NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle")
+# goes_by is the name she calls them, when it isn't their first name (an
+# Andrew who goes by Andy).
+NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle", "goes_by")
 
 
 def _now() -> str:
@@ -144,7 +146,7 @@ class PeopleRegistry:
                 parts[part] = value
                 if source:
                     person.setdefault("name_part_sources", {})[part] = source
-                if part in ("first", "handle") and value.lower() not in {n.lower() for n in person.get("names", [])}:
+                if part in ("first", "handle", "goes_by") and value.lower() not in {n.lower() for n in person.get("names", [])}:
                     person.setdefault("names", []).append(value)
             else:
                 parts.pop(part, None)
@@ -728,11 +730,11 @@ def _display(person: Dict) -> str:
 
 
 def _main_name(person: Dict) -> str:
-    """What she calls them: their first name, else the name they were
-    introduced by (told), else the first name on record."""
-    first = (person.get("name") or {}).get("first")
-    if first:
-        return first
+    """What she calls them: the name they go by, else their first name, else
+    the name they were introduced by (told), else the first name on record."""
+    parts = person.get("name") or {}
+    if parts.get("goes_by") or parts.get("first"):
+        return parts.get("goes_by") or parts["first"]
     sources = person.get("name_sources") or {}
     told = [n for n in person.get("names", []) if sources.get(n, "").startswith("told")
             and n != _screen_name(person)]
@@ -769,9 +771,9 @@ def answers_to(person: Dict) -> List[str]:
     and first + last."""
     parts = person.get("name") or {}
     out = list(person.get("names", []))
-    out += [parts[k] for k in ("first", "handle") if parts.get(k)]
-    if parts.get("first") and (parts.get("last") or person.get("last_name")):
-        out.append(f"{parts['first']} {parts.get('last') or person.get('last_name')}")
+    out += [parts[k] for k in ("goes_by", "first", "handle") if parts.get(k)]
+    last = parts.get("last") or person.get("last_name")
+    out += [f"{parts[k]} {last}" for k in ("goes_by", "first") if parts.get(k) and last]
     return out
 
 
