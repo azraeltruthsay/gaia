@@ -30,6 +30,7 @@ Runs as root (systemd unit gaia-page-pool.service). Stdlib only.
   PAGE_POOL_MIN_AVAILABLE_GB  release the pool below this MemAvailable (default 4)
   PAGE_POOL_INTERVAL  seconds between cache checks (default 600)
   PAGE_POOL_POLL      seconds between gear checks (default 15)
+  PAGE_POOL_AFTER_RESUME  seconds to do nothing after the host wakes (default 300)
   ORCHESTRATOR_URL    to skip clearing during a gear shift and release the pool
                       while training (MEDITATION) owns the machine
   DOCTOR_URL          maintenance flag (/maintenance/status); unreachable = not
@@ -182,7 +183,7 @@ def orchestrator_state(url):
     try:
         with urllib.request.urlopen(f"{url}/lifecycle/state", timeout=5) as r:
             d = json.load(r)
-    except Exception:
+    except Exception:  # noqa: BLE001 - unreachable or unreadable: state unknown
         return None, False
     loading = any(t.get("loading") for t in (d.get("tiers") or {}).values())
     return d.get("state"), loading
@@ -192,7 +193,7 @@ def maintenance_active(url):
     try:
         with urllib.request.urlopen(f"{url}/maintenance/status", timeout=5) as r:
             return bool(json.load(r).get("active"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - unreachable = not in maintenance
         return False
 
 
@@ -240,6 +241,23 @@ def tend_cache(pool, cfg, loading):
                  (mi["Cached"] - after["Cached"]) / GB, other / GB, pool.bytes / GB)
 
 
+RESUME_GAP = 60
+
+
+def clocks():
+    return time.time(), time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def resumed(prev, now, poll):
+    """Seconds the host slept between two ticks, or 0. The loop ticks every
+    poll seconds; a much longer gap on the wall or boot clock is a sleep.
+    Right after a wake the disk can stall (the WSL wake hang, 2026-12-09),
+    and an overdue sync + drop_caches then waits in D state with everything
+    else, so the pool stays quiet for a while."""
+    gap = max(now[0] - prev[0], now[1] - prev[1])
+    return gap if gap > poll + RESUME_GAP else 0
+
+
 def cycle(pool, cfg, check_cache=True):
     state, loading = orchestrator_state(cfg["orch"])
     if state is not None and maintenance_active(cfg.get("doctor", "")):
@@ -261,13 +279,28 @@ def main():
         "poll": int(_env("PAGE_POOL_POLL", "15")),
         "orch": _env("ORCHESTRATOR_URL", "http://localhost:6410"),
         "doctor": _env("DOCTOR_URL", "http://localhost:6419"),
+        "after_resume": int(_env("PAGE_POOL_AFTER_RESUME", "300")),
     }
     pool = Pool()
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
     log.info("page pool: next-gear files from %s, headroom %.0f GB", cfg["dir"], cfg["headroom"] / GB)
     last_cache = 0.0
+    tick = clocks()
+    quiet_until = 0.0
     while not stop:
+        now = clocks()
+        slept = resumed(tick, now, cfg["poll"])
+        tick = now
+        if slept:
+            quiet_until = now[0] + cfg["after_resume"]
+            log.info("host woke after %.0f s asleep; quiet for %d s", slept, cfg["after_resume"])
+        if now[0] < quiet_until:
+            for _ in range(cfg["poll"]):
+                if stop:
+                    break
+                time.sleep(1)
+            continue
         due = time.time() - last_cache >= cfg["interval"]
         try:
             cycle(pool, cfg, check_cache=due)
@@ -275,6 +308,7 @@ def main():
             log.exception("cycle failed")
         if due:
             last_cache = time.time()
+        tick = clocks()   # the gap is measured across the wait, not the work
         for _ in range(cfg["poll"]):
             if stop:
                 break

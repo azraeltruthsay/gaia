@@ -1,4 +1,5 @@
 import os
+
 import page_pool as pp
 
 
@@ -97,3 +98,9 @@ def test_maintenance_releases_the_pool(tmp_path, monkeypatch):
     pp.cycle(pool, cfg)                                       # out of maintenance: holds for the wake
     assert [os.path.basename(v[2]) for v in pool.held.values()] == ["gpu.gguf"]
     pool.release_all()
+
+
+def test_a_long_gap_is_a_wake():
+    assert pp.resumed((1000.0, 50.0), (1015.0, 65.0), 15) == 0
+    assert pp.resumed((1000.0, 50.0), (1000.0 + 8 * 3600, 65.0), 15) == 8 * 3600
+    assert pp.resumed((1000.0, 50.0), (1015.0, 50.0 + 3600), 15) == 3600 - 0
