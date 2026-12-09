@@ -3079,6 +3079,16 @@
       "gaia-core/gaia_core/cognition/sleep_wake_manager.py"
      ]
     },
+    "LOGS_DIR": {
+     "candidate": null,
+     "code": [
+      "'/logs'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/memory/chat_log.py"
+     ]
+    },
     "LOG_LEVEL": {
      "candidate": "INFO",
      "code": [
