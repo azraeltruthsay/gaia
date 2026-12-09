@@ -55,7 +55,7 @@ _lock = threading.Lock()
 # 2026-12-09: a spot for each part of a name (Azrael). "names" stays the list of
 # everything someone answers to; these say which is which.
 # goes_by is the name she calls them, when it isn't their first name (an
-# Andrew who goes by Andy).
+# Robert who goes by Rob).
 NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle", "goes_by")
 
 
