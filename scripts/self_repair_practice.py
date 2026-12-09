@@ -31,8 +31,8 @@ import tarfile
 import time
 from pathlib import Path
 
-PKGS = ("candidates/gaia-core", "candidates/gaia-common")
-MAX_SRC_LINES = 40          # changed lines in the fixed file
+PKGS = ("candidates/gaia-core", "candidates/gaia-common", "candidates/gaia-mcp")
+MAX_SRC_LINES = int(os.environ.get("PRACTICE_MAX_LINES", "40"))  # changed lines in the fixed file
 LARGE_FILE = 30000          # like CodeMind: past this she sees the function only
 TEST_TIMEOUT = 180
 MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777"}
@@ -109,7 +109,7 @@ def _pytest(ws: Path, case: dict, code: str) -> tuple:
     """(passed, output) for the case's tests with `code` as the source file."""
     tree = ws / "tree"
     (tree / case["src"]).write_text(code)
-    env = dict(os.environ, PYTHONPATH=f"{tree}/candidates/gaia-core:{tree}/candidates/gaia-common")
+    env = dict(os.environ, PYTHONPATH=f"{tree}/candidates/gaia-core:{tree}/candidates/gaia-common:{tree}/candidates/gaia-mcp")
     tests = [str(tree / t) for t in case["tests"]]
     try:
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
@@ -197,6 +197,69 @@ def run(work: Path, mind: str) -> None:
           f"({len(results) - len(valid)} dropped); results-{mind}-{stamp}.jsonl")
 
 
+def gold_patch(before: str, fixed: str, shown: str) -> str:
+    """SEARCH/REPLACE blocks that turn `before` into `fixed`: each change with
+    the least context (2 lines or more) that makes its SEARCH unique, all of
+    it inside what she is shown. "" when that can't be done."""
+    import difflib
+    a, b = before.splitlines(keepends=True), fixed.splitlines(keepends=True)
+    blocks = []
+    for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(2):
+        i1, i2, j1, j2 = group[0][1], group[-1][2], group[0][3], group[-1][4]  # context included
+        for extra in range(0, 10):
+            lo, hi = max(0, i1 - extra), min(len(a), i2 + extra)
+            search = "".join(a[lo:hi])
+            if search.strip() and before.count(search) == 1 and search in shown:
+                break
+        else:
+            return ""
+        replace = "".join(a[lo:i1]) + "".join(b[j1:j2]) + "".join(a[i2:hi])
+        blocks.append((lo, hi, search, replace))
+    for (_, h1, *_), (l2, *_) in zip(blocks, blocks[1:]):
+        if l2 < h1:
+            return ""  # overlapping context: one block would have to hold both
+    return "\n".join(f"<<<<<<< SEARCH\n{s_.rstrip(chr(10))}\n=======\n{r.rstrip(chr(10))}\n>>>>>>> REPLACE"
+                     for _, _, s_, r in blocks)
+
+
+def examples(work: Path, out: Path) -> None:
+    """Training examples: a verified case (tests fail before, pass with the
+    fix), CodeMind's fix prompt, and the real fix as patch blocks."""
+    sys.path[:0] = ["/repo/candidates/gaia-common"]
+    from gaia_common.utils.codemind_engine import CodeMindEngine
+    from gaia_common.utils.codemind_issues import excerpt
+    from gaia_common.utils.codemind_patch import apply_patch, parse_patch_blocks
+
+    n = kept = 0
+    with open(out, "a", encoding="utf-8") as fh:
+        for ws in sorted(p for p in work.iterdir() if (p / "case.json").is_file()):
+            n += 1
+            case = json.loads((ws / "case.json").read_text())
+            before, fixed = (ws / "before.py").read_text(), (ws / "fixed.py").read_text()
+            shown = before if len(before) <= LARGE_FILE else excerpt(before, case["function"])
+            if not shown:
+                continue
+            ok_fixed, _ = _pytest(ws, case, fixed)
+            ok_before, out_before = _pytest(ws, case, before)
+            if not ok_fixed or ok_before:
+                continue
+            answer = gold_patch(before, fixed, shown)
+            blocks, perr = parse_patch_blocks(answer) if answer else ([], "no patch")
+            patched, _ = (None, perr) if perr else apply_patch(before, blocks)
+            if patched is None or patched.rstrip() != fixed.rstrip():
+                print(f"{case['commit']}: gold patch doesn't reproduce the fix", flush=True)
+                continue
+            where = f"The bug is in {case['function']}(). " if case["function"] else ""
+            issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
+            prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
+                                                     file_content=shown, patch_mode=True)
+            fh.write(json.dumps({"commit": case["commit"], "kind": "codemind_patch", "messages": [
+                {"role": "user", "content": prompt}, {"role": "assistant", "content": answer}]}) + "\n")
+            kept += 1
+            print(f"{case['commit']}: example ({len(blocks)} block(s))", flush=True)
+    print(f"{kept} examples from {n} cases -> {out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -206,8 +269,16 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--work", type=Path, required=True)
     r.add_argument("--mind", choices=sorted(MINDS), default="core")
+    e = sub.add_parser("examples")
+    e.add_argument("--work", type=Path, required=True)
+    e.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
-    prepare(a.out, a.commits) if a.cmd == "prepare" else run(a.work, a.mind)
+    if a.cmd == "prepare":
+        prepare(a.out, a.commits)
+    elif a.cmd == "run":
+        run(a.work, a.mind)
+    else:
+        examples(a.work, a.out)
 
 
 if __name__ == "__main__":

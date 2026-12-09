@@ -147,6 +147,22 @@ def format_text_pair(instruction: str, output: str) -> str:
     )
 
 
+def format_messages(messages: list) -> str:
+    """A whole conversation in the active chat template (wcxz.3). Only the
+    LAST assistant turn is scored (the collator masks up to the last assistant
+    marker), so a multi-turn exercise is one sample per assistant step, each
+    ending in the step it teaches."""
+    if CHAT_TEMPLATE == "chatml":
+        return "\n".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>" for m in messages)
+    out = []
+    for m in messages:
+        if m["role"] == "assistant":
+            out.append(f"{_gemma_assistant_open(m['content'])}{m['content']}<turn|>")
+        else:
+            out.append(f"<|turn>{m['role']}<turn|>\n{m['content']}")
+    return "\n".join(out)
+
+
 def format_vision_prompt(instruction: str, output: str, img_placeholder: str) -> str:
     """Format a vision+text training pair. Image placeholder is inlined at
     the start of the user turn; the processor expands it into boi + soft
@@ -322,7 +338,8 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                 if not line:
                     continue
                 d = json.loads(line)
-                text = format_text_pair(d["instruction"], d["output"])
+                text = (format_messages(d["messages"]) if "messages" in d
+                        else format_text_pair(d["instruction"], d["output"]))
                 tok = processor.tokenizer(
                     text, return_tensors="pt", truncation=True,
                     max_length=MAX_SEQ_LENGTH,
@@ -983,6 +1000,8 @@ def main():
                         help="Skip audio samples (explicit form; equivalent "
                              "to not passing --audio-curriculum-name). Useful "
                              "for text-only Prime training on Qwen3-VL.")
+    parser.add_argument("--max-seq-length", type=int, default=None,
+                        help="Override MAX_SEQ_LENGTH (default 1024); long text like CodeMind prompts needs more")
     parser.add_argument("--chat-template", choices=("auto", "gemma4", "chatml"),
                         default="auto",
                         help="Chat template wrapping at training time. "
@@ -1062,7 +1081,9 @@ def main():
     # Chat-template selection (Gemma 4 turn tags vs Qwen ChatML). Auto-detect
     # from base model path so Prime training on Qwen3-VL uses ChatML and Core
     # training on Gemma 4 keeps turn-tags. Override with --chat-template.
-    global CHAT_TEMPLATE
+    global CHAT_TEMPLATE, MAX_SEQ_LENGTH
+    if args.max_seq_length:
+        MAX_SEQ_LENGTH = args.max_seq_length
     if args.chat_template == "auto":
         CHAT_TEMPLATE = _detect_chat_template(BASE_MODEL)
         log.info("Chat template auto-detected: %s (from base=%s)",
