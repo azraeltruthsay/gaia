@@ -44,3 +44,15 @@ def test_time_formats():
     assert H._extract_time_from_response("9:44 p.m.") == (21, 44)
     assert H._extract_time_from_response("12:05 AM") == (0, 5)
     assert H._extract_time_from_response("nine forty-four") is None
+
+
+def test_a_24_hour_time_is_read():
+    from datetime import datetime
+    told = datetime(2026, 12, 9, 6, 59)
+    r = H.validate_time_response("06:59 — a good time to start the day. What can I do for you?", told=told)
+    assert r["valid"] and r["claimed_time"] == "6:59 AM"
+    assert H._extract_time_from_response("It's 18:05 now") == (18, 5)
+    # a bare time is read in the half of the day nearer the one she was told
+    assert H.validate_time_response("It's 7:00", told=datetime(2026, 12, 9, 19, 1))["valid"]
+    assert not H.validate_time_response("It's 7:30", told=datetime(2026, 12, 9, 19, 1))["valid"]
+    assert H._extract_time_from_response("12:00:01") is None
