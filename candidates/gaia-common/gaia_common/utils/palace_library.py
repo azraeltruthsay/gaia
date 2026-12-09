@@ -256,8 +256,31 @@ def _gen_foyer() -> Optional[Dict[str, str]]:
     return docs
 
 
+def _gen_project_records() -> Optional[Dict[str, str]]:
+    """2fmh: one doc per project, everything on its record (project_record).
+    None when this process can't see the projects."""
+    from gaia_common.utils import project_record
+    found = project_record.projects()
+    if not found:
+        return None
+    docs: Dict[str, str] = {}
+    index = ["# Project records", "",
+             "What's decided, open and on the table in each project people are building with me, "
+             "kept by code from the conversation in its channels.", ""]
+    for name, meta in found.items():
+        text = project_record.render_full(name)
+        if text:
+            docs[f"{name}.md"] = text
+            index.append(f"- {name}.md: {meta.get('title') or name}")
+    if not docs:
+        return None
+    docs["_index.md"] = "\n".join(index) + "\n"
+    return docs
+
+
 GENERATORS: Dict[str, Callable[..., Optional[Dict[str, str]]]] = {
     "foyer": _gen_foyer,
+    "project_records": _gen_project_records,
     "domain_tools": _gen_domain_tools,
     "outcome_patterns": _gen_outcome_patterns,
     "system_digest": _gen_system_digest,

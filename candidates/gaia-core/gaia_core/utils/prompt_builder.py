@@ -435,12 +435,20 @@ def packet_session_id(packet) -> str:
     return str(getattr(hdr, "session_id", None) or getattr(packet, "session_id", "") or "")
 
 
-def project_block_for(session_id: str) -> str:
-    """The project record for a project channel ("" elsewhere, or on error)."""
+def project_block_for(session_id: str, said: str = "") -> str:
+    """The project record for a project channel ("" elsewhere, or on error).
+    With what was just said, the items on record related to it are added
+    (project_lookup)."""
     try:
         from gaia_common.utils import project_record
         name = project_record.project_for_session(session_id or "")
-        return project_record.block(name) if name else ""
+        if not name:
+            return ""
+        more = None
+        if said:
+            from gaia_core.cognition.project_lookup import related
+            more = lambda rest: related(said, rest)  # noqa: E731
+        return project_record.block(name, more=more)
     except Exception:
         logger.debug("project record unavailable", exc_info=True)
         return ""
@@ -2765,7 +2773,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         final_prompt.append(session_rag_prompt)     # Tier 1.5
     # 2fmh: in a project's channel, its record (decided / open / ideas) on
     # every turn, casual ones too: a decision from hours ago is still decided.
-    _project = project_block_for(packet_session_id(packet))
+    _project = project_block_for(packet_session_id(packet),
+                                 getattr(packet.content, 'original_prompt', '') or '')
     if _project:
         final_prompt.append({"role": "system", "content": _project})
 
