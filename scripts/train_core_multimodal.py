@@ -1419,11 +1419,11 @@ def main():
         (checkpoint). Same value as the full loss (6.0353 vs 6.0353 on the
         12B, 2026-11-06); at 1024 tokens the full logits cost ~2 GB."""
         from torch.utils.checkpoint import checkpoint
-        inner = model.base_model.model if hasattr(model, "base_model") else model
+        inner = model.get_base_model() if hasattr(model, "get_base_model") else model  # PEFT or bare
         hidden = inner.model(**inputs, return_dict=True).last_hidden_state
         h, y = hidden[:, :-1], labels[:, 1:].to(hidden.device)
         w = inner.lm_head.weight
-        cap = inner.config.get_text_config().final_logit_softcapping
+        cap = getattr(inner.config.get_text_config(), "final_logit_softcapping", None)  # Qwen has none
 
         def piece(hc, yc):
             lg = hc @ w.t()
@@ -1431,8 +1431,12 @@ def main():
                 lg = torch.tanh(lg / cap) * cap
             return torch.nn.functional.cross_entropy(
                 lg.float().reshape(-1, lg.shape[-1]), yc.reshape(-1), ignore_index=-100, reduction="sum")
-        total = sum(checkpoint(piece, h[:, i:i + chunk], y[:, i:i + chunk], use_reentrant=False)
-                    for i in range(0, h.shape[1], chunk))
+        # Chunks with nothing labelled (a long masked prompt) add 0 and are skipped.
+        total = hidden.sum() * 0
+        for i in range(0, h.shape[1], chunk):
+            yc = y[:, i:i + chunk]
+            if (yc != -100).any():
+                total = total + checkpoint(piece, h[:, i:i + chunk], yc, use_reentrant=False)
         return total / (y != -100).sum().clamp(min=1)
 
     class MMLossTrainer(Trainer):
