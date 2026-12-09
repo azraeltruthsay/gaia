@@ -147,12 +147,23 @@ class VLLMRemoteModel:
             total += 4  # per-message role overhead
         return total
 
-    def _truncate_messages_to_fit(self, messages: list, reserved_output: int = 256) -> list:
-        """Truncate message content to fit within the model's context window.
+    # The system message keeps at least this much when the prompt is trimmed:
+    # identity and rules lead it; retrieved documents come at its end.
+    SYSTEM_FLOOR_CHARS = 6000
+    TRUNCATED = "\n[...truncated to fit context window]"
 
-        Strategy: preserve the system message and last user message intact.
-        Trim middle messages (oldest first), then truncate the system message
-        content as a last resort. This prevents 400 errors from context overflow.
+    def _truncate_messages_to_fit(self, messages: list, reserved_output: int = 256) -> list:
+        """Trim the prompt to fit the model's context window, last things first.
+
+        1. The end of the system message (retrieved documents) down to a floor.
+        2. The oldest conversation turns.
+        3. Other system notes between (session recall, the project record).
+        4. The system message below the floor.
+        The last message (the turn being answered) is always kept. Until
+        2026-12-09 it dropped every message between the first and the last
+        before touching the system message: two retrieved documents of hers
+        pushed out the whole conversation and the project record, and she
+        made up what wasn't there (l474).
         """
         budget = self.max_model_len - reserved_output
         est = self._estimate_prompt_tokens(messages)
@@ -163,23 +174,31 @@ class VLLMRemoteModel:
             "Prompt (%d est. tokens) exceeds context budget (%d) — truncating messages",
             est, budget,
         )
-        # Work on copies
         messages = [dict(m) for m in messages]
+        has_system = bool(messages) and messages[0].get("role") == "system" and isinstance(
+            messages[0].get("content"), str)
 
-        # Phase 1: Drop middle messages (keep system[0] and last user message)
-        while len(messages) > 2 and self._estimate_prompt_tokens(messages) > budget:
-            # Remove the second message (oldest non-system)
-            messages.pop(1)
+        def over() -> int:
+            return self._estimate_prompt_tokens(messages) - budget
 
-        # Phase 2: Truncate system message content if still over budget
-        if self._estimate_prompt_tokens(messages) > budget and messages and messages[0].get("role") == "system":
-            content = messages[0].get("content", "")
-            # Estimate how many chars to keep (3 chars ≈ 1 token)
-            target_chars = max(200, (budget - reserved_output) * 3)
-            if len(content) > target_chars:
-                messages[0]["content"] = content[:target_chars] + "\n[...truncated to fit context window]"
-                logger.warning("Truncated system message from %d to %d chars", len(content), target_chars)
+        def trim_system(floor: int) -> None:
+            content = messages[0]["content"]
+            keep = max(floor, len(content) - (over() * 3 + len(self.TRUNCATED) + 30))
+            if keep < len(content):
+                messages[0]["content"] = content[:keep] + self.TRUNCATED
+                logger.warning("Truncated system message from %d to %d chars", len(content), keep)
 
+        if has_system:
+            trim_system(min(len(messages[0]["content"]), self.SYSTEM_FLOOR_CHARS))
+        for system_notes in (False, True):
+            i = 1
+            while over() > 0 and i < len(messages) - 1:
+                if (messages[i].get("role") == "system") == system_notes:
+                    messages.pop(i)
+                else:
+                    i += 1
+        if over() > 0 and has_system:
+            trim_system(200)
         return messages
 
     def _clamp_max_tokens(self, max_tokens: int, estimated_prompt: int) -> int:

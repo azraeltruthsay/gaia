@@ -25,7 +25,7 @@ import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger("GAIA.ProjectRecord")
 
@@ -142,9 +142,12 @@ def set_status(name: str, item_id: str, status: str, note: str = "") -> bool:
     return False
 
 
-def block(name: str, with_ids: bool = False, every_idea: bool = False) -> str:
+def block(name: str, with_ids: bool = False, every_idea: bool = False,
+          more: Optional[Callable[[List[dict]], List[dict]]] = None) -> str:
     """The record as declarative lines for her prompt ("" if nothing). With
-    ids and every idea for the notes pass, which can drop or answer them."""
+    ids and every idea for the notes pass, which can drop or answer them.
+    ``more`` picks, from the items not shown, the ones related to what was
+    just said (project_lookup); they are listed after the rest."""
     meta = projects().get(name) or {}
     its = [i for i in items(name) if i.get("status") != "dropped"]
     decided = [i for i in its if i["kind"] == "decided"]
@@ -174,4 +177,59 @@ def block(name: str, with_ids: bool = False, every_idea: bool = False) -> str:
         lines.append(f"Ideas on the table ({len(ideas)}; the most raised shown):"
                      if len(ideas) > limit else "Ideas on the table:")
         lines += [f"- {i['text']}{who(i)}" for i in shown]
+    if more is not None:
+        listed = {id(i) for i in decided} | {id(i) for i in questions[-_SHOW_QUESTIONS:]}
+        if ideas:
+            listed |= {id(i) for i in shown}
+        rest = [i for i in its if id(i) not in listed]
+        try:
+            extra = more(rest) if rest else []
+        except Exception:  # noqa: BLE001 - the record without them
+            logger.debug("related items unavailable", exc_info=True)
+            extra = []
+        if extra:
+            lines.append("Also on record, related to what was just said:")
+            lines += [f"- {_KIND_WORD.get(i['kind'], i['kind'])}: {i['text']}{who(i)}"
+                      + (f" (answered: {i['note'][:120]})" if i.get("status") == "answered" and i.get("note") else "")
+                      for i in extra]
     return "\n".join(lines)
+
+
+_KIND_WORD = {"idea": "idea", "question": "question", "decided": "decided"}
+
+
+def render_full(name: str) -> str:
+    """Everything on record for a project, for her palace (projects/records)."""
+    meta = projects().get(name) or {}
+    its = items(name)
+    if not its and not meta:
+        return ""
+
+    def line(i):
+        names = [n for n in [i.get("by")] + list(i.get("also_by") or []) if n]
+        out = f"- {i['text']}" + (f" ({', '.join(names)})" if names else "")
+        if (i.get("count") or 1) > 1:
+            out += f", raised {i['count']} times"
+        if i.get("quote"):
+            out += f'\n  said: "{i["quote"][:300]}"'
+        if i.get("note"):
+            out += f"\n  {i['status']}: {i['note'][:300]}"
+        return out
+
+    title = meta.get("title") or name
+    doc = [f"# {title}: the project record", ""]
+    if meta.get("about"):
+        doc += [meta["about"], ""]
+    doc += ["Kept by code from the conversation in the project's channels; every item has the words it came from.", ""]
+    sections = [
+        ("Decided", lambda i: i["kind"] == "decided" and i.get("status") != "dropped"),
+        ("Open questions", lambda i: i["kind"] == "question" and i.get("status") == "open"),
+        ("Ideas on the table", lambda i: i["kind"] == "idea" and i.get("status") == "open"),
+        ("Answered or settled", lambda i: i["kind"] != "decided" and i.get("status") == "answered"),
+        ("Set aside", lambda i: i.get("status") == "dropped"),
+    ]
+    for head, keep in sections:
+        rows = [i for i in its if keep(i)]
+        if rows:
+            doc += [f"## {head} ({len(rows)})", ""] + [line(i) for i in rows] + [""]
+    return "\n".join(doc)

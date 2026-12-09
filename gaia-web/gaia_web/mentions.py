@@ -25,7 +25,8 @@ def channel_people(people: Iterable[Dict], session_id: str) -> Dict[str, str]:
             any(session_id in str(v) for v in (p.get("name_sources") or {}).values())
         if not here:
             continue
-        for name in p.get("names", []):
+        from gaia_common.utils.people import answers_to
+        for name in answers_to(p):
             if len(name.strip()) >= 2:
                 found.setdefault(name.strip(), set()).add(ids[0])
     return {n: next(iter(i)) for n, i in found.items() if len(i) == 1}
@@ -57,9 +58,8 @@ def mention_names(text: str, names: Dict[str, str], skip_ids: Optional[Iterable[
 def registry_name(account_id) -> str:
     """The name she knows a Discord account's person by ("" if none)."""
     try:
-        from gaia_common.utils.people import person_for_discord
-        person = person_for_discord(str(account_id))
-        return (person or {}).get("names", [""])[0] if person and person.get("names") else ""
+        from gaia_common.utils.people import called, person_for_discord
+        return called(person_for_discord(str(account_id)))
     except Exception:  # noqa: BLE001 - no registry: fall back to the display name
         return ""
 

@@ -875,6 +875,12 @@
           "conversation": "Turns people disputed, and things you said you did without doing them"
         }
       },
+      "projects": {
+        "description": "Projects people are building with you: each one's record, kept by code from its channels",
+        "rooms": {
+          "records": "Everything on each project's record: what's decided, open questions, every idea with who raised it and their words, what was answered or set aside"
+        }
+      },
       "system": {
         "description": "What your own systems did, counted by code in sleep from their logs and the orchestrator: read-only, evidence of what the system did, not of what is true in the world",
         "rooms": {
@@ -898,7 +904,8 @@
       "system/errors": [{"generator": "system_digest", "args": {"room": "errors"}}],
       "system/gears": [{"generator": "system_digest", "args": {"room": "gears"}}],
       "system/health": [{"generator": "system_digest", "args": {"room": "health"}}],
-      "system/foyer": [{"generator": "foyer"}]
+      "system/foyer": [{"generator": "foyer"}],
+      "projects/records": [{"generator": "project_records"}]
     },
     "type_to_room": {
       "decision": "technical/architecture",

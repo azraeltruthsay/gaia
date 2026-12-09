@@ -52,6 +52,13 @@ CREATOR = "Azrael"     # named as her creator in every system prompt
 _lock = threading.Lock()
 
 
+# 2026-12-09: a spot for each part of a name (Azrael). "names" stays the list of
+# everything someone answers to; these say which is which.
+# preferred is the name she calls them when it isn't their first name (a
+# Robert who goes by Rob). Without it: first name, then handle.
+NAME_PARTS = ("title", "first", "middle", "last", "suffix", "handle", "preferred")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -122,7 +129,34 @@ class PeopleRegistry:
     def find_by_name(self, name: str) -> List[Dict]:
         """Everyone answering to a name: there can be two Andys."""
         wanted = (name or "").strip().lower()
-        return [p for p in self.everyone() if wanted in {n.lower() for n in p.get("names", [])}]
+        return [p for p in self.everyone() if wanted in {n.lower() for n in answers_to(p)}]
+
+    def set_name(self, person_id: str, part: str, value: str, source: str = "") -> Optional[Dict]:
+        """Set one part of someone's name (NAME_PARTS); an empty value clears it.
+        The value also joins the names they answer to."""
+        if part not in NAME_PARTS:
+            raise ValueError(f"name part must be one of {NAME_PARTS}")
+        value = (value or "").strip()
+        with _lock:
+            person = self.get(person_id)
+            if not person:
+                return None
+            parts = person.setdefault("name", {})
+            if value:
+                parts[part] = value
+                if source:
+                    person.setdefault("name_part_sources", {})[part] = source
+                if part in ("first", "handle", "preferred") and value.lower() not in {n.lower() for n in person.get("names", [])}:
+                    person.setdefault("names", []).append(value)
+            else:
+                parts.pop(part, None)
+            if part == "last":
+                if value:
+                    person["last_name"] = value
+                else:
+                    person.pop("last_name", None)
+            self._write(person)
+        return person
 
     def for_session(self, session_id: str) -> Optional[Dict]:
         """Who a session is: its Discord account, or a session they claimed."""
@@ -188,6 +222,9 @@ class PeopleRegistry:
             for key in ("relationship", "pronouns", "pronouns_at", "pronouns_source", "last_name"):
                 if not keep.get(key) and other.get(key):
                     keep[key] = other[key]
+            for part, value in (other.get("name") or {}).items():
+                if value and not (keep.get("name") or {}).get(part):
+                    keep.setdefault("name", {})[part] = value
             ob, kb = other.get("bond") or {}, keep.setdefault("bond", {})
             for scale, pts in (ob.get("points") or {}).items():
                 kb.setdefault("points", {})[scale] = kb.get("points", {}).get(scale, 0) + pts
@@ -323,7 +360,7 @@ def speaker_line(session_id: str, registry: Optional[PeopleRegistry] = None,
     if not person:
         return ("You don't know who you're speaking with yet. If they tell you, take their word for it. "
                 "Until they say theirs, " + NO_PRONOUNS + ".")
-    line = f"You are speaking with {person['names'][0]}"
+    line = f"You are speaking with {_main_name(person)}"
     if person.get("relationship"):
         line += f", {person['relationship']}"
     line += ". Speak to them as \"you\", never in the third person. " + pronoun_words(person) + "."
@@ -381,7 +418,7 @@ def mentioned_line(text: str, session_id: str = "", registry: Optional[PeopleReg
                 # 751u (Azrael, 2026-12-04): to anyone but Azrael or the person
                 # themselves, only that she knows them, and what they said may
                 # be shared. A stranger was given Andy's full name and job.
-                first = (person.get("names") or [name])[0].split()[0]
+                first = name.split()[0]
                 shared = [f["text"] for f in person.get("facts", [])
                           if f.get("status") != "wrong" and may_share(f)][:3]
                 line = (f"{first}, whom they mention, is someone you know. What you know about {first} "
@@ -680,15 +717,26 @@ def channel_speaker_line(session_id: str, author_id: str, registry: Optional["Pe
 
 
 def _display(person: Dict) -> str:
-    """"Nick (Schwiftyboi on Discord)": the name they were introduced by, with
-    the Discord display name when it differs."""
+    """"Sam Reed (Skyfox on Discord)": what she calls them, with their
+    last name and suffix, and their handle when it differs."""
     main = _main_name(person)
-    full = f"{main} {person['last_name']}" if person.get("last_name") and " " not in main else main
-    return f"{full} ({_screen_name(person)} on Discord)" \
-        if _screen_name(person) and _screen_name(person) != main else full
+    parts = person.get("name") or {}
+    last = parts.get("last") or person.get("last_name") or ""
+    full = f"{main} {last}" if last and " " not in main else main
+    if parts.get("suffix") and " " not in main:
+        full = f"{full} {parts['suffix']}"
+    handle = _screen_name(person)
+    return f"{full} ({handle} on Discord)" if handle and handle != main else full
 
 
 def _main_name(person: Dict) -> str:
+    """What she calls them: their preferred name, else their first name, else
+    their handle; for someone with no name parts yet, the name they were
+    introduced by (told), else the first name on record."""
+    parts = person.get("name") or {}
+    for part in ("preferred", "first", "handle"):
+        if parts.get(part):
+            return parts[part]
     sources = person.get("name_sources") or {}
     told = [n for n in person.get("names", []) if sources.get(n, "").startswith("told")
             and n != _screen_name(person)]
@@ -696,11 +744,39 @@ def _main_name(person: Dict) -> str:
 
 
 def _screen_name(person: Dict) -> str:
+    handle = (person.get("name") or {}).get("handle")
+    if handle:
+        return handle
     sources = person.get("name_sources") or {}
     shown = [n for n in person.get("names", []) if "display name" in sources.get(n, "")]
     if shown:
         return shown[-1]
     return person["names"][0] if person.get("source", "").startswith("spoke in") and person.get("names") else ""
+
+
+def called(person: Optional[Dict]) -> str:
+    """The name she calls someone by ("" for no one)."""
+    return _main_name(person) if person and (person.get("names") or person.get("name")) else ""
+
+
+def full_name(person: Dict, with_title: bool = False) -> str:
+    """Title (if asked), first, middle, last, suffix: as much as is known."""
+    parts = person.get("name") or {}
+    first = parts.get("first") or _main_name(person)
+    words = [parts.get("title") if with_title else "", first, parts.get("middle"),
+             parts.get("last") or person.get("last_name"), parts.get("suffix")]
+    return " ".join(w for w in words if w)
+
+
+def answers_to(person: Dict) -> List[str]:
+    """Every name someone answers to: the names on record, their name parts,
+    and first + last."""
+    parts = person.get("name") or {}
+    out = list(person.get("names", []))
+    out += [parts[k] for k in ("preferred", "first", "handle") if parts.get(k)]
+    last = parts.get("last") or person.get("last_name")
+    out += [f"{parts[k]} {last}" for k in ("preferred", "first") if parts.get(k) and last]
+    return out
 
 
 # ── 751u: "who else have you been talking with?" ──
@@ -764,7 +840,7 @@ def who_else_line(text: str, session_id: str = "", teller: Optional[Dict] = None
             if not recs:
                 continue
             if person:
-                label = (person.get("names") or ["someone"])[0].split()[0]
+                label = _main_name(person).split()[0]
             elif sid.startswith("discord_channel_"):
                 label = "people in a Discord server channel"
             else:
