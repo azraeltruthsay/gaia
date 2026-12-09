@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Self-repair practice set (a0aw): can she fix a known bug?
+
+Each case is a past commit that fixed one function in one file and shipped a
+test. She gets what CodeMind would get: the pre-fix code (the whole file, or
+the function if the file is large), the commit's subject as the issue, and
+the failing test's output; she answers through CodeMind's own fix prompt and
+patch path. The commit's tests, run on her version, score it.
+
+This is easier than the real loop (she is told the place and has a failing
+test), so it is an upper bound on what she can do today.
+
+  # host: build the workspaces (git archive per case)
+  python3 scripts/self_repair_practice.py prepare --out DIR [--commits a b ...]
+  # Docker (gaia-core image, gaia-network): check each case, then score her
+  docker run --rm --network gaia-network --tmpfs /shared \\
+    -v $PWD:/repo:ro -v $PWD/knowledge:/knowledge:ro -v DIR:/work \\
+    --entrypoint python localhost:5000/gaia-core:local \\
+    /repo/scripts/self_repair_practice.py run --work /work [--mind core|prime]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+PKGS = ("candidates/gaia-core", "candidates/gaia-common")
+MAX_SRC_LINES = 40          # changed lines in the fixed file
+LARGE_FILE = 30000          # like CodeMind: past this she sees the function only
+TEST_TIMEOUT = 180
+MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777"}
+
+# Small single-function fixes with tests (2026-10/12). `prepare` skips any
+# that don't fit; `run` drops any whose tests don't fail before and pass after.
+DEFAULT_COMMITS = """
+23dc7d3 49d07df ec3253a cb677f5 412ce56 bdf1224 127c378 382c27c 1715358 7c66fb0
+db1f869 63cba8f bb8a842 d755c94 11ffdda 0ab4380 08b5190 05ab27a 8b7bc6a e73938e
+c98f374 50df291 aeed928 78ddcf7 0171664 ef002bd 0878baa aad4356 9cec683 caacbfa
+afee5b4 a6b2e03 d098434 2c25238 3673036 3b6c3ff 1b909d4 f664a8b 999d331 0e40bc4
+""".split()
+
+
+# ── host side ─────────────────────────────────────────────────────────────
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def _changed_function(commit: str, src: str) -> str:
+    """The function the fix changed, from the diff's hunk headers (one only)."""
+    names = set()
+    for line in _git("show", "-U0", "--format=", commit, "--", src).splitlines():
+        m = re.match(r"^@@ .* @@\s*(?:async\s+)?def\s+(\w+)", line)
+        if m:
+            names.add(m.group(1))
+        elif line.startswith("@@"):
+            m = re.search(r"@@\s*.*?\b(?:def|class)\s+(\w+)", line)
+            names.add(m.group(1) if m else "")
+    return names.pop() if len(names) == 1 else ""
+
+
+def prepare(out: Path, commits: list) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    kept = 0
+    for c in commits:
+        files = [f for f in _git("show", "--name-only", "--format=", c).splitlines() if f.startswith(PKGS)]
+        src = [f for f in files if f.endswith(".py") and "/tests/" not in f]
+        tests = [f for f in files if f.endswith(".py") and "/tests/" in f and Path(f).name.startswith("test_")]
+        if len(src) != 1 or not tests:
+            print(f"skip {c}: {len(src)} source files, {len(tests)} tests")
+            continue
+        numstat = _git("show", "--numstat", "--format=", c, "--", src[0]).split()
+        if sum(int(x) for x in numstat[:2]) > MAX_SRC_LINES:
+            print(f"skip {c}: change too large")
+            continue
+        func = _changed_function(c, src[0])
+        small = len(_git("show", f"{c}~1:{src[0]}")) <= LARGE_FILE
+        if not func and not small:
+            print(f"skip {c}: a large file and the change isn't inside one function")
+            continue
+        ws = out / c
+        if ws.exists():
+            shutil.rmtree(ws)
+        ws.mkdir()
+        tar = ws / "tree.tar"
+        with open(tar, "wb") as fh:
+            subprocess.run(["git", "archive", c, *PKGS], check=True, stdout=fh)
+        with tarfile.open(tar) as t:
+            t.extractall(ws / "tree", filter="data")
+        tar.unlink()
+        (ws / "fixed.py").write_text(_git("show", f"{c}:{src[0]}"))
+        (ws / "before.py").write_text(_git("show", f"{c}~1:{src[0]}"))
+        subject = _git("log", "-1", "--format=%s", c).strip()
+        (ws / "case.json").write_text(json.dumps(
+            {"commit": c, "subject": subject, "src": src[0], "tests": tests, "function": func}, indent=1))
+        kept += 1
+        print(f"case {c}: {src[0].split('/')[-1]}::{func or '(whole file)'}  ({subject[:70]})")
+    print(f"{kept} cases prepared in {out}")
+
+
+# ── container side ────────────────────────────────────────────────────────
+def _pytest(ws: Path, case: dict, code: str) -> tuple:
+    """(passed, output) for the case's tests with `code` as the source file."""
+    tree = ws / "tree"
+    (tree / case["src"]).write_text(code)
+    env = dict(os.environ, PYTHONPATH=f"{tree}/candidates/gaia-core:{tree}/candidates/gaia-common")
+    tests = [str(tree / t) for t in case["tests"]]
+    try:
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
+                           cwd=tree / case["tests"][0].split("/tests/")[0], env=env,
+                           capture_output=True, text=True, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
+    return r.returncode == 0, (r.stdout + r.stderr)[-6000:]
+
+
+def _failure(out: str) -> str:
+    """The lines of a pytest failure that say what went wrong."""
+    keep = [ln for ln in out.splitlines()
+            if ln.startswith(("E ", ">", "FAILED")) or re.match(r"^\S+\.py:\d+:", ln)]
+    return "\n".join(keep[-25:])[:2500]
+
+
+def _ask(mind: str, prompt: str) -> str:
+    from urllib.request import Request, urlopen
+    req = Request(f"{MINDS[mind]}/v1/chat/completions", headers={"Content-Type": "application/json"},
+                  data=json.dumps({"model": mind, "messages": [{"role": "user", "content": prompt}],
+                                   "max_tokens": 2048, "temperature": 0.1}).encode())
+    with urlopen(req, timeout=900) as resp:
+        body = json.loads(resp.read().decode())
+    text = body.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+
+def run(work: Path, mind: str) -> None:
+    sys.path[:0] = ["/repo/candidates/gaia-common"]
+    from gaia_common.utils.codemind_engine import CodeMindEngine
+    from gaia_common.utils.codemind_issues import excerpt
+    from gaia_common.utils.codemind_patch import apply_patch, parse_patch_blocks
+
+    results = []
+    for ws in sorted(p for p in work.iterdir() if (p / "case.json").is_file()):
+        case = json.loads((ws / "case.json").read_text())
+        before, fixed = (ws / "before.py").read_text(), (ws / "fixed.py").read_text()
+        ok_fixed, _ = _pytest(ws, case, fixed)
+        ok_before, out_before = _pytest(ws, case, before)
+        row = {"commit": case["commit"], "file": case["src"].split("/")[-1], "function": case["function"]}
+        if not ok_fixed or ok_before:
+            row["valid"] = False
+            row["why"] = "tests fail with the real fix" if not ok_fixed else "tests pass before the fix"
+            results.append(row)
+            print(f"{case['commit']}: not a case ({row['why']})", flush=True)
+            continue
+        shown = before if len(before) <= LARGE_FILE else excerpt(before, case["function"])
+        if not shown:
+            row.update(valid=False, why=f"{case['function']}() is too large to show (CodeMind wouldn't try)")
+            results.append(row)
+            print(f"{case['commit']}: not a case ({row['why']})", flush=True)
+            continue
+        where = f"The bug is in {case['function']}(). " if case["function"] else ""
+        issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
+        prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
+                                                 file_content=shown, patch_mode=True)
+        started = time.time()
+        try:
+            answer = _ask(mind, prompt)
+        except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
+            answer, row["error"] = "", str(e)[:200]
+        row.update(valid=True, seconds=round(time.time() - started, 1), answer=answer[:4000])
+        if answer.startswith("CANNOT_FIX"):
+            row["outcome"] = "declined"
+        else:
+            blocks, perr = parse_patch_blocks(answer)
+            patched, aerr = (None, perr) if perr else apply_patch(before, blocks)
+            if patched is None:
+                row["outcome"], row["why"] = "patch didn't apply", aerr
+            else:
+                passed, out = _pytest(ws, case, patched)
+                row["outcome"] = "fixed" if passed else "tests still fail"
+                if not passed:
+                    row["why"] = _failure(out)[:800]
+                row["diff_lines"] = sum(1 for a, b in zip(before.splitlines(), patched.splitlines()) if a != b) \
+                    + abs(len(before.splitlines()) - len(patched.splitlines()))
+        results.append(row)
+        print(f"{case['commit']} {row['file']}::{row['function']}: {row['outcome']} ({row['seconds']}s)", flush=True)
+    valid = [r for r in results if r.get("valid")]
+    fixed = [r for r in valid if r.get("outcome") == "fixed"]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    (work / f"results-{mind}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
+    print(f"\n{mind}: fixed {len(fixed)} of {len(valid)} valid cases "
+          f"({len(results) - len(valid)} dropped); results-{mind}-{stamp}.jsonl")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--commits", nargs="*", default=DEFAULT_COMMITS)
+    r = sub.add_parser("run")
+    r.add_argument("--work", type=Path, required=True)
+    r.add_argument("--mind", choices=sorted(MINDS), default="core")
+    a = ap.parse_args()
+    prepare(a.out, a.commits) if a.cmd == "prepare" else run(a.work, a.mind)
+
+
+if __name__ == "__main__":
+    main()
