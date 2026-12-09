@@ -49,11 +49,23 @@ STATE_PATH = Path(os.environ.get("SHARED_DIR", "/shared")) / "heartbeat" / "time
 
 # ── Time Validation ──────────────────────────────────────────────────────
 
-def _extract_time_from_response(text: str) -> Optional[tuple]:
-    """Extract hours and minutes from a time string like '3:47 PM'."""
+def _extract_time_from_response(text: str, near: Optional[tuple] = None) -> Optional[tuple]:
+    """Extract hours and minutes from a time string like '3:47 PM', or a
+    24-hour '06:59' / '18:05' ("06:59 — a good time to start the day" failed
+    as no time at all, 2026-12-09). A bare '6:59' could be either half of the
+    day: the reading nearer ``near`` (hour, minute) is taken."""
     match = re.search(r'(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\b\.?', text, re.IGNORECASE)
     if not match:
-        return None
+        bare = re.search(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])', text or "")
+        if not bare:
+            return None
+        hour, minute = int(bare.group(1)), int(bare.group(2))
+        if near is not None and 1 <= hour <= 12 and not bare.group(1).startswith("0"):
+            def off(h):
+                d = abs(h * 60 + minute - (near[0] * 60 + near[1]))
+                return min(d, 1440 - d)
+            hour = min((hour % 12, hour % 12 + 12), key=off)
+        return hour, minute
     hour = int(match.group(1))
     minute = int(match.group(2))
     ampm = match.group(3).upper() + "M"
@@ -84,7 +96,7 @@ def validate_time_response(response_text: str, max_drift: int = MAX_DRIFT_MINUTE
     actual_h, actual_m = (told.hour, told.minute) if told is not None else _get_local_time()
     actual_str = f"{actual_h % 12 or 12}:{actual_m:02d} {'AM' if actual_h < 12 else 'PM'}"
 
-    extracted = _extract_time_from_response(response_text)
+    extracted = _extract_time_from_response(response_text, near=(actual_h, actual_m))
     if not extracted:
         return {
             "valid": False,
