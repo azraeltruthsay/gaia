@@ -11,6 +11,11 @@ logger = logging.getLogger("GAIA.AgentCore")
 
 def select(agent, user_input: str, session_id: str, probe_result) -> Tuple[Optional[str], Optional[str]]:
     """(persona_name, knowledge_base_name)."""
+    from gaia_core.cognition.turn.tool_routing import in_project_channel
+    if in_project_channel(session_id):
+        # l474: no knowledge base of hers in a project's channel (see semantic_probe).
+        logger.info("Persona selection: project channel: persona=dev, kb=None (l474)")
+        return "dev", None
     if probe_result and probe_result.primary_collection:
         # Probe found a dominant domain: adopt that persona (or the default one with the KB)
         knowledge_base_name = probe_result.primary_collection

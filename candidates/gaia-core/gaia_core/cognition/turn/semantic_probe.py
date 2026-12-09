@@ -36,6 +36,14 @@ def probe(agent, user_input: str, session_id: str, source, metadata) -> Tuple[Op
     """(probe_result or None, own_names)."""
     probe_result = None
     names: List[str] = []
+    from gaia_core.cognition.turn.tool_routing import in_project_channel
+    if in_project_channel(session_id):
+        # l474: her knowledge bases are about her (architecture, code); in a
+        # project's channel "tier 7" matched her "Tiers of Knowledge" doc, two
+        # of her own documents crowded the conversation and the project record
+        # out of the prompt, and she invented the game's lore (2026-12-09).
+        logger.info("SemanticProbe: skipped in a project channel (l474)")
+        return None, names
     try:
         kb_config = agent.config.constants.get("KNOWLEDGE_BASES", {})
         names = own_names(agent, user_input, session_id)
