@@ -50,7 +50,7 @@ from pathlib import Path
 log = logging.getLogger("train_core_mm")
 
 # ── Paths ───────────────────────────────────────────────────────────────────
-_IN_CONTAINER = os.path.exists("/models/google/gemma-4-E4B")
+_IN_CONTAINER = os.path.exists("/.dockerenv") or os.path.isdir("/models/lora_adapters")
 _BASE = "/models" if _IN_CONTAINER else "/gaia/gaia-instance/gaia-models"
 _PROJ = "/gaia/GAIA_Project"
 
