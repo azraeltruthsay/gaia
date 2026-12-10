@@ -99,7 +99,8 @@ def _chat(url: str, payload: dict, headers: dict, timeout: int = 900) -> tuple:
                   headers={"Content-Type": "application/json", "User-Agent": "gaia-client", **headers})
     with urlopen(req, timeout=timeout) as resp:
         body = json.loads(resp.read().decode())
-        return body.get("choices", [{}])[0].get("message", {}).get("content", "") or "", resp.headers
+        return (body.get("choices", [{}])[0].get("message", {}).get("content", "") or "", resp.headers,
+                body.get("usage") or {})
 
 
 # ── self: her own attempts ───────────────────────────────────────────────
@@ -114,7 +115,7 @@ def run_self(work: Path, samples: int, keep: int, temperature: float, max_tokens
         for _ in range(samples):
             tries += 1
             try:
-                text, _ = _chat(f"{PRIME}/v1/chat/completions",
+                text, _, _ = _chat(f"{PRIME}/v1/chat/completions",
                                 {"model": "prime", "messages": [{"role": "user", "content": case["prompt"]}],
                                  "max_tokens": max_tokens, "temperature": temperature}, {})
             except Exception as e:  # noqa: BLE001 - one failed sample
@@ -156,6 +157,31 @@ class Pacer:
         self.tokens = self.requests = self.token_limit = None
         self.told = False
         self.tokens_reset_at = self.requests_reset_at = 0.0
+        self.out_limit = None  # output tokens per minute: only a 429 tells us, the headers don't
+        self.out_used: list = []  # (time, output tokens) of the last minute's answers
+
+    def note_output(self, tokens: int) -> None:
+        self.out_used.append((time.time(), int(tokens or 0)))
+
+    def out_wait(self, expect: int) -> float:
+        """Seconds until the last minute's output plus `expect` fits the output limit."""
+        if not self.out_limit:
+            return 0.0
+        now = time.time()
+        self.out_used = [(t, n) for t, n in self.out_used if now - t < 60]
+        used = sum(n for _, n in self.out_used)
+        if used + expect <= self.out_limit:
+            return 0.0
+        for t, n in self.out_used:  # oldest first: it fits once enough of them age out
+            used -= n
+            if used + expect <= self.out_limit:
+                return max(0.0, t + 60 - now)
+        return max(0.0, self.out_used[-1][0] + 60 - now)
+
+    def expect_output(self, max_tokens: int) -> int:
+        """What the next answer will likely cost: the recent ones, with room to spare."""
+        recent = [n for _, n in self.out_used[-5:] if n]
+        return min(max_tokens, max(300, int(1.5 * max(recent)))) if recent else min(max_tokens, 400)
 
     def update(self, headers) -> None:
         now = time.time()
@@ -226,27 +252,38 @@ def _teach_one(work: Path, case: dict, model: str, tries: int, max_tokens: int, 
     if pacer.token_limit and need > pacer.token_limit:  # it could never go through: skipped, not retried
         attempts, outcomes = tries, {"too large for the teacher's limit": 1}
     while attempts < tries and not wins:
-        wait = pacer.wait_for(need)
+        if pacer.out_limit:
+            max_tokens = min(max_tokens, pacer.out_limit)
+        wait = max(pacer.wait_for(need), pacer.out_wait(pacer.expect_output(max_tokens)))
         if wait > max_wait:
             print(f"groq: the limits want a {wait:.0f}s wait; stopping here, run again later", flush=True)
             return False
         if wait:
             time.sleep(wait)
         try:
-            text, headers = _chat(GROQ_URL, {"model": model, "temperature": 0.3, "max_tokens": max_tokens,
+            text, headers, usage = _chat(GROQ_URL, {"model": model, "temperature": 0.3, "max_tokens": max_tokens,
                                              "messages": [{"role": "user", "content": case["prompt"]}]},
                                   {"Authorization": f"Bearer {key}"}, timeout=180)
             pacer.update(headers)
+            pacer.note_output(usage.get("completion_tokens", 0))
         except HTTPError as e:
             pacer.update(e.headers)
             retry = _secs(e.headers.get("retry-after")) or float(e.headers.get("retry-after") or 0) or 30
             if e.code == 429:
-                if not pacer.told:  # which limit: the headers don't show a daily one
+                try:
+                    msg = json.loads(e.read()).get("error", {}).get("message", "")
+                except Exception:  # noqa: BLE001
+                    msg = ""
+                if not pacer.told:  # which limit: the headers don't show them all
                     pacer.told = True
-                    try:
-                        print(f"  429 says: {json.loads(e.read()).get('error', {}).get('message', '')[:300]}", flush=True)
-                    except Exception:  # noqa: BLE001
-                        pass
+                    print(f"  429 says: {msg[:300]}", flush=True)
+                otpm = re.search(r"output tokens per minute \(OTPM\): Limit (\d+)", msg)
+                if otpm:  # the answer we ask for is bigger than a minute's output: ask for less
+                    pacer.out_limit = int(otpm.group(1))
+                    if "too large" in msg.lower() and max_tokens > pacer.out_limit:
+                        max_tokens = pacer.out_limit
+                        print(f"  output limit is {pacer.out_limit}/min; asking for at most {max_tokens}", flush=True)
+                        continue
                 if retry > max_wait:
                     print(f"groq: rate limited for {retry:.0f}s; stopping here, run again later", flush=True)
                     return False
@@ -329,7 +366,7 @@ def main() -> None:
     g.add_argument("--work", type=Path, required=True)
     g.add_argument("--model", default="qwen/qwen3.8-27b")
     g.add_argument("--tries", type=int, default=2)
-    g.add_argument("--max-tokens", type=int, default=1536)
+    g.add_argument("--max-tokens", type=int, default=700)
     g.add_argument("--limit", type=int, default=0)
     g.add_argument("--max-wait", type=float, default=900, help="a longer wait than this ends the run")
     g.add_argument("--all", action="store_true", help="every case, not only the ones she tried and missed")
