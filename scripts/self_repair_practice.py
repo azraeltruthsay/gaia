@@ -130,7 +130,8 @@ def _failure(out: str) -> str:
     return "\n".join(keep[-25:])[:2500]
 
 
-def _ask(mind: str, prompt: str) -> str:
+def _ask(mind: str, prompt) -> str:
+    """`prompt` is the first message, or the whole conversation so far."""
     import time
     from urllib.error import HTTPError
     from urllib.request import Request, urlopen
@@ -139,7 +140,8 @@ def _ask(mind: str, prompt: str) -> str:
         headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
                         "User-Agent": "gaia-client"})
         model, max_tokens = GROQ_MODEL, 700
-    data = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
+    messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
+    data = json.dumps({"model": model, "messages": messages,
                        "max_tokens": max_tokens, "temperature": 0.1}).encode()
     for _ in range(40):
         try:
@@ -159,7 +161,19 @@ def _ask(mind: str, prompt: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
-def run(work: Path, mind: str) -> None:
+def retry_message(outcome: str, why: str) -> str:
+    """What she's told after a failed try: what happened, then try again."""
+    if outcome == "declined":
+        what = "You declined. The test output above is all there is; make your best fix."
+    elif outcome == "patch didn't apply":
+        what = f"That patch didn't apply: {why}\nCopy the SEARCH lines exactly from the code shown."
+    else:
+        what = f"That patch applied, but the test still fails:\n{why}"
+    return (f"{what}\n\nThe file is unchanged (your patch was not kept). Try again with a different "
+            "fix, in the same SEARCH/REPLACE format.")
+
+
+def run(work: Path, mind: str, rounds: int = 1) -> None:
     sys.path[:0] = ["/repo/candidates/gaia-common"]
     from gaia_common.utils.codemind_engine import CodeMindEngine
     from gaia_common.utils.codemind_issues import excerpt
@@ -188,34 +202,54 @@ def run(work: Path, mind: str) -> None:
         issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
-        started = time.time()
-        try:
-            answer = _ask(mind, prompt)
-        except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
-            answer, row["error"] = "", str(e)[:200]
-        row.update(valid=True, seconds=round(time.time() - started, 1), answer=answer[:4000])
-        if answer.startswith("CANNOT_FIX"):
-            row["outcome"] = "declined"
-        else:
-            blocks, perr = parse_patch_blocks(answer)
-            patched, aerr = (None, perr) if perr else apply_patch(before, blocks)
-            if patched is None:
-                row["outcome"], row["why"] = "patch didn't apply", aerr
-            else:
-                passed, out = _pytest(ws, case, patched)
-                row["outcome"] = "fixed" if passed else "tests still fail"
-                if not passed:
-                    row["why"] = _failure(out)[:800]
-                row["diff_lines"] = sum(1 for a, b in zip(before.splitlines(), patched.splitlines()) if a != b) \
-                    + abs(len(before.splitlines()) - len(patched.splitlines()))
+        started, convo, tried = time.time(), [{"role": "user", "content": prompt}], []
+        for rnd in range(1, rounds + 1):
+            outcome, why, diff_lines = _attempt(mind, convo, before, ws, case, row,
+                                                apply_patch, parse_patch_blocks)
+            tried.append(outcome)
+            if outcome == "fixed" or "error" in row or rnd == rounds:
+                break
+            convo += [{"role": "assistant", "content": row["answer"]},
+                      {"role": "user", "content": retry_message(outcome, why or "")}]
+        row.update(valid=True, seconds=round(time.time() - started, 1), outcome=outcome, rounds=tried)
+        if why:
+            row["why"] = why
+        if diff_lines is not None:
+            row["diff_lines"] = diff_lines
+        if outcome == "fixed":
+            row["fixed_in_round"] = len(tried)
         results.append(row)
-        print(f"{case['commit']} {row['file']}::{row['function']}: {row['outcome']} ({row['seconds']}s)", flush=True)
+        print(f"{case['commit']} {row['file']}::{row['function']}: {row['outcome']}"
+              f"{' in round ' + str(len(tried)) if rounds > 1 else ''} ({row['seconds']}s)", flush=True)
     valid = [r for r in results if r.get("valid")]
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    (work / f"results-{mind}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
-    print(f"\n{mind}: fixed {len(fixed)} of {len(valid)} valid cases "
-          f"({len(results) - len(valid)} dropped); results-{mind}-{stamp}.jsonl")
+    tag = f"{mind}-r{rounds}" if rounds > 1 else mind
+    (work / f"results-{tag}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
+    print(f"\n{tag}: fixed {len(fixed)} of {len(valid)} valid cases "
+          f"({len(results) - len(valid)} dropped); results-{tag}-{stamp}.jsonl")
+    if rounds > 1:
+        by = [sum(1 for r in fixed if r.get("fixed_in_round", 1) <= n) for n in range(1, rounds + 1)]
+        print("fixed by round: " + ", ".join(f"{n}: {k}" for n, k in enumerate(by, 1)))
+
+
+def _attempt(mind, convo, before, ws, case, row, apply_patch, parse_patch_blocks) -> tuple:
+    """One answer, checked: (outcome, why, changed lines). The answer goes in row["answer"]."""
+    try:
+        answer = _ask(mind, convo)
+    except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
+        answer, row["error"] = "", str(e)[:200]
+    row["answer"] = answer[:4000]
+    if answer.startswith("CANNOT_FIX"):
+        return "declined", None, None
+    blocks, perr = parse_patch_blocks(answer)
+    patched, aerr = (None, perr) if perr else apply_patch(before, blocks)
+    if patched is None:
+        return "patch didn't apply", aerr, None
+    passed, out = _pytest(ws, case, patched)
+    diff = sum(1 for a, b in zip(before.splitlines(), patched.splitlines()) if a != b) \
+        + abs(len(before.splitlines()) - len(patched.splitlines()))
+    return ("fixed", None, diff) if passed else ("tests still fail", _failure(out)[:800], diff)
 
 
 def gold_patch(before: str, fixed: str, shown: str) -> str:
@@ -290,6 +324,7 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--work", type=Path, required=True)
     r.add_argument("--mind", choices=sorted(MINDS), default="core")
+    r.add_argument("--rounds", type=int, default=1, help="tries, each told why the last one failed")
     e = sub.add_parser("examples")
     e.add_argument("--work", type=Path, required=True)
     e.add_argument("--out", type=Path, required=True)
@@ -297,7 +332,7 @@ def main() -> None:
     if a.cmd == "prepare":
         prepare(a.out, a.commits)
     elif a.cmd == "run":
-        run(a.work, a.mind)
+        run(a.work, a.mind, a.rounds)
     else:
         examples(a.work, a.out)
 
