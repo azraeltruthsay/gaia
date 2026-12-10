@@ -186,10 +186,12 @@ def _teacher_todo(work: Path, only_unsolved: bool) -> list:
 
 
 def run_groq(work: Path, model: str, tries: int, max_tokens: int, limit: int, max_wait: float,
-             only_unsolved: bool, follow: bool = False) -> None:
-    """With follow, keeps taking the cases she misses while `self` runs, until self.done."""
+             only_unsolved: bool, follow: bool = False, minutes: float = 0) -> None:
+    """With follow, keeps taking the cases she misses while `self` runs, until self.done.
+    With minutes, starts no new case after that long (every finished case is already saved)."""
     pacer = Pacer()
     taught = 0
+    deadline = time.time() + minutes * 60 if minutes else None
     while True:
         cases = _teacher_todo(work, only_unsolved)
         if limit:
@@ -202,6 +204,9 @@ def run_groq(work: Path, model: str, tries: int, max_tokens: int, limit: int, ma
             return
         print(f"groq: {len(cases)} cases for {model}, up to {tries} tries each", flush=True)
         for case in cases:
+            if deadline and time.time() >= deadline:
+                print(f"groq: {minutes:g} minutes are up; stopping ({taught} cases taught this run)", flush=True)
+                return
             if not _teach_one(work, case, model, tries, max_tokens, max_wait, pacer):
                 return  # the limits want a long wait: the next run carries on
             taught += 1
@@ -321,6 +326,7 @@ def main() -> None:
     g.add_argument("--limit", type=int, default=0)
     g.add_argument("--max-wait", type=float, default=900, help="a longer wait than this ends the run")
     g.add_argument("--all", action="store_true", help="every case, not only the ones she tried and missed")
+    g.add_argument("--minutes", type=float, default=0, help="start no new case after this long")
     g.add_argument("--follow", action="store_true", help="keep taking the cases she misses until self is done")
     e = sub.add_parser("export")
     e.add_argument("--work", type=Path, required=True)
@@ -332,7 +338,7 @@ def main() -> None:
     if a.cmd == "self":
         run_self(a.work, a.samples, a.keep, a.temperature, a.max_tokens, a.limit)
     elif a.cmd == "groq":
-        run_groq(a.work, a.model, a.tries, a.max_tokens, a.limit, a.max_wait, not a.all, a.follow)
+        run_groq(a.work, a.model, a.tries, a.max_tokens, a.limit, a.max_wait, not a.all, a.follow, a.minutes)
     elif a.cmd == "export":
         run_export(a.work, a.out, a.per_case)
     else:
