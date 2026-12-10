@@ -154,6 +154,7 @@ class Pacer:
 
     def __init__(self):
         self.tokens = self.requests = self.token_limit = None
+        self.told = False
         self.tokens_reset_at = self.requests_reset_at = 0.0
 
     def update(self, headers) -> None:
@@ -240,6 +241,12 @@ def _teach_one(work: Path, case: dict, model: str, tries: int, max_tokens: int, 
             pacer.update(e.headers)
             retry = _secs(e.headers.get("retry-after")) or float(e.headers.get("retry-after") or 0) or 30
             if e.code == 429:
+                if not pacer.told:  # which limit: the headers don't show a daily one
+                    pacer.told = True
+                    try:
+                        print(f"  429 says: {json.loads(e.read()).get('error', {}).get('message', '')[:300]}", flush=True)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if retry > max_wait:
                     print(f"groq: rate limited for {retry:.0f}s; stopping here, run again later", flush=True)
                     return False

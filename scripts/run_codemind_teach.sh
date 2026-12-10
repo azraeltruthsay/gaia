@@ -45,7 +45,7 @@ teach)
     curl -s -m5 localhost:7777/health | grep -q '"model_loaded": true' && break; sleep 5; done
   curl -s -m5 localhost:7777/adapter/status
   run -v "$KEY":/run/secrets/groq_api_key:ro -e TEACH_TREE=/work/tree-teacher --entrypoint python $IMG \
-    /repo/scripts/codemind_teach.py groq --work /work --follow > "$W/teacher.log" 2>&1 &
+    /repo/scripts/codemind_teach.py groq --work /work --follow --max-wait 7200 > "$W/teacher.log" 2>&1 &
   T=$!
   run --entrypoint python $IMG /repo/scripts/codemind_teach.py self --work /work --samples $SAMPLES \
     > "$W/self.log" 2>&1
