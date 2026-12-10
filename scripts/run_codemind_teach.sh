@@ -37,7 +37,9 @@ for l in sys.stdin:
   ;;
 teach)
   [ -s "$W/cases.jsonl" ] || { say "no cases: run gen first"; exit 1; }
-  restore() { say "back to gear 1"; curl -s -m 300 -XPOST localhost:6410/consciousness/awake >/dev/null; }
+  BEFORE=$(curl -s -m5 localhost:6410/lifecycle/state | python3 -c "import sys,json;print(json.load(sys.stdin)['state'])" 2>/dev/null)
+  case "$BEFORE" in parked) BACK=park;; sleep) BACK=sleep;; deep_sleep) BACK=deep-sleep;; focusing) BACK=focusing;; *) BACK=awake;; esac
+  restore() { say "back to $BACK (was $BEFORE)"; curl -s -m 300 -XPOST localhost:6410/consciousness/$BACK >/dev/null; }
   trap restore EXIT
   say "gear 2 for Prime's attempts"
   curl -s -m 300 -XPOST localhost:6410/consciousness/focusing >/dev/null
