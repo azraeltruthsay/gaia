@@ -35,7 +35,10 @@ PKGS = ("candidates/gaia-core", "candidates/gaia-common", "candidates/gaia-mcp")
 MAX_SRC_LINES = int(os.environ.get("PRACTICE_MAX_LINES", "40"))  # changed lines in the fixed file
 LARGE_FILE = 30000          # like CodeMind: past this she sees the function only
 TEST_TIMEOUT = 180
-MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777"}
+MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777",
+         "groq": "https://api.groq.com/openai"}  # the teacher, as a ceiling for the others
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
+GROQ_KEY_FILE = Path(os.environ.get("GROQ_KEY_FILE", "/run/secrets/groq_api_key"))
 
 # Small single-function fixes with tests (2026-10/12). `prepare` skips any
 # that don't fit; `run` drops any whose tests don't fail before and pass after.
@@ -128,12 +131,30 @@ def _failure(out: str) -> str:
 
 
 def _ask(mind: str, prompt: str) -> str:
+    import time
+    from urllib.error import HTTPError
     from urllib.request import Request, urlopen
-    req = Request(f"{MINDS[mind]}/v1/chat/completions", headers={"Content-Type": "application/json"},
-                  data=json.dumps({"model": mind, "messages": [{"role": "user", "content": prompt}],
-                                   "max_tokens": 2048, "temperature": 0.1}).encode())
-    with urlopen(req, timeout=900) as resp:
-        body = json.loads(resp.read().decode())
+    headers, model, max_tokens = {"Content-Type": "application/json"}, mind, 2048
+    if mind == "groq":  # its free tier allows 1000 output tokens a minute
+        headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
+                        "User-Agent": "gaia-client"})
+        model, max_tokens = GROQ_MODEL, 700
+    data = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
+                       "max_tokens": max_tokens, "temperature": 0.1}).encode()
+    for _ in range(40):
+        try:
+            with urlopen(Request(f"{MINDS[mind]}/v1/chat/completions", headers=headers, data=data),
+                         timeout=900) as resp:
+                body = json.loads(resp.read().decode())
+            break
+        except HTTPError as e:
+            if e.code != 429:
+                raise
+            wait = float(e.headers.get("retry-after") or 30)
+            print(f"  429: waiting {wait:.0f}s", flush=True)
+            time.sleep(wait)
+    else:
+        raise RuntimeError("rate limited too long")
     text = body.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
