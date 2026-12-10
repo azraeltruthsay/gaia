@@ -1311,8 +1311,13 @@ class SleepTaskScheduler:
             if detections:
                 logger.info("CodeMind: %d of her issues name a place to fix: %s", len(detections),
                             [d["metadata"]["issue_id"] for d in detections])
+            _queued: list = []
             if len(detections) < _limit:
-                detections += consume_detections(limit=_limit - len(detections))
+                _queued = consume_detections(limit=_limit - len(detections))
+                detections += _queued
+            self._codemind_unavailable = False
+            self._codemind_deferred = []
+            self._codemind_current = None
             _issue_skips: Dict[str, str] = {}  # file -> why an issue's fix wasn't tried
             if not detections:
                 logger.info("CodeMind cycle: no pending detections")
@@ -1342,6 +1347,11 @@ class SleepTaskScheduler:
             for detection in detections:
                 if engine.circuit_breaker.is_tripped():
                     break
+                if self._codemind_unavailable:
+                    # a0aw.11: no mind to propose; the rest wait too
+                    self._codemind_deferred.append(detection)
+                    continue
+                self._codemind_current = detection
                 self.check_interrupted()
 
                 file_path = detection.get("file_path", "")
@@ -1697,9 +1707,12 @@ class SleepTaskScheduler:
 
             # a0aw.7: tell her issues how it went
             _changes = list(engine._current_cycle.changes) if engine._current_cycle else []
+            _deferred = list(self._codemind_deferred)
             for detection in detections:
                 if not (detection.get("metadata") or {}).get("issue_id") or cycle.dry_run:
                     continue
+                if any(detection is d for d in _deferred):
+                    continue   # not tried: no mind was loaded (a0aw.11)
                 fp = detection.get("file_path", "")
                 mine = [c for c in _changes if c.get("file_path") == fp]
                 kept = fp in _cycle_applied_files
@@ -1724,7 +1737,15 @@ class SleepTaskScheduler:
                     logger.warning("CodeMind: could not record the attempt on %s",
                                    detection["metadata"]["issue_id"], exc_info=True)
 
-            result = engine.end_cycle("complete")
+            _outcome = "complete"
+            if _deferred:
+                from gaia_common.utils.codemind_detector import requeue_detections
+                back = [d for d in _deferred if any(d is q for q in _queued)]
+                kept = requeue_detections(back) if back else 0
+                cycle.errors.append(f"no mind loaded to propose: {len(_deferred)} detection(s) not tried, "
+                                    f"{kept} put back in the queue")
+                _outcome = "deferred"
+            result = engine.end_cycle(_outcome)
             logger.info("CodeMind cycle complete: %s", result)
 
             # ── nfi3: close the loop — validated candidate fixes become a
@@ -2138,56 +2159,32 @@ class SleepTaskScheduler:
             return ""
 
     def _codemind_propose(self, prompt: str) -> str | None:
-        """Generate a fix proposal using the code-architect adapter.
-
-        Returns the proposed file content, or None on failure.
-        Uses the same adapter as code_review — shared coding skill.
-        """
-        adapter = "code-architect"
-
-        # Path 1: via model pool (preferred)
+        """A fix proposal from Prime (with the code-architect adapter when it
+        exists). Code is Prime's work, never Core's (Azrael, 2026-12-09); she
+        isn't woken for it. When Prime can't answer, the detection being worked
+        is kept for a later cycle (a0aw.11: one was dropped and the cycle said
+        "complete"). Returns the proposed content, or None."""
+        from gaia_core.models.vllm_remote_model import no_wake
+        model = None
         if self.model_pool is not None:
-            model = (
-                self.model_pool.models.get("gpu_prime")
-                or self.model_pool.models.get("prime")
-            )
-            if model is not None and hasattr(model, "create_chat_completion_with_adapter"):
-                try:
+            model = self.model_pool.models.get("gpu_prime") or self.model_pool.models.get("prime")
+        if model is not None and hasattr(model, "create_chat_completion_with_adapter"):
+            try:
+                with no_wake():
                     result = model.create_chat_completion_with_adapter(
-                        adapter_name=adapter,
-                        messages=[{"role": "user", "content": prompt}],
-                        max_tokens=4096,
-                        temperature=0.1,
-                    )
-                    content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-                    return self._clean_code_response(content) if content else None
-                except Exception:
-                    logger.warning("CodeMind: model pool adapter call failed, trying direct HTTP", exc_info=True)
-
-        # Path 2: direct HTTP fallback
-        try:
-            import json as _j
-            from urllib.request import Request, urlopen
-
-            endpoint = os.getenv("PRIME_ENDPOINT", "http://gaia-prime:7777")
-            payload = _j.dumps({
-                "model": adapter,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 4096,
-                "temperature": 0.1,
-            }).encode()
-            req = Request(
-                f"{endpoint}/v1/chat/completions",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-            )
-            with urlopen(req, timeout=self._inference_timeout()) as resp:
-                result = _j.loads(resp.read().decode())
-            content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-            return self._clean_code_response(content) if content else None
-        except Exception:
-            logger.warning("CodeMind: direct HTTP proposal failed", exc_info=True)
-            return None
+                        adapter_name="code-architect", messages=[{"role": "user", "content": prompt}],
+                        max_tokens=4096, temperature=0.1)
+                content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+                return self._clean_code_response(content) if content and content.strip() else None
+            except Exception as e:  # noqa: BLE001 - Prime isn't there: keep the work
+                logger.info("CodeMind: Prime couldn't propose (%s)", str(e)[:160])
+        logger.warning("CodeMind: Prime isn't loaded to propose; kept for later")
+        self._codemind_unavailable = True
+        current = getattr(self, "_codemind_current", None)
+        deferred = getattr(self, "_codemind_deferred", None)
+        if current is not None and deferred is not None and all(current is not d for d in deferred):
+            deferred.append(current)
+        return None
 
     @staticmethod
     def _clean_code_response(content: str) -> str:

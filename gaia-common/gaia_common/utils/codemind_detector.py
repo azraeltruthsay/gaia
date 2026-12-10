@@ -128,6 +128,34 @@ def consume_detections(
     return consumed
 
 
+MAX_REQUEUES = 5
+
+
+def requeue_detections(entries: List[Dict[str, Any]], queue_path: str = DETECT_QUEUE_PATH) -> int:
+    """Put detections that weren't tried back in the queue (a0aw.11: no mind
+    was loaded to propose). Each carries a count; past MAX_REQUEUES it is
+    dropped, with a warning. Returns how many went back."""
+    back = []
+    for e in entries:
+        e = dict(e)
+        e["requeued"] = int(e.get("requeued") or 0) + 1
+        if e["requeued"] > MAX_REQUEUES:
+            logger.warning("Detection dropped after %d tries with no mind loaded: %s",
+                           MAX_REQUEUES, str(e.get("description", ""))[:120])
+            continue
+        back.append(e)
+    if not back:
+        return 0
+    try:
+        with open(Path(queue_path), "a", encoding="utf-8") as f:
+            for e in back:
+                f.write(json.dumps(e, default=str) + "\n")
+    except OSError as e:
+        logger.warning("Failed to requeue detections: %s", e)
+        return 0
+    return len(back)
+
+
 def queue_size(queue_path: str = DETECT_QUEUE_PATH) -> int:
     """Return the number of pending detections."""
     p = Path(queue_path)

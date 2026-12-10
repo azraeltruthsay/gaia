@@ -99,6 +99,7 @@
     "grep"
   ],
   "TASK_INSTRUCTIONS": {
+    "write_page": "Write the page the person asked for as one complete markdown document. The first line is '# ' and a short title. Organize what was discussed under clear headings: keep the people's own ideas and suggestions, give your answers and proposals where they asked questions, and list what is still undecided under an 'Open questions' heading. What you write here is the page itself: it is saved and attached for them, so don't call a tool or save a file, and write only the document, with no reply around it.",
     "execution_feedback": "The previous actions resulted in the following output and/or errors. Analyze the results. If there was an error, identify the cause and formulate a new plan to achieve the original goal. If the actions were successful, provide a concise summary to the user.",
     "initial_planning": "Based on the user's request, either create a concise, step-by-step plan, or if the user is asking a question, provide a direct and comprehensive answer. For factual questions, follow the Hierarchy of Truth: check KG (kg_query) first for temporal/relational facts, then Vector (memory_query) for semantic context, then Web (web_search) as a last resort.",
     "interruption_handling": "Your response was interrupted for the stated reason. Acknowledge the interruption and generate a corrected response that addresses the issue while still fulfilling the original user request.",

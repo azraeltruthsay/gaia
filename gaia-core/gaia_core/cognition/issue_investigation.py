@@ -63,9 +63,12 @@ NOT_FOUND: <why>"""
 
 _ACTION = re.compile(r"^\s*\**(SEARCH|READ|PLACE|NOTE|NOT_FOUND)\**\s*:\s*(.*)$", re.I | re.M)
 _THINK = re.compile(r"<think>.*?</think>", re.S)
+_FRAME = re.compile(r'file "([^"]+\.py)", line (\d+)', re.I)
+# "gaia-core ERROR: [2026-12-08T16:19:49+00:00] " in front of a quoted log message
+_LOG_HEAD = re.compile(r"^[\w-]+\s+(?:debug|info|warning|error|critical)\s*:\s*(?:\[\d{4}-[^\]]+\]\s*)?", re.I)
 # a line that writes what she later sees: a log call, a print, an exception
 _WRITES = re.compile(r"\b(?:logger|logging|log|_log)\.(?:debug|info|warning|warn|error|exception|critical)\(|"
-                     r"\bprint\(|\braise\s+\w+|\bwarnings\.warn\(")
+                     r"\bprint\(|\braise\s+\w+|\bwarnings\.warn\(|\blog_gaia_error\(")
 
 
 def _dir(base: Optional[Path]) -> Path:
@@ -177,6 +180,69 @@ class CodeView:
             if m and len(m.group(1)) < indent:
                 return m.group(2)
         return ""
+
+    def origins(self) -> List[tuple]:
+        """Where her evidence came from, found by code before she looks (a0aw.12):
+        a traceback's deepest frame in her own code, else the log calls whose
+        message matches a quoted log line. [(rel_path, line_no, function, why,
+        unique)]; unique is False when two places write the same message."""
+        out: List[tuple] = []
+        for ev in self.evidence:
+            frame = self._frame(ev)
+            for hit in ([frame] if frame else self._writers(ev)):
+                if all(hit[:2] != o[:2] for o in out):
+                    out.append(hit)
+        return out[:3]
+
+    def _frame(self, ev: str) -> Optional[tuple]:
+        for path, line in reversed(_FRAME.findall(ev)):
+            for root in self.roots:
+                tail = path.split(root.name + "/", 1)
+                if len(tail) == 2 and (root / tail[1]).is_file():
+                    rel = self._rel(root / tail[1])
+                    self.seen.add(root / tail[1])
+                    return rel, int(line), self._enclosing(rel, int(line)), "the last frame of the traceback", True
+        return None
+
+    def _writers(self, ev: str) -> List[tuple]:
+        msg = _LOG_HEAD.sub("", ev).strip()
+        if len(msg) < 12:
+            return []
+        found: List[tuple] = []
+        for p in self._files():
+            try:
+                lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            for n, line in enumerate(lines, 1):
+                if not _WRITES.search(line):
+                    continue
+                call = " ".join(x.strip() for x in lines[n - 1:n + 2])
+                for lit in re.findall(r"[\"']([^\"']{8,})[\"']", call):
+                    frags = [f for f in re.split(r"%[-\d.]*[rsdfi]|\{[^}]*\}", lit) if f.strip()]
+                    if sum(len(f.strip()) for f in frags) < 12:
+                        continue
+                    if re.search(".*?".join(re.escape(f.strip().lower()) for f in frags), msg):
+                        found.append((p, n))
+                        break
+                if len(found) > 2:
+                    return []  # written in many places: the quote doesn't say which
+        out = []
+        for p, n in found:
+            self.seen.add(p)
+            rel = self._rel(p)
+            out.append((rel, n, self._enclosing(rel, n), "a line that writes the log message you quoted",
+                        len(found) == 1))
+        return out
+
+    def origins_text(self, found: List[tuple]) -> str:
+        if not found:
+            return ""
+        lines = [f"- {rel}:{n}" + (f", in {fn}()" if fn else "") + f": {why}"
+                 for rel, n, fn, why, _ in found]
+        return ("Found in your code before you looked (the place the evidence comes from; the bug "
+                "may be there or in what it calls):\n" + "\n".join(lines) +
+                "\nREAD one of these first.")
 
     def search(self, text: str) -> str:
         text = text.strip().strip("`'\"")
@@ -336,15 +402,18 @@ def investigate(issue: dict, generate: Callable[[List[dict]], str], *, skills_di
     from gaia_common.utils import issue_ledger as L
 
     view = CodeView(repo_root, evidence=issue.get("evidence"))
+    found = view.origins()
     book = playbook_text(issue.get("playbook", ""), skills_dir)
     head = describe_issue(issue) + "\n\n" + (
         f"The playbook you matched it to ({issue['playbook']}):\n{book}" if book else
         "No playbook matched. Search your code for the words in the evidence.")
+    if found:
+        head += "\n\n" + view.origins_text(found)
     messages: List[dict] = [{"role": "system", "content": SYSTEM},
                             {"role": "user", "content": f"{head}\n\n{ACTIONS}"}]
     transcript: List[str] = []
     done: Set[tuple] = set()
-    result = {"place": "", "note": "", "reason": "", "steps": 0}
+    result = {"place": "", "note": "", "reason": "", "steps": 0, "from_code": False}
     started = time.time()
     for step in range(MAX_STEPS):
         check_interrupted()
@@ -380,6 +449,13 @@ def investigate(issue: dict, generate: Callable[[List[dict]], str], *, skills_di
         reply = "\n\n".join(replies) + tail
         transcript.append(f">>> {answer.strip()[:400]}\n{reply[:1500]}")
         messages.append({"role": "user", "content": reply})
+    sure = [o for o in found if o[4] and o[2]]
+    if not result["place"] and len(sure) == 1:
+        # a0aw.12: she named none, but code found the one place the evidence
+        # comes from: that function, read by code, not guessed
+        result.update(place=f"{sure[0][0]}::{sure[0][2]}", from_code=True,
+                      note=result["note"] or f"{sure[0][3]} (found by code; {result['reason'] or 'she named no place'})")
+        result["reason"] = ""
     if not (result["place"] or result["reason"]):
         result["reason"] = f"no place named in {MAX_STEPS} steps"
 
