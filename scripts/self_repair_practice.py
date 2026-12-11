@@ -130,19 +130,22 @@ def _failure(out: str) -> str:
     return "\n".join(keep[-25:])[:2500]
 
 
-def _ask(mind: str, prompt) -> str:
-    """`prompt` is the first message, or the whole conversation so far."""
+def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> str:
+    """`prompt` is the first message, or the whole conversation so far. With
+    `think`, Prime opens a thought first (the engine writes the <think>)."""
     import time
     from urllib.error import HTTPError
     from urllib.request import Request, urlopen
-    headers, model, max_tokens = {"Content-Type": "application/json"}, mind, 2048
+    headers, model, max_tokens = {"Content-Type": "application/json"}, mind, 4096 if think else 2048
     if mind == "groq":  # its free tier allows 1000 output tokens a minute
         headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
                         "User-Agent": "gaia-client"})
         model, max_tokens = GROQ_MODEL, 700
     messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-    data = json.dumps({"model": model, "messages": messages,
-                       "max_tokens": max_tokens, "temperature": 0.1}).encode()
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+    if think and mind != "groq":
+        body["chat_template_kwargs"] = {"enable_thinking": True, "native_thinking": True}
+    data = json.dumps(body).encode()
     for _ in range(40):
         try:
             with urlopen(Request(f"{MINDS[mind]}/v1/chat/completions", headers=headers, data=data),
@@ -158,28 +161,61 @@ def _ask(mind: str, prompt) -> str:
     else:
         raise RuntimeError("rate limited too long")
     text = body.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+    if "</think>" in text:  # the opening tag may be in the prompt, not the answer
+        text = text.rsplit("</think>", 1)[1]
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
-def retry_prompt(prompt: str, answer: str, outcome: str, why: str) -> str:
-    """The next try, as one fresh prompt: the task with the code as before, her
-    last try and what happened, and the rules again. One prompt, not a growing
-    conversation: by round 3 of a conversation she copied SEARCH lines from her
-    own answers and drifted into asking which approach to take."""
+def _result(outcome: str, why: str) -> str:
     if outcome == "declined":
-        what = "You declined. Make your best fix from the test output above."
-    elif outcome == "patch didn't apply":
-        what = f"It didn't apply: {why}"
-    else:
-        what = f"It applied, but the test still fails:\n{why}"
-    return (f"{prompt}\n\n--- Your previous try ---\n{answer.strip()[:3000]}\n--- Result ---\n{what}\n\n"
-            "The code above is unchanged: your previous patch was not kept. Write a different fix.\n"
-            "- Copy every SEARCH line exactly from the code above, not from your previous try.\n"
+        return "You declined. Make your best fix from the test output above."
+    if outcome == "patch didn't apply":
+        return f"It didn't apply: {why}"
+    return f"It applied, but the test still fails:\n{why}"
+
+
+def retry_prompt(prompt: str, history: list) -> str:
+    """The next try, as one fresh prompt: the task with the code as before, her
+    earlier tries (the last in full, older ones in a line) and the rules again.
+    One prompt, not a growing conversation: by round 3 of a conversation she
+    copied SEARCH lines from her own answers and drifted into asking which
+    approach to take. `history` is [(answer, outcome, why)], oldest first."""
+    def first_line(w):
+        w = (w or "").strip()
+        return w.splitlines()[0][:160] if w else ""
+    older = "".join(f"- try {n}: {o}: {first_line(w)}\n" for n, (_, o, w) in enumerate(history[:-1], 1))
+    answer, outcome, why = history[-1]
+    return (f"{prompt}\n\n"
+            + (f"--- Earlier tries that failed ---\n{older}" if older else "")
+            + f"--- Your last try ---\n{answer.strip()[:3000]}\n--- Result ---\n{_result(outcome, why or '')}\n\n"
+            "The code above is unchanged: no earlier patch was kept. Write a different fix.\n"
+            "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n"
             "- The tests are correct; fix the code, not the tests.\n"
             "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation.")
 
 
-def run(work: Path, mind: str, rounds: int = 1) -> None:
+def failing_test_source(ws: Path, case: dict, out: str, limit: int = 2500) -> str:
+    """The source of the first failing test, from pytest's FAILED line: what the
+    code is expected to do, which the stripped error lines alone often don't say."""
+    import ast
+    m = re.search(r"FAILED (\S+?\.py)::(\S+)", out)
+    if not m:
+        return ""
+    name = m.group(2).split("::")[-1].split("[")[0]
+    for t in case["tests"]:
+        path = ws / "tree" / t
+        if not path.is_file() or not t.endswith(m.group(1).split("/")[-1]):
+            continue
+        src = path.read_text()
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                return (ast.get_source_segment(src, node) or "")[:limit]
+    return ""
+
+
+def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_test: bool = False,
+        think: bool = False, temps: list | None = None) -> None:
+    temps = temps or [0.1]
     sys.path[:0] = ["/repo/candidates/gaia-common"]
     from gaia_common.utils.codemind_engine import CodeMindEngine
     from gaia_common.utils.codemind_issues import excerpt
@@ -187,6 +223,8 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
 
     results = []
     for ws in sorted(p for p in work.iterdir() if (p / "case.json").is_file()):
+        if only is not None and ws.name not in only:
+            continue
         case = json.loads((ws / "case.json").read_text())
         before, fixed = (ws / "before.py").read_text(), (ws / "fixed.py").read_text()
         ok_fixed, _ = _pytest(ws, case, fixed)
@@ -206,16 +244,21 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
             continue
         where = f"The bug is in {case['function']}(). " if case["function"] else ""
         issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
+        test_src = failing_test_source(ws, case, out_before) if show_test else ""
+        if test_src:
+            issue += f"\n\nThe failing test:\n{test_src}"
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
-        started, ask, tried = time.time(), prompt, []
+        started, ask, tried, history = time.time(), prompt, [], []
         for rnd in range(1, rounds + 1):
+            temp = temps[min(rnd, len(temps)) - 1]
             outcome, why, diff_lines = _attempt(mind, ask, before, ws, case, row,
-                                                apply_patch, parse_patch_blocks)
+                                                apply_patch, parse_patch_blocks, temp, think)
             tried.append(outcome)
+            history.append((row["answer"], outcome, why))
             if outcome == "fixed" or "error" in row or rnd == rounds:
                 break
-            ask = retry_prompt(prompt, row["answer"], outcome, why or "")
+            ask = retry_prompt(prompt, history)
         row.update(valid=True, seconds=round(time.time() - started, 1), outcome=outcome, rounds=tried)
         if why:
             row["why"] = why
@@ -229,7 +272,8 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
     valid = [r for r in results if r.get("valid")]
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    tag = f"{mind}-r{rounds}" if rounds > 1 else mind
+    tag = mind + (f"-r{rounds}" if rounds > 1 else "") + ("-think" if think else "") \
+        + ("-test" if show_test else "") + ("-only" if only is not None else "")
     (work / f"results-{tag}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
     print(f"\n{tag}: fixed {len(fixed)} of {len(valid)} valid cases "
           f"({len(results) - len(valid)} dropped); results-{tag}-{stamp}.jsonl")
@@ -238,10 +282,11 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
         print("fixed by round: " + ", ".join(f"{n}: {k}" for n, k in enumerate(by, 1)))
 
 
-def _attempt(mind, ask, before, ws, case, row, apply_patch, parse_patch_blocks) -> tuple:
+def _attempt(mind, ask, before, ws, case, row, apply_patch, parse_patch_blocks,
+             temperature: float = 0.1, think: bool = False) -> tuple:
     """One answer, checked: (outcome, why, changed lines). The answer goes in row["answer"]."""
     try:
-        answer = _ask(mind, ask)
+        answer = _ask(mind, ask, temperature, think)
     except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
         answer, row["error"] = "", str(e)[:200]
     row["answer"] = answer[:4000]
@@ -329,7 +374,11 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--work", type=Path, required=True)
     r.add_argument("--mind", choices=sorted(MINDS), default="core")
-    r.add_argument("--rounds", type=int, default=1, help="tries, each told why the last one failed")
+    r.add_argument("--rounds", type=int, default=1, help="tries, each told why the earlier ones failed")
+    r.add_argument("--only", type=Path, help="JSON list of case commits to run (a subset)")
+    r.add_argument("--show-test", action="store_true", help="show the failing test's source too")
+    r.add_argument("--think", action="store_true", help="Prime thinks before answering")
+    r.add_argument("--temps", default="0.1", help="temperature per round, e.g. 0.1,0.3,0.5 (last repeats)")
     e = sub.add_parser("examples")
     e.add_argument("--work", type=Path, required=True)
     e.add_argument("--out", type=Path, required=True)
@@ -337,7 +386,8 @@ def main() -> None:
     if a.cmd == "prepare":
         prepare(a.out, a.commits)
     elif a.cmd == "run":
-        run(a.work, a.mind, a.rounds)
+        run(a.work, a.mind, a.rounds, json.loads(a.only.read_text()) if a.only else None, a.show_test,
+            a.think, [float(t) for t in a.temps.split(",")])
     else:
         examples(a.work, a.out)
 
