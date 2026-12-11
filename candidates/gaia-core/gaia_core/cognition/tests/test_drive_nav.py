@@ -49,3 +49,27 @@ def test_find_inside_the_opened_book(tmp_path, monkeypatch):
     dn.handle("Azrael: open the Blogett document", HIST, call=fake_call, session_id="s1")
     out = dn.handle("Azrael: find the problem with the 18,000 lbs bracket", HIST, call=fake_call, session_id="s1")
     assert out.startswith("From **Blodgett - Design of Welded Structures.pdf**, page 752") and "Figure 15" in out
+
+
+def test_chat_about_pages_is_not_a_search(tmp_path, monkeypatch):
+    """2026-12-11: 'reading every page' in a chat about game stories searched the book."""
+    monkeypatch.setenv("SHARED_DIR", str(tmp_path))
+    dn.handle("Azrael: open the Blogett document", [], call=fake_call, session_id="s2")
+    dn._remember_doc("s2", "Blodgett - Design of Welded Structures.pdf", BOOK)
+    for chat in ("Robin: Or reading every page, but deciding when you want to intervene",
+                 "Casey: Sort of like peekaboo at random pages of a choose your own adventure",
+                 "Robin: that chapter of the game could be the tutorial"):
+        assert dn.handle(chat, [], call=fake_call, session_id="s2") is None
+    assert dn.handle("Robin: what's on page 752?", [], call=fake_call, session_id="s2").startswith("From **")
+
+
+def test_an_open_document_closes_after_a_while(tmp_path, monkeypatch):
+    import json
+    import time
+    monkeypatch.setenv("SHARED_DIR", str(tmp_path))
+    dn._remember_doc("s3", "Blodgett - Design of Welded Structures.pdf", BOOK)
+    assert dn._open_doc("s3")
+    p = dn._state_path("s3")
+    p.write_text(json.dumps({"name": "x", "url": BOOK, "at": time.time() - (dn.OPEN_DOC_HOURS + 1) * 3600}))
+    assert dn._open_doc("s3") is None
+    assert dn.handle("Robin: find the 18,000 lbs bracket", [], call=fake_call, session_id="s3") is None

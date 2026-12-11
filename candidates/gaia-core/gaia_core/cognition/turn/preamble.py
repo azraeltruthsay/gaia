@@ -229,7 +229,10 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         try:
             from gaia_core.cognition import drive_nav
             from gaia_core.cognition.ambient_interject import not_for_her
-            if len(user_input or "") < 400 and not not_for_her(user_input):
+            # Not on an ambient turn: two people talking about "every page"
+            # got a search of a book nobody had asked about (2026-12-11).
+            if (metadata.get("addressed_to_gaia", True) and len(user_input or "") < 400
+                    and not not_for_her(user_input)):
                 reply = drive_nav.handle(user_input, list(sm.get_history(session_id) or []), session_id=session_id)
                 if reply:
                     yield from t.answer(reply)

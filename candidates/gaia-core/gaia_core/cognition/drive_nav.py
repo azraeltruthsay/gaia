@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -28,8 +29,15 @@ _STOP = set("""the a an in into to for of and or please can you could would look
 folder folders file files document documents doc pdf drive google link that this there those them it its from
 gaia your my me we us see if inside within through at pull up dive navigate""".split())
 MAX_FOLDERS = 25
-_IN_DOC_RE = re.compile(r"\b(?:find|look\s+(?:for|up)|search|go\s+to|turn\s+to|show\s+me|where(?:'s| is)|page|problem|"
-                        r"example|figure|fig\.?|table|section|chapter)\b", re.IGNORECASE)
+# A request to look inside the open document: a verb that asks, or a numbered
+# place in it. A bare "page" or "chapter" isn't one: "reading every page"
+# in a chat about game stories searched a welding book (2026-12-11).
+_IN_DOC_RE = re.compile(r"\b(?:find|look\s+(?:for|up)|search|go\s+to|turn\s+to|show\s+me|pull\s+up|"
+                        r"where(?:'s|\s+is)|what(?:'s|\s+is)\s+on)\b|"
+                        r"\b(?:page|problem|example|figure|fig\.?|table|section|chapter)\s+\d", re.IGNORECASE)
+# How long a document stays open in a conversation after it was last used:
+# one opened on 2026-11-21 was still "open" three weeks later.
+OPEN_DOC_HOURS = float(os.environ.get("DRIVE_NAV_OPEN_HOURS", "6"))
 
 
 def _state_path(session_id: str) -> Path:
@@ -38,16 +46,22 @@ def _state_path(session_id: str) -> Path:
 
 
 def _open_doc(session_id: str) -> Optional[Dict]:
+    """The document open in this conversation, if it was used recently."""
+    p = _state_path(session_id)
     try:
-        return json.loads(_state_path(session_id).read_text())
-    except (OSError, ValueError):
+        doc = json.loads(p.read_text())
+        at = float(doc.get("at") or p.stat().st_mtime)
+    except (OSError, ValueError, TypeError):
         return None
+    if time.time() - at > OPEN_DOC_HOURS * 3600:
+        return None
+    return doc
 
 
 def _remember_doc(session_id: str, name: str, url: str) -> None:
     p = _state_path(session_id)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"name": name, "url": url}))
+    p.write_text(json.dumps({"name": name, "url": url, "at": time.time()}))
 
 
 def find_in_open_doc(user_input: str, session_id: str, call) -> Optional[str]:
@@ -59,6 +73,7 @@ def find_in_open_doc(user_input: str, session_id: str, call) -> Optional[str]:
              if w.lower() not in _STOP and w.lower() not in {"page", "problem", "where", "show", "turn", "it", "is"}]
     if not words:
         return None
+    _remember_doc(session_id, doc["name"], doc["url"])   # still in use: stays open
     r = _fetch(call, doc["url"], find=" ".join(words[:6]))
     text = r.get("content") or r.get("error") or ""
     pages = re.findall(r"--- page (\d+) ---\n(.*?)(?=\n\n--- page |\Z)", text, re.S)
