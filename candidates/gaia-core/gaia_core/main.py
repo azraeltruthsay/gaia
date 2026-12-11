@@ -1185,6 +1185,32 @@ async def record_post(request: Request, session_id: str):
     return {"ok": True, "session_id": session_id}
 
 
+@app.post("/api/sessions/{session_id}/heard")
+async def heard_message(request: Request, session_id: str):
+    """A channel message that arrived while she was asleep (hwfs): kept in
+    that channel's history, by code, so her next turn there sees it ("look
+    at my post"). No model call, no wake, no reply."""
+    if _ai_manager is None:
+        return JSONResponse(status_code=503, content={"error": "Cognitive system not initialized"})
+    data = await request.json()
+    text = (data.get("text") or "").strip()
+    if not text:
+        return JSONResponse(status_code=400, content={"error": "text is required"})
+    speaker = ""
+    try:
+        from gaia_common.utils import people as _pp
+        person = _pp.note_channel_author(session_id, str(data.get("author_id") or ""),
+                                         data.get("author_name") or "", speaking=False)
+        speaker = _pp._main_name(person) if person else ""
+    except Exception:
+        logger.debug("heard: speaker unknown", exc_info=True)
+    speaker = speaker or (data.get("author_name") or "").strip()
+    _ai_manager.session_manager.add_message(
+        session_id, "user", text, meta={"heard": data.get("state") or "asleep"}, speaker=speaker or None)
+    logger.info("session=%s: kept a message heard while %s", session_id, data.get("state") or "asleep")
+    return {"ok": True, "session_id": session_id}
+
+
 @app.post("/api/sessions/{session_id}/revise")
 async def revise_message(request: Request, session_id: str):
     """Edit a message she already sent (revise.py): minor in place, major with

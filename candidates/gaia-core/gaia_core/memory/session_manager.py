@@ -5,7 +5,7 @@ import re
 import logging
 import threading
 import uuid
-from typing import Any, List, Dict
+from typing import Any, List, Dict, Optional
 from datetime import datetime, timedelta, timezone
 from gaia_core.config import Config
 
@@ -166,13 +166,16 @@ class SessionManager:
             self._save_state()  # Save immediately after creation
         return self.sessions[session_id]
 
-    def add_message(self, session_id: str, role: str, content: str, meta: Dict = None):
+    def add_message(self, session_id: str, role: str, content: str, meta: Dict = None,
+                    speaker: Optional[str] = None):
         """Adds a message and checks if it's time to create a long-term memory.
 
         Every turn gets a stable ``id`` (Phase 0): without one, CFR's blurred-turn
         breadcrumb + expand_context paging cannot recover a turn (conversation_cfr
         omits id-less turns). ``meta`` carries optional structured provenance for
         non-conversational turns (e.g. tool results: tool/action/title/url).
+        ``speaker`` names who said a channel message when it isn't the one
+        being handled now (a message heard while she was asleep).
         """
         if role == "assistant":
             content = _strip_mind_tag(_strip_think_tags_robust(content))
@@ -198,9 +201,9 @@ class SessionManager:
             # kkij: in a group channel, each line says who said it.
             try:
                 from gaia_common.utils.people import channel_speaker, is_channel
-                if is_channel(session_id) and channel_speaker(session_id) and not content.startswith(
-                        channel_speaker(session_id) + ": "):
-                    content = f"{channel_speaker(session_id)}: {content}"
+                who = speaker or (channel_speaker(session_id) if is_channel(session_id) else "")
+                if is_channel(session_id) and who and not content.startswith(who + ": "):
+                    content = f"{who}: {content}"
             except Exception:
                 logger.debug("channel speaker unavailable", exc_info=True)
         session = self.get_or_create_session(session_id)
