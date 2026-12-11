@@ -2044,6 +2044,14 @@ async def process_packet(packet_data: Dict[str, Any]):
                                         logger.debug("Duplicate tool call skipped: %s", _tc_key[:80])
                                         continue
                                     _seen_tool_calls.add(_tc_key)
+                                    # quz8: no Discord post nobody asked for, or into this conversation
+                                    from gaia_core.cognition.post_guard import refuse_post as _refuse_post
+                                    _no_post = _refuse_post(pe.tool_name, dict(pe.tool_params or {}, action=pe.tool_action
+                                                            or (pe.tool_params or {}).get("action", "")),
+                                                            session_id, user_input or "")
+                                    if _no_post:
+                                        logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
+                                        continue
 
                                     if _tool_allowlist_active and pe.tool_name.lower() not in _valid_tool_names:
                                         logger.warning(

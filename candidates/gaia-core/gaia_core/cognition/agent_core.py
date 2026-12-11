@@ -6208,6 +6208,16 @@ Start your response with the first line of the file."""
                 except Exception as _rel_exc:
                     logger.debug("AgentCore: tool selection model release failed: %s", _rel_exc)
 
+        if primary_tool is not None:
+            # quz8: a Discord post nobody asked for, or into this very
+            # conversation, doesn't go out.
+            from gaia_core.cognition.post_guard import refuse_post
+            _why = refuse_post(primary_tool.tool_name, primary_tool.params or {}, session_id,
+                               user_input, forced=forced_tool is not None)
+            if _why:
+                logger.info("Tool routing: dropped %s(post): %s", primary_tool.tool_name, _why)
+                primary_tool = None
+
         if primary_tool is None:
             logger.info("Tool selector determined no tool needed")
             packet.tool_routing.needs_tool = False

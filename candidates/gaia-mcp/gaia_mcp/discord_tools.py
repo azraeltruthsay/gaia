@@ -12,8 +12,9 @@ knows what she said.
 
 import logging
 import os
-import re
-from typing import Dict
+
+from gaia_common.utils.discord_channels import DEFAULT_CHANNELS, channels  # noqa: F401 (re-exported)
+from gaia_common.utils.discord_channels import channel_id as _channel_id
 
 try:
     import httpx
@@ -24,33 +25,7 @@ logger = logging.getLogger("GAIA.MCP.Discord")
 
 WEB_URL = os.environ.get("GAIA_WEB_URL", "http://gaia-web:6414")
 CORE_URL = os.environ.get("GAIA_CORE_URL", "http://gaia-core:6415")
-DEFAULT_CHANNELS = "grotto:1484003096337191067"
 MAX_CHARS = 1900   # Discord's limit is 2000
-
-
-def channels() -> Dict[str, str]:
-    """{name: channel id} she may post to."""
-    out = {}
-    for pair in os.environ.get("GAIA_DISCORD_CHANNELS", DEFAULT_CHANNELS).split(","):
-        name, _, cid = pair.strip().partition(":")
-        if name and cid.strip().isdigit():
-            out[name.strip().lower()] = cid.strip()
-    return out
-
-
-def _channel_id(name: str) -> str:
-    allowed = channels()
-    # "the-grotto", "#grotto", "GAIA's Grotto", "the Grotto channel": she named
-    # it "the-grotto" and was refused (2026-11-12).
-    raw = (name or "").strip().lower()
-    if raw in allowed.values():
-        return raw
-    words = [w for w in re.split(r"[^a-z0-9]+", raw)
-             if w and w not in ("the", "gaia", "gaias", "s", "channel", "discord", "my", "your", "her")]
-    key = "".join(words) or next(iter(allowed), "")
-    if key in allowed:
-        return allowed[key]
-    raise ValueError(f"not a channel she can post to: {name!r} (allowed: {', '.join(allowed) or 'none'})")
 
 
 async def discord_post(params: dict) -> dict:
