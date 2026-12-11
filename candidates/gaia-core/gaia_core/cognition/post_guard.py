@@ -35,6 +35,19 @@ def asks_to_post(text: str) -> bool:
     return False
 
 
+def refuse_on_ambient(tool: str, params: dict, addressed: bool) -> str:
+    """On a turn not addressed to her (she decided to chime in on a chat she
+    overheard), she talks; she doesn't act. 2026-12-11: "To GAIA?" re-posted
+    someone's message, and "Save scumming for victory!" became a file write
+    of victory.txt (the approval gate stopped it). Read-only picks may run."""
+    if addressed:
+        return ""
+    from gaia_core.cognition.tool_selector import is_read_only
+    if is_read_only(tool, params or {}):
+        return ""
+    return "an action on a message that wasn't addressed to her"
+
+
 def refuse_post(tool: str, params: dict, session_id: str, user_input: str, forced: bool = False) -> str:
     """Why a picked tool call shouldn't run ("" when it may)."""
     if tool != "discord" or str((params or {}).get("action", "")).lower() != "post":

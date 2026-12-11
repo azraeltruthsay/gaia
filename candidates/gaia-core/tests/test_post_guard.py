@@ -55,3 +55,23 @@ def test_asked_post_elsewhere_goes(monkeypatch):
 def test_other_tools_and_actions_untouched():
     assert refuse_post("web", {"action": "search"}, GROTTO, "my post") == ""
     assert refuse_post("discord", {"action": "read"}, GROTTO, "my post") == ""
+
+
+def test_no_action_on_a_message_not_addressed_to_her():
+    """2026-12-11: 'Save scumming for victory!' (not to her) became file(write)."""
+    from gaia_core.cognition.post_guard import refuse_on_ambient
+    write = {"action": "write", "path": "/tmp/victory.txt", "content": "Save scumming for victory!"}
+    assert refuse_on_ambient("file", write, addressed=False)
+    assert refuse_on_ambient("discord", {"action": "post", "content": "x"}, addressed=False)
+    assert refuse_on_ambient("file", write, addressed=True) == ""
+
+
+def test_reads_may_still_run_on_an_ambient_turn():
+    from gaia_core.cognition.post_guard import refuse_on_ambient
+    from gaia_core.cognition.tool_selector import is_read_only
+    reads = [(t, p) for t, p in (("knowledge", {"action": "query", "query": "save scumming"}),
+                                 ("web", {"action": "search", "query": "save scumming"}))
+             if is_read_only(t, p)]
+    assert reads, "expected at least one read-only action in the catalog"
+    for tool, params in reads:
+        assert refuse_on_ambient(tool, params, addressed=False) == ""

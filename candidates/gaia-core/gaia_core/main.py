@@ -2045,10 +2045,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                                         continue
                                     _seen_tool_calls.add(_tc_key)
                                     # quz8: no Discord post nobody asked for, or into this conversation
+                                    from gaia_core.cognition.post_guard import refuse_on_ambient as _refuse_ambient
                                     from gaia_core.cognition.post_guard import refuse_post as _refuse_post
-                                    _no_post = _refuse_post(pe.tool_name, dict(pe.tool_params or {}, action=pe.tool_action
-                                                            or (pe.tool_params or {}).get("action", "")),
-                                                            session_id, user_input or "")
+                                    _pe_params = dict(pe.tool_params or {}, action=pe.tool_action
+                                                      or (pe.tool_params or {}).get("action", ""))
+                                    _no_post = (_refuse_post(pe.tool_name, _pe_params, session_id, user_input or "")
+                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed))
                                     if _no_post:
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
                                         continue

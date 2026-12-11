@@ -6211,11 +6211,15 @@ Start your response with the first line of the file."""
         if primary_tool is not None:
             # quz8: a Discord post nobody asked for, or into this very
             # conversation, doesn't go out.
-            from gaia_core.cognition.post_guard import refuse_post
+            from gaia_core.cognition.post_guard import refuse_on_ambient, refuse_post
             _why = refuse_post(primary_tool.tool_name, primary_tool.params or {}, session_id,
                                user_input, forced=forced_tool is not None)
+            # ...and no action at all on a message that wasn't to her.
+            _why = _why or refuse_on_ambient(primary_tool.tool_name, primary_tool.params or {},
+                                             (metadata or {}).get("addressed_to_gaia", True))
             if _why:
-                logger.info("Tool routing: dropped %s(post): %s", primary_tool.tool_name, _why)
+                logger.info("Tool routing: dropped %s(%s): %s", primary_tool.tool_name,
+                            (primary_tool.params or {}).get("action", ""), _why)
                 primary_tool = None
 
         if primary_tool is None:
