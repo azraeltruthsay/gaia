@@ -239,6 +239,18 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
                     return Pre(True, t.persisted, reading)
         except Exception:
             logger.warning("Drive navigation failed, continuing", exc_info=True)
+        # "Look at my post" with nothing of theirs she can see: she says so (12i9).
+        try:
+            from gaia_core.cognition import missing_referent
+            from gaia_common.utils.people import channel_speaker
+            if metadata.get("addressed_to_gaia", True):
+                reply = missing_referent.handle(user_input, session_id, list(sm.get_history(session_id) or []),
+                                                speaker=channel_speaker(session_id))
+                if reply:
+                    yield from t.answer(reply)
+                    return Pre(True, t.persisted, reading)
+        except Exception:
+            logger.warning("Missing-referent check failed, continuing", exc_info=True)
 
     soft = _soft_intent(agent, user_input)
 
