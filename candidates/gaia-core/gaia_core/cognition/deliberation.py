@@ -633,7 +633,7 @@ def deliberate(
     thought as reasoning_content, apart from the answer (h1ok — the <think>
     instructions went unfollowed ~94% of the time and leaked into replies).
     `native_think_token` is what switches the model's thinking on: Gemma 4's
-    <|think|>, or "" for Prime, whose prime_thinking_v1 adapter opens its own
+    <|think|>, or "" for Prime, whose prime_thinking_v3 adapter opens its own
     <think> block (isep).
     """
     t0 = time.time()
@@ -913,7 +913,7 @@ def _native_thinking_on(cfg: Dict[str, Any], prime: bool, deep_focus: bool = Fal
 
 def _native_thinking_adapter(cfg: Dict[str, Any], prime: bool) -> str:
     if prime:
-        return cfg.get("prime_thinking_adapter_name", "prime_thinking_v1")
+        return cfg.get("prime_thinking_adapter_name", "prime_thinking_v3")
     return cfg.get("thinking_adapter_name", "core_thinking_v1")
 
 
@@ -987,7 +987,7 @@ def _run_deliberated_turn_impl(
     max_tokens = int(cfg.get("max_tokens", 900))
     # h1ok: Core thinks in Gemma 4's own thought channel, restored by the
     # core_thinking_v1 adapter, instead of following <think> instructions.
-    # isep: Prime thinks in Qwen's <think> block, learned by prime_thinking_v1
+    # isep: Prime thinks in Qwen's <think> block, learned by prime_thinking_v3
     # (distilled from Qwen3-VL-8B-Thinking); its own switch, since it is a
     # different model. The thought needs room: Core's traces run ~100–1000
     # tokens before the answer, Prime's ~300–2500.
