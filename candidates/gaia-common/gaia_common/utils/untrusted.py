@@ -85,7 +85,8 @@ def strip_addressed(text: str) -> tuple:
             out.append(line)
         elif len(line) <= LINE_WHOLE:
             count += 1
-            out.append(_OMITTED)
+            if not out or out[-1] != _OMITTED:   # a run of them reads as one
+                out.append(_OMITTED)
         else:
             # A long line (a paragraph, or a tool's whole result as one line
             # of JSON) loses only the sentences that match: dropping the line
@@ -101,6 +102,12 @@ def strip_addressed(text: str) -> tuple:
                     parts.append(sent)
             out.append(" ".join(p for p in parts if p))
     return "\n".join(out), count
+
+
+def readable_share(original: str, safe: str) -> float:
+    """How much of `original` is still there to read in `safe` (0..1)."""
+    kept = len(safe.replace(_OMITTED, "")) - (safe.find("]\n") + 2 if safe.startswith("[Note:") else 0)
+    return max(0.0, kept) / max(1, len(original))
 
 
 def mark_untrusted(text: str, source: str = "") -> str:

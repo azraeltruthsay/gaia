@@ -688,8 +688,20 @@ def fill_missing_url(tool: str, action: str, params: Optional[Dict[str, Any]], m
 def tool_result_text(result: Any, limit: int = 4000, question: str = "") -> str:
     """_tool_result_text, made safe to put in front of her (wuns): what a tool
     returned is content she read, not someone talking to her."""
-    from gaia_common.utils.untrusted import mark_untrusted
+    from gaia_common.utils.untrusted import mark_untrusted, readable_share
     src = ""
     if isinstance(result, dict):
         src = str(result.get("url") or result.get("path") or result.get("title") or "")[:120]
-    return mark_untrusted(_tool_result_text(result, limit, question), src)
+    text = _tool_result_text(result, limit, question)
+    safe = mark_untrusted(text, src)
+    # Cut first, then filtered: what was left out wasn't made up for, and a
+    # search came back as nothing but the note (jnea, 2026-12-11). When the
+    # filter took a good share of a result that was cut, read further and
+    # cut what's left.
+    if len(text) >= limit * 0.9 and readable_share(text, safe) < 0.75:
+        more = mark_untrusted(_tool_result_text(result, limit * 4, question), src)
+        if readable_share(text, more) > readable_share(text, safe):
+            safe = more if len(more) <= limit else (
+                f"{more[:limit]}\n... (cut off here: {limit} characters shown, after the passages "
+                f"addressed to AI assistants were left out)")
+    return safe
