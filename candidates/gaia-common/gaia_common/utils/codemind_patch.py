@@ -14,11 +14,19 @@ Discipline (borrowed from the Engineer's Edit tool): the SEARCH text
 must match the file EXACTLY and UNIQUELY. Ambiguity or a non-match is
 an error, never a guess — the caller falls back to the legacy
 whole-file prompt.
+
+fuzzy=True (opt-in) recovers the near-misses a small model makes when
+copying: the right lines at the wrong indentation (the most common miss
+measured on Prime, 2026-12-11), or a line or two slightly off. A block is
+placed only where it fits ONE location clearly better than any other;
+the replacement is re-indented to the file's indentation there. Anything
+less certain is still an error.
 """
 
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -64,17 +72,104 @@ def parse_patch_blocks(text: str) -> Tuple[List[PatchBlock], Optional[str]]:
     return blocks, None
 
 
-def apply_patch(original: str, blocks: List[PatchBlock]) -> Tuple[Optional[str], Optional[str]]:
+FUZZY_MIN_RATIO = 0.9   # how alike a near-match must be
+FUZZY_MARGIN = 0.05     # how much better than any other place it must fit
+
+
+def _indent(line: str) -> str:
+    return line[: len(line) - len(line.lstrip())]
+
+
+def _first_text(lines: List[str]) -> Optional[str]:
+    return next((ln for ln in lines if ln.strip()), None)
+
+
+def _reindent(lines: List[str], have: str, want: str) -> List[str]:
+    """Shift lines by the difference between indentation `have` (the
+    model's) and `want` (the file's), keeping their shape relative to each other."""
+    shift = len(want) - len(have)
+    if shift == 0:
+        return lines
+    out = []
+    for ln in lines:
+        if not ln.strip():
+            out.append(ln)
+        elif shift > 0:
+            out.append(want[:shift] + ln)
+        else:
+            out.append(ln[min(-shift, len(_indent(ln))):])
+    return out
+
+
+def _locate(file_lines: List[str], search_lines: List[str]) -> Tuple[Optional[Tuple[int, int]], str]:
+    """Where a SEARCH that isn't an exact copy belongs: (start, length) in
+    file_lines, and how it was found; (None, reason) when no single place
+    is clearly right."""
+    n = len(search_lines)
+    want = [ln.strip() for ln in search_lines]
+    stripped = [ln.strip() for ln in file_lines]
+    same = [i for i in range(len(file_lines) - n + 1) if stripped[i:i + n] == want]
+    if len(same) == 1:
+        return (same[0], n), "indentation"
+    if len(same) > 1:
+        return None, f"matches {len(same)} locations once indentation is ignored"
+    target = "\n".join(want)
+    scored = []
+    for m in {max(1, n - 1), n, n + 1}:
+        for i in range(len(file_lines) - m + 1):
+            sm = SequenceMatcher(None, target, "\n".join(stripped[i:i + m]), autojunk=False)
+            if sm.real_quick_ratio() < FUZZY_MIN_RATIO or sm.quick_ratio() < FUZZY_MIN_RATIO:
+                continue
+            scored.append((sm.ratio(), i, m))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] < FUZZY_MIN_RATIO:
+        return None, "no close match"
+    best, start, length = scored[0]
+    rivals = [r for r, i, m in scored[1:] if i + m <= start or i >= start + length]
+    if rivals and rivals[0] > best - FUZZY_MARGIN:
+        return None, "close to more than one location"
+    return (start, length), f"near match ({best:.2f})"
+
+
+def _apply_fuzzy(content: str, b: PatchBlock) -> Tuple[Optional[str], str]:
+    file_lines = content.splitlines(keepends=True)
+    search_lines = b.search.splitlines()
+    where, how = _locate([ln.rstrip("\r\n") for ln in file_lines], search_lines)
+    if where is None:
+        return None, how
+    start, length = where
+    window = [ln.rstrip("\r\n") for ln in file_lines[start:start + length]]
+    have, want = _first_text(search_lines), _first_text(window)
+    replace = _reindent(b.replace.splitlines(), _indent(have or ""), _indent(want or ""))
+    ends_nl = file_lines[start + length - 1].endswith("\n") if length else True
+    new = [ln + "\n" for ln in replace]
+    if new and not ends_nl:
+        new[-1] = new[-1][:-1]
+    return "".join(file_lines[:start] + new + file_lines[start + length:]), how
+
+
+def apply_patch(original: str, blocks: List[PatchBlock], fuzzy: bool = False,
+                notes: Optional[List[str]] = None) -> Tuple[Optional[str], Optional[str]]:
     """Apply blocks to original content. Returns (new_content, error).
 
     Each SEARCH must occur exactly once in the (progressively patched)
-    content. Zero matches or more than one match aborts the whole patch.
+    content. Zero matches or more than one match aborts the whole patch,
+    unless fuzzy finds the one place a near-copy belongs (see the module
+    docstring); each such placement is described in `notes`.
     """
     if not blocks:
         return None, "no blocks to apply"
     content = original
     for i, b in enumerate(blocks):
         count = content.count(b.search)
+        if count == 0 and fuzzy:
+            placed, how = _apply_fuzzy(content, b)
+            if placed is None:
+                return None, f"block {i + 1}: SEARCH text not found in file ({how})"
+            if notes is not None:
+                notes.append(f"block {i + 1}: placed by {how}")
+            content = placed
+            continue
         if count == 0:
             return None, f"block {i + 1}: SEARCH text not found in file"
         if count > 1:

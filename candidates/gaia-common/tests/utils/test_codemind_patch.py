@@ -90,3 +90,81 @@ class TestApply:
     def test_no_change_rejected(self):
         out, err = apply_patch(SOURCE, [])
         assert out is None and err
+
+
+# ── fuzzy placement (opt-in): near-copies a small model makes ──────────
+
+_NESTED = (
+    "class Box:\n"
+    "    def scan(self, root):\n"
+    "        for path in root.rglob('*'):\n"
+    "            if path.is_dir():\n"
+    "                continue\n"
+    "            yield path\n"
+)
+
+
+def test_fuzzy_off_by_default_keeps_strictness():
+    b = [PatchBlock(search="for path in root.rglob('*'):\n    if path.is_dir():",
+                    replace="for path in sorted(root.rglob('*')):\n    if path.is_dir():")]
+    content, err = apply_patch(_NESTED, b)
+    assert content is None and "not found" in err
+
+
+def test_fuzzy_fixes_wrong_indentation_and_reindents_replacement():
+    b = [PatchBlock(
+        search="for path in root.rglob('*'):\n    if path.is_dir():",
+        replace="for path in sorted(root.rglob('*')):\n    if path.is_dir() or path.is_symlink():",
+    )]
+    notes = []
+    content, err = apply_patch(_NESTED, b, fuzzy=True, notes=notes)
+    assert err is None
+    assert "        for path in sorted(root.rglob('*')):\n" in content
+    assert "            if path.is_dir() or path.is_symlink():\n" in content
+    assert notes == ["block 1: placed by indentation"]
+
+
+def test_fuzzy_dedents_when_model_over_indented():
+    src = "X = {1, 2}\n\ndef f():\n    return X\n"
+    b = [PatchBlock(search="    X = {1, 2}", replace="    X = {1, 2, 3}")]
+    content, err = apply_patch(src, b, fuzzy=True)
+    assert err is None and content.startswith("X = {1, 2, 3}\n")
+
+
+def test_fuzzy_near_match_with_a_slightly_wrong_line():
+    src = ("def check(issue, root):\n"
+           "    if where(issue, root):\n"
+           "        return 'ok'\n"
+           "    log('missing location for this particular issue')\n"
+           "    return 'moved'\n")
+    b = [PatchBlock(
+        search="    if where(issue, root):\n        return 'ok'\n    log('missing location for this issue')",
+        replace="    if where(issue, root) or not issue.get('evidence'):\n        return 'ok'\n    log('missing location for this issue')",
+    )]
+    notes = []
+    content, err = apply_patch(src, b, fuzzy=True, notes=notes)
+    assert err is None and "not issue.get('evidence')" in content
+    assert notes[0].startswith("block 1: placed by near match")
+
+
+def test_fuzzy_refuses_when_ambiguous():
+    src = "def a():\n    x = 1\n    return x\n\ndef b():\n    x = 1\n    return x\n"
+    b = [PatchBlock(search="x = 1\nreturn x", replace="x = 2\nreturn x")]
+    content, err = apply_patch(src, b, fuzzy=True)
+    assert content is None and "2 locations" in err
+
+
+def test_fuzzy_refuses_a_poor_match():
+    b = [PatchBlock(search="totally different code here", replace="whatever")]
+    content, err = apply_patch(_NESTED, b, fuzzy=True)
+    assert content is None and "no close match" in err
+
+
+def test_fuzzy_keeps_missing_final_newline():
+    src = "def f():\n    return 1"
+    b = [PatchBlock(search="return 1", replace="return 2")]
+    content, err = apply_patch(src, b, fuzzy=False)
+    assert content == "def f():\n    return 2"
+    b = [PatchBlock(search="  return 1  ", replace="  return 3")]
+    content, err = apply_patch(src, b, fuzzy=True)
+    assert content == "def f():\n    return 3"

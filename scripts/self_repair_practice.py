@@ -21,6 +21,7 @@ test), so it is an upper bound on what she can do today.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -136,7 +137,10 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     import time
     from urllib.error import HTTPError
     from urllib.request import Request, urlopen
-    headers, model, max_tokens = {"Content-Type": "application/json"}, mind, 4096 if think else 2048
+    # Thinking needs room: at 4096 she often ran out mid-thought and answered
+    # nothing (5 of 8 unapplied patches with thinking, 2026-12-11). Prime has 16k.
+    headers, model = {"Content-Type": "application/json"}, mind
+    max_tokens = int(os.environ.get("PRACTICE_THINK_TOKENS", "8192")) if think else 2048
     if mind == "groq":  # its free tier allows 1000 output tokens a minute
         headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
                         "User-Agent": "gaia-client"})
@@ -214,7 +218,7 @@ def failing_test_source(ws: Path, case: dict, out: str, limit: int = 2500) -> st
 
 
 def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_test: bool = False,
-        think: bool = False, temps: list | None = None) -> None:
+        think: bool = False, temps: list | None = None, fuzzy: bool = False) -> None:
     temps = temps or [0.1]
     sys.path[:0] = ["/repo/candidates/gaia-common"]
     from gaia_common.utils.codemind_engine import CodeMindEngine
@@ -250,11 +254,17 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
         started, ask, tried, history = time.time(), prompt, [], []
+        placed: list = []  # where fuzzy placed a near-copy, per block
+        patcher = functools.partial(apply_patch, fuzzy=True, notes=placed) if fuzzy else apply_patch
         for rnd in range(1, rounds + 1):
             temp = temps[min(rnd, len(temps)) - 1]
+            placed.clear()
             outcome, why, diff_lines = _attempt(mind, ask, before, ws, case, row,
-                                                apply_patch, parse_patch_blocks, temp, think)
+                                                patcher, parse_patch_blocks, temp, think)
             tried.append(outcome)
+            row.setdefault("answers", []).append(row["answer"])
+            if placed:
+                row.setdefault("fuzzy", {})[str(rnd)] = list(placed)
             history.append((row["answer"], outcome, why))
             if outcome == "fixed" or "error" in row or rnd == rounds:
                 break
@@ -273,7 +283,7 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     tag = mind + (f"-r{rounds}" if rounds > 1 else "") + ("-think" if think else "") \
-        + ("-test" if show_test else "") + ("-only" if only is not None else "")
+        + ("-test" if show_test else "") + ("-fuzzy" if fuzzy else "") + ("-only" if only is not None else "")
     (work / f"results-{tag}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
     print(f"\n{tag}: fixed {len(fixed)} of {len(valid)} valid cases "
           f"({len(results) - len(valid)} dropped); results-{tag}-{stamp}.jsonl")
@@ -365,6 +375,38 @@ def examples(work: Path, out: Path) -> None:
     print(f"{kept} examples from {n} cases -> {out}")
 
 
+def replay(work: Path, results: Path, fuzzy: bool = True) -> None:
+    """Score the answers in a results file again, without asking anyone:
+    e.g. to see what fuzzy placement would have recovered. Every answer a
+    row recorded is tried (older runs kept only the last)."""
+    sys.path[:0] = ["/repo/candidates/gaia-common"]
+    from gaia_common.utils.codemind_patch import apply_patch, parse_patch_blocks
+
+    was = now = 0
+    for line in results.read_text().splitlines():
+        row = json.loads(line)
+        ws = work / row["commit"]
+        if not row.get("valid") or not (ws / "case.json").is_file():
+            continue
+        case = json.loads((ws / "case.json").read_text())
+        before = (ws / "before.py").read_text()
+        verdicts = []
+        for answer in row.get("answers") or [row.get("answer", "")]:
+            notes: list = []
+            blocks, perr = parse_patch_blocks(answer)
+            patched, aerr = (None, perr) if perr else apply_patch(before, blocks, fuzzy=fuzzy, notes=notes)
+            if patched is None:
+                verdicts.append(f"patch didn't apply ({aerr})")
+                continue
+            passed, _ = _pytest(ws, case, patched)
+            verdicts.append(("fixed" if passed else "tests still fail") + (f" [{'; '.join(notes)}]" if notes else ""))
+        fixed_now = any(v.startswith("fixed") for v in verdicts)
+        was += row.get("outcome") == "fixed"
+        now += fixed_now
+        print(f"{row['commit']}: was {row.get('outcome')}; now {' | '.join(verdicts)}", flush=True)
+    print(f"\nfixed: was {was}, now {now}{' (fuzzy)' if fuzzy else ''}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -379,6 +421,11 @@ def main() -> None:
     r.add_argument("--show-test", action="store_true", help="show the failing test's source too")
     r.add_argument("--think", action="store_true", help="Prime thinks before answering")
     r.add_argument("--temps", default="0.1", help="temperature per round, e.g. 0.1,0.3,0.5 (last repeats)")
+    r.add_argument("--fuzzy", action="store_true", help="place near-copied SEARCH text (codemind_patch fuzzy)")
+    rp = sub.add_parser("replay", help="score a results file's answers again (no model)")
+    rp.add_argument("--work", type=Path, required=True)
+    rp.add_argument("--results", type=Path, required=True)
+    rp.add_argument("--strict", action="store_true", help="exact SEARCH only, as recorded")
     e = sub.add_parser("examples")
     e.add_argument("--work", type=Path, required=True)
     e.add_argument("--out", type=Path, required=True)
@@ -387,7 +434,9 @@ def main() -> None:
         prepare(a.out, a.commits)
     elif a.cmd == "run":
         run(a.work, a.mind, a.rounds, json.loads(a.only.read_text()) if a.only else None, a.show_test,
-            a.think, [float(t) for t in a.temps.split(",")])
+            a.think, [float(t) for t in a.temps.split(",")], a.fuzzy)
+    elif a.cmd == "replay":
+        replay(a.work, a.results, not a.strict)
     else:
         examples(a.work, a.out)
 
