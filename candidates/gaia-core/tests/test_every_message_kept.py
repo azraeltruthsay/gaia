@@ -96,3 +96,13 @@ def test_index_dedupes_by_text_and_caps(sm, monkeypatch):
     for i in range(5):
         ix.index_turn(i, f"x{i}", "y")
     assert len(ix.turns) == 3 == len(ix.turn_embeddings) and ix.turns[-1]["user"] == "x4"
+
+
+def test_a_heard_message_is_kept_once(sm):
+    """2026-12-11: kept when she replied and again when trimmed: 15 doubles."""
+    m, ix, root = sm
+    turns = [{"role": "user", "content": "Robin: or chain of action", "timestamp": "2026-12-11T19:56:14+00:00"},
+             {"role": "user", "content": "Casey: map the story", "timestamp": "2026-12-11T19:57:36+00:00"}]
+    assert m._keep_heard(SID, turns) == 2
+    assert m._keep_heard(SID, turns) == 0
+    assert len(_records(root)) == 2

@@ -372,10 +372,17 @@ class SessionManager:
         from gaia_common.utils.conversation_memory import ConversationMemory, HEARD_REPLY
         from gaia_core.memory.session_history_indexer import SessionHistoryIndexer
         memory, index = ConversationMemory(), SessionHistoryIndexer.instance(session_id)
+        # A heard message is kept when she next replies and again when it's
+        # trimmed from the window: the same record twice (15 in one channel,
+        # 2026-12-11). Same message and time = same id, so it's kept once.
+        known = memory._ids(memory._path(session_id))
+        kept = 0
         for t in turns:
-            memory.record_exchange(session_id, t["content"], HEARD_REPLY, ts=t.get("timestamp"))
-            index.index_turn(-1, t["content"], HEARD_REPLY)
-        return len(turns)
+            if memory.record_exchange(session_id, t["content"], HEARD_REPLY, ts=t.get("timestamp"),
+                                      _known=known):
+                index.index_turn(-1, t["content"], HEARD_REPLY)
+                kept += 1
+        return kept
 
     def _keep_unanswered(self, session_id: str, cut: list) -> int:
         """People's messages in `cut` after her last reply there: once trimmed,
