@@ -149,12 +149,18 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
     if think and mind != "groq":
         body["chat_template_kwargs"] = {"enable_thinking": True, "native_thinking": True}
+    # Stream from a local engine: its non-streaming proxy gives up after 300 s,
+    # which long thinking passes (502s, 2026-12-11); a stream only needs tokens
+    # to keep coming.
+    stream = mind != "groq"
+    if stream:
+        body["stream"] = True
     data = json.dumps(body).encode()
     for _ in range(40):
         try:
             with urlopen(Request(f"{MINDS[mind]}/v1/chat/completions", headers=headers, data=data),
                          timeout=900) as resp:
-                body = json.loads(resp.read().decode())
+                body = _read_stream(resp) if stream else json.loads(resp.read().decode())
             break
         except HTTPError as e:
             if e.code != 429:
@@ -168,6 +174,30 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     if "</think>" in text:  # the opening tag may be in the prompt, not the answer
         text = text.rsplit("</think>", 1)[1]
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+
+def _read_stream(resp) -> dict:
+    """An OpenAI-style event stream, gathered into the shape of a whole reply.
+    Thinking that arrives as reasoning_content is put back in front of the
+    answer, closed with </think>, the way the whole reply carries it."""
+    thought, answer = [], []
+    for raw in resp:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        chunk = line[5:].strip()
+        if chunk == "[DONE]":
+            break
+        try:
+            delta = (json.loads(chunk).get("choices") or [{}])[0].get("delta") or {}
+        except ValueError:
+            continue
+        thought.append(delta.get("reasoning_content") or "")
+        answer.append(delta.get("content") or "")
+    text = "".join(answer)
+    if "".join(thought):
+        text = "".join(thought) + "</think>" + text
+    return {"choices": [{"message": {"content": text}}]}
 
 
 def _result(outcome: str, why: str) -> str:
