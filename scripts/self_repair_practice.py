@@ -161,16 +161,22 @@ def _ask(mind: str, prompt) -> str:
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
-def retry_message(outcome: str, why: str) -> str:
-    """What she's told after a failed try: what happened, then try again."""
+def retry_prompt(prompt: str, answer: str, outcome: str, why: str) -> str:
+    """The next try, as one fresh prompt: the task with the code as before, her
+    last try and what happened, and the rules again. One prompt, not a growing
+    conversation: by round 3 of a conversation she copied SEARCH lines from her
+    own answers and drifted into asking which approach to take."""
     if outcome == "declined":
-        what = "You declined. The test output above is all there is; make your best fix."
+        what = "You declined. Make your best fix from the test output above."
     elif outcome == "patch didn't apply":
-        what = f"That patch didn't apply: {why}\nCopy the SEARCH lines exactly from the code shown."
+        what = f"It didn't apply: {why}"
     else:
-        what = f"That patch applied, but the test still fails:\n{why}"
-    return (f"{what}\n\nThe file is unchanged (your patch was not kept). Try again with a different "
-            "fix, in the same SEARCH/REPLACE format.")
+        what = f"It applied, but the test still fails:\n{why}"
+    return (f"{prompt}\n\n--- Your previous try ---\n{answer.strip()[:3000]}\n--- Result ---\n{what}\n\n"
+            "The code above is unchanged: your previous patch was not kept. Write a different fix.\n"
+            "- Copy every SEARCH line exactly from the code above, not from your previous try.\n"
+            "- The tests are correct; fix the code, not the tests.\n"
+            "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation.")
 
 
 def run(work: Path, mind: str, rounds: int = 1) -> None:
@@ -202,15 +208,14 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
         issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
-        started, convo, tried = time.time(), [{"role": "user", "content": prompt}], []
+        started, ask, tried = time.time(), prompt, []
         for rnd in range(1, rounds + 1):
-            outcome, why, diff_lines = _attempt(mind, convo, before, ws, case, row,
+            outcome, why, diff_lines = _attempt(mind, ask, before, ws, case, row,
                                                 apply_patch, parse_patch_blocks)
             tried.append(outcome)
             if outcome == "fixed" or "error" in row or rnd == rounds:
                 break
-            convo += [{"role": "assistant", "content": row["answer"]},
-                      {"role": "user", "content": retry_message(outcome, why or "")}]
+            ask = retry_prompt(prompt, row["answer"], outcome, why or "")
         row.update(valid=True, seconds=round(time.time() - started, 1), outcome=outcome, rounds=tried)
         if why:
             row["why"] = why
@@ -233,10 +238,10 @@ def run(work: Path, mind: str, rounds: int = 1) -> None:
         print("fixed by round: " + ", ".join(f"{n}: {k}" for n, k in enumerate(by, 1)))
 
 
-def _attempt(mind, convo, before, ws, case, row, apply_patch, parse_patch_blocks) -> tuple:
+def _attempt(mind, ask, before, ws, case, row, apply_patch, parse_patch_blocks) -> tuple:
     """One answer, checked: (outcome, why, changed lines). The answer goes in row["answer"]."""
     try:
-        answer = _ask(mind, convo)
+        answer = _ask(mind, ask)
     except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
         answer, row["error"] = "", str(e)[:200]
     row["answer"] = answer[:4000]
