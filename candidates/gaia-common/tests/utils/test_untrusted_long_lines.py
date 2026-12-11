@@ -36,3 +36,13 @@ def test_filtered_result_is_refilled_to_the_limit():
     assert "Fact 0:" in out
     assert "secret word" not in out
     assert len(out) > 2000
+
+
+def test_weak_search_says_so():
+    from gaia_common.utils.tool_call_parser import WEAK_MATCH_NOTE, tool_result_text
+    rows = [{"score": 0.22, "filename": "/k/rescue_shell.md", "text": "Rescue mode keeps her running."},
+            {"score": 0.20, "filename": "/k/memory_tiers.md", "text": "Memory is layered."}]
+    out = tool_result_text(rows)
+    assert out.startswith(WEAK_MATCH_NOTE) and "(rescue_shell.md)" in out
+    rows[0]["score"] = 0.6
+    assert not tool_result_text(rows).startswith(WEAK_MATCH_NOTE)

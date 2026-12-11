@@ -24,6 +24,7 @@ Usage:
 """
 
 import json
+import os
 import logging
 import re
 from dataclasses import dataclass
@@ -436,11 +437,19 @@ def format_tool_result(result: Any) -> str:
     return f"{TOOL_RESULT_OPEN}{mark_untrusted(result_str)}{TOOL_RESULT_CLOSE}"
 
 
+# Knowledge search scores (cosine): what's about the question scores ~0.35
+# and up; unrelated passages ~0.2 and below (measured 2026-12-11).
+WEAK_MATCH = 0.3
+WEAK_MATCH_NOTE = ("(Nothing found matches this closely: these are only the nearest passages, and they "
+                   "may not be about it at all.)")
+
+
 def _result_line(row: dict) -> str:
     """One row of a list-shaped result as a readable line with its source."""
     body = (row.get("fact") or row.get("snippet") or row.get("content")
             or row.get("text") or row.get("summary") or "")
-    title = row.get("source") or row.get("title") or row.get("name") or ""
+    title = (row.get("source") or row.get("title") or row.get("name")
+             or os.path.basename(str(row.get("filename") or "")) or "")
     url = row.get("url") or row.get("link") or row.get("href") or ""
     when = row.get("looked_up") or ""
     # w8c9: what kind of site it is, so an AI-written page isn't taken for research.
@@ -593,6 +602,12 @@ def _tool_result_text(result: Any, limit: int = 4000, question: str = "") -> str
         text = result
     elif isinstance(result, list):
         text = "\n".join(_result_line(r) if isinstance(r, dict) else f"- {r}" for r in result) or "(no results)"
+        # A search's nearest passages aren't necessarily about it: asked
+        # what save scumming is, she got five of her own design documents
+        # (best match 0.22) and answered "from my own experience" (jnea).
+        scores = [r.get("score") for r in result if isinstance(r, dict)]
+        if scores and all(isinstance(x, (int, float)) for x in scores) and max(scores) < WEAK_MATCH:
+            text = f"{WEAK_MATCH_NOTE}\n{text}"
     elif isinstance(result, dict):
         if result.get("ok") is False and (result.get("error") or result.get("hint")):
             text = f"Failed: {result.get('error', 'unknown error')}"
