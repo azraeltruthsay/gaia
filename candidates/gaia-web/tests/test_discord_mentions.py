@@ -60,3 +60,24 @@ def test_known_person_named_as_she_knows_them():
     other = N(id=2, display_name="ServerNick")
     out = resolve_mentions("what does <@2> like?", [other], 1, name_for=lambda i: "Sam" if i == 2 else "")
     assert out == "what does @Sam like?"
+
+
+def test_her_mention_mid_sentence_stays_as_her_name():
+    """iao6: deleting it left 'curious if   and @Robin ...'."""
+    from types import SimpleNamespace as N
+    from gaia_web.mentions import resolve_mentions
+    her, other = N(id=1, display_name="GAIA"), N(id=2, display_name="Robin")
+    out = resolve_mentions("I was curious if <@1> and <@2> might each have an idea.", [her, other], 1,
+                           name_for=None)
+    assert out == "I was curious if GAIA and @Robin might each have an idea."
+    out = resolve_mentions("<@2> or <@!1> - want another round?", [her, other], 1, name_for=None)
+    assert out == "@Robin or GAIA - want another round?"
+
+
+def test_her_leading_mention_is_still_dropped():
+    from types import SimpleNamespace as N
+    from gaia_web.mentions import resolve_mentions
+    her = N(id=1, display_name="GAIA")
+    assert resolve_mentions("<@1>, what do you think?", [her], 1, name_for=None) == "what do you think?"
+    assert resolve_mentions("  <@!1> hi", [her], 1, name_for=None) == "hi"
+    assert resolve_mentions("what do you think <@1>?", [her], 1, name_for=None) == "what do you think GAIA?"
