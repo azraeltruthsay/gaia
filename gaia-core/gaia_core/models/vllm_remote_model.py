@@ -357,7 +357,7 @@ class VLLMRemoteModel:
     def max_model_len(self) -> int:
         configured = self._max_model_len
         gpu_ctx = int(os.getenv("GGUF_CTX_SIZE_GPU", "0") or 0)
-        if not gpu_ctx or ":8092" not in (self.endpoint or ""):
+        if not gpu_ctx or ":8092" not in (getattr(self, "endpoint", "") or ""):
             return configured
         at, on_gpu = self._gpu_ctx_seen
         if time.time() - at > 30:

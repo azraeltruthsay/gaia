@@ -99,7 +99,7 @@ def test_prime_switch_selects_prime_adapter_without_think_token():
     seen = _turn_kwargs({"DELIBERATION_NATIVE_THINKING": "0", "DELIBERATION_NATIVE_THINKING_PRIME": "1"},
                         model_role="prime")
     assert seen["native_thinking"] is True
-    assert seen["adapter_name"] == "prime_thinking_v1"
+    assert seen["adapter_name"] == "prime_thinking_v3"
     assert seen["native_think_token"] == ""
     assert seen["max_total_tokens"] >= 3072
 
@@ -112,7 +112,7 @@ def test_core_switch_alone_leaves_prime_unchanged():
 
 def test_prime_native_mode_adds_no_token_or_instructions():
     r, system = _run({"content": "Four.", "reasoning_content": "two and two"},
-                     native_thinking=True, native_think_token="", adapter_name="prime_thinking_v1",
+                     native_thinking=True, native_think_token="", adapter_name="prime_thinking_v3",
                      model_role="prime")
     assert system == "You are GAIA."
     assert r.thinking == "two and two" and r.final_response == "Four."
@@ -121,7 +121,7 @@ def test_prime_native_mode_adds_no_token_or_instructions():
 def test_native_mode_opts_in_to_engine_thinking():
     pool = Pool({"content": "Four.", "reasoning_content": "two and two"})
     d.deliberate("2+2?", MSGS, pool, persist=False, offer_tools=False, native_thinking=True,
-                 native_think_token="", adapter_name="prime_thinking_v1", model_role="prime")
+                 native_think_token="", adapter_name="prime_thinking_v3", model_role="prime")
     assert pool.calls[0]["chat_template_kwargs"] == {"enable_thinking": True, "native_thinking": True}
 
 
@@ -136,7 +136,7 @@ def test_instruction_mode_sends_no_thinking_opt_in():
 def test_deep_focus_turns_on_prime_thinking_with_switch_off():
     seen = _turn_kwargs({"DELIBERATION_NATIVE_THINKING_PRIME": "0"}, model_role="prime", deep_focus=True)
     assert seen["native_thinking"] is True
-    assert seen["adapter_name"] == "prime_thinking_v1"
+    assert seen["adapter_name"] == "prime_thinking_v3"
 
 
 def test_prime_stays_fast_without_deep_focus():

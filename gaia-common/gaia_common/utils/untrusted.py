@@ -55,6 +55,8 @@ def addressed_to_ai(text: str, limit: int = 3) -> List[str]:
 
 
 _OMITTED = "[a passage addressed to AI assistants was left out here]"
+LINE_WHOLE = 400   # a line this long or shorter goes whole when it matches
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|(?<=\\n)|(?<=\",)\s*")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
@@ -79,12 +81,33 @@ def strip_addressed(text: str) -> tuple:
     text = _HTML_COMMENT_RE.sub(_comment, text or "")
     out = []
     for line in text.splitlines():
-        if _ADDRESSED_RE.search(line):
-            count += 1
-            out.append(_OMITTED)
-        else:
+        if not _ADDRESSED_RE.search(line):
             out.append(line)
+        elif len(line) <= LINE_WHOLE:
+            count += 1
+            if not out or out[-1] != _OMITTED:   # a run of them reads as one
+                out.append(_OMITTED)
+        else:
+            # A long line (a paragraph, or a tool's whole result as one line
+            # of JSON) loses only the sentences that match: dropping the line
+            # left her a knowledge search with nothing in it but this note,
+            # and she answered "from my own experience" (2026-12-11).
+            parts = []
+            for sent in _SENTENCE_RE.split(line):
+                if _ADDRESSED_RE.search(sent):
+                    count += 1
+                    if not parts or parts[-1] != _OMITTED:
+                        parts.append(_OMITTED)
+                else:
+                    parts.append(sent)
+            out.append(" ".join(p for p in parts if p))
     return "\n".join(out), count
+
+
+def readable_share(original: str, safe: str) -> float:
+    """How much of `original` is still there to read in `safe` (0..1)."""
+    kept = len(safe.replace(_OMITTED, "")) - (safe.find("]\n") + 2 if safe.startswith("[Note:") else 0)
+    return max(0.0, kept) / max(1, len(original))
 
 
 def mark_untrusted(text: str, source: str = "") -> str:

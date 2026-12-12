@@ -70,12 +70,20 @@ def resolve_mentions(content: str, mentions: Iterable, bot_id, name_for=registry
     labels use it too), else their Discord display name. Stripping them all
     left a gap where a person was named; a display name she didn't know
     ("@<server nickname>" for the person she knows as someone else) made
-    her answer questions meant for them as if they were hers (2026-12-08)."""
+    her answer questions meant for them as if they were hers (2026-12-08).
+
+    Her own mention is dropped only where it leads the message ("@GAIA what
+    do you think?"). Elsewhere it becomes "GAIA": deleting it there left
+    "curious if   and @Azrael might each have an idea", and she lost that
+    she'd been named (iao6, 2026-12-11)."""
+    if bot_id is not None:
+        content = re.sub(rf"^\s*<@!?{bot_id}>[\s,:;\-]*", "", content)
+        content = re.sub(rf"<@!?{bot_id}>", "GAIA", content)
     for m in mentions or []:
         mid = getattr(m, "id", None)
-        if mid is None:
+        if mid is None or mid == bot_id:
             continue
-        known = "" if mid == bot_id or name_for is None else name_for(mid)
-        name = "" if mid == bot_id else "@" + (known or getattr(m, "display_name", "") or getattr(m, "name", "") or "someone")
+        known = "" if name_for is None else name_for(mid)
+        name = "@" + (known or getattr(m, "display_name", "") or getattr(m, "name", "") or "someone")
         content = content.replace(f"<@{mid}>", name).replace(f"<@!{mid}>", name)
     return content

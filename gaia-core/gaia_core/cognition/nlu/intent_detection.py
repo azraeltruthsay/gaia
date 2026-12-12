@@ -393,17 +393,24 @@ def _mentions_file_like_action(text: str) -> bool:
     prevents those false positives from short-circuiting the chat flow.
     """
     lowered = (text or "").lower()
+    # Signs of a file, not verbs: with "save" and "write" in this list the
+    # guard passed every message that said them, and "Save scumming for
+    # victory!" became a file write (2026-12-11).
     keywords = [
         "file",
         "log",
         "cat ",
-        "open ",
-        "read ",
-        "write",
-        "save",
+        "folder",
+        "director",
+        "readme",
         "path",
         ".txt",
         ".md",
+        ".json",
+        ".py",
+        ".yaml",
+        ".yml",
+        ".csv",
         "/",
     ]
     return any(token in lowered for token in keywords)

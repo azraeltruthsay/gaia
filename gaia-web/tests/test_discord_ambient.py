@@ -52,6 +52,7 @@ class FakeClient:
         self.stream_raises = stream_raises
         self.get_calls = []
         self.stream_calls = []
+        self.post_calls = []
 
     async def __aenter__(self):
         return self
@@ -66,6 +67,10 @@ class FakeClient:
         if "distracted-check" in url:
             return FakeResponse(200, self.distracted_data)
         return FakeResponse(200, {})  # /health
+
+    async def post(self, url, json=None, timeout=None):
+        self.post_calls.append((url, json))
+        return FakeResponse(200, {"ok": True})
 
     def stream(self, method, url, json=None, timeout=None):
         self.stream_calls.append(url)
@@ -139,6 +144,22 @@ def test_ambient_turn_while_asleep_is_never_forwarded(monkeypatch):
     assert not client.stream_calls
     assert not presence_calls
     assert not sent
+
+
+def test_ambient_message_while_asleep_is_kept_in_history(monkeypatch):
+    """hwfs: not answered, but kept, so "look at my post" finds it later."""
+    client = FakeClient(distracted_data={"state": "asleep"})
+    iface, presence_calls, sent = _iface(monkeypatch, client)
+    _run(iface._handle_message(
+        content="idea: a game about building pillow forts", channel_id="123", user_id="42",
+        guild_id="g", author_name="Robin", message_id="m1", is_dm=False,
+        message_obj=FakeMessage(), addressed_to_gaia=False,
+    ))
+    assert client.post_calls == [(
+        "http://gaia-core:6415/api/sessions/discord_channel_123/heard",
+        {"text": "idea: a game about building pillow forts", "author_id": "42",
+         "author_name": "Robin", "state": "asleep"})]
+    assert not client.stream_calls and not sent and not presence_calls
 
 
 def test_ambient_turn_while_drowsy_is_never_forwarded(monkeypatch):

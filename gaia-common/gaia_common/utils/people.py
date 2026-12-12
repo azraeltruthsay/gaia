@@ -529,10 +529,13 @@ def _alias(registry: "PeopleRegistry", person: Dict, name: str, source: str) -> 
 
 
 def note_channel_author(session_id: str, author_id: str, display_name: str,
-                        registry: Optional["PeopleRegistry"] = None) -> Optional[Dict]:
+                        registry: Optional["PeopleRegistry"] = None,
+                        speaking: bool = True) -> Optional[Dict]:
     """The person who wrote a channel message: by their Discord account, else
     by a name someone told her (then the account is linked), else a new record
-    of the account under its display name. An account speaking is a fact."""
+    of the account under its display name. An account speaking is a fact.
+    speaking=False for a message that isn't the one being answered now (heard
+    while she was asleep): the turn in hand keeps its speaker."""
     if not (is_channel(session_id) and author_id and str(author_id).isdigit()):
         return None
     registry = registry or PeopleRegistry()
@@ -559,7 +562,8 @@ def note_channel_author(session_id: str, author_id: str, display_name: str,
                 fresh.setdefault("name_sources", {})[display_name] = f"Discord display name in {session_id}"
                 registry._write(fresh)
                 person = fresh
-    _speaking[session_id] = _main_name(person)
+    if speaking:
+        _speaking[session_id] = _main_name(person)
     return person
 
 

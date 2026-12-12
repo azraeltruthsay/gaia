@@ -723,7 +723,18 @@ class DiscordInterface:
             except Exception:
                 logger.debug("Ambient distracted-check failed — proceeding", exc_info=True)
             if core_state in ("asleep", "drowsy"):
-                logger.debug("Discord: ambient message not forwarded — GAIA is %s", core_state)
+                # Not forwarded as a turn, but kept in the channel's history
+                # (hwfs): "look at my post" a minute later found nothing.
+                logger.info("Discord: ambient message kept, not answered — GAIA is %s", core_state)
+                try:
+                    async with httpx.AsyncClient(timeout=5.0) as client:
+                        await client.post(
+                            f"{self.core_endpoint}/api/sessions/discord_channel_{channel_id}/heard",
+                            json={"text": content, "author_id": user_id, "author_name": author_name,
+                                  "state": core_state})
+                except Exception:
+                    logger.warning("Discord: couldn't keep an ambient message heard while %s", core_state,
+                                   exc_info=True)
                 return
 
         # Show GAIA as online while processing this message — not for an
