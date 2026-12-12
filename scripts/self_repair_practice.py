@@ -394,7 +394,9 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
             row["fixed_in_round"] = len(tried)
         results.append(row)
         print(f"{case['commit']} {row['file']}::{row['function']}: {row['outcome']}"
-              f"{' in round ' + str(len(tried)) if rounds > 1 else ''} ({row['seconds']}s)", flush=True)
+              f"{' in round ' + str(len(tried)) if rounds > 1 else ''} ({row['seconds']}s)"
+              f"{'; built on round ' + ', '.join(map(str, row['built_on'])) if row.get('built_on') else ''}",
+              flush=True)
     valid = [r for r in results if r.get("valid")]
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
