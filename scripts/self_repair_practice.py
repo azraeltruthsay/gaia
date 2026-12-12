@@ -141,6 +141,12 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     # nothing (5 of 8 unapplied patches with thinking, 2026-12-11). Prime has 16k.
     headers, model = {"Content-Type": "application/json"}, mind
     max_tokens = int(os.environ.get("PRACTICE_THINK_TOKENS", "8192")) if think else 2048
+    # A thought budget (engine 4fdeff1) caps the thought alone, and the
+    # answer keeps 2048 tokens after it: a shared max_tokens let a long
+    # thought leave no room for the patch.
+    budget = int(os.environ.get("PRACTICE_THOUGHT_BUDGET", "0")) if think else 0
+    if budget:
+        max_tokens = budget + 2048
     if mind == "groq":  # its free tier allows 1000 output tokens a minute
         headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
                         "User-Agent": "gaia-client"})
@@ -149,6 +155,8 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
     if think and mind != "groq":
         body["chat_template_kwargs"] = {"enable_thinking": True, "native_thinking": True}
+        if budget:
+            body["chat_template_kwargs"]["thinking_budget"] = budget
     # Stream from a local engine: its non-streaming proxy gives up after 300 s,
     # which long thinking passes (502s, 2026-12-11); a stream only needs tokens
     # to keep coming.
