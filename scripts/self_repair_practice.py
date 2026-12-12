@@ -208,6 +208,14 @@ def _read_stream(resp) -> dict:
     return {"choices": [{"message": {"content": text}}]}
 
 
+def _issue(case: dict, out_before: str) -> str:
+    """The task as she sees it. "Make this test pass", not "this test fails":
+    shown one error as the bug, Prime found a second failing check in the same
+    test and set it aside as out of scope (run 10, c98f374)."""
+    where = f"The bug is in {case['function']}(). " if case["function"] else ""
+    return f"{case['subject']}\n{where}Make this test pass:\n{_failure(out_before)}"
+
+
 def _result(outcome: str, why: str) -> str:
     if outcome == "declined":
         return "You declined. Make your best fix from the test output above."
@@ -284,8 +292,7 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
             results.append(row)
             print(f"{case['commit']}: not a case ({row['why']})", flush=True)
             continue
-        where = f"The bug is in {case['function']}(). " if case["function"] else ""
-        issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
+        issue = _issue(case, out_before)
         test_src = failing_test_source(ws, case, out_before) if show_test else ""
         if test_src:
             issue += f"\n\nThe failing test:\n{test_src}"
@@ -402,8 +409,7 @@ def examples(work: Path, out: Path) -> None:
             if patched is None or patched.rstrip() != fixed.rstrip():
                 print(f"{case['commit']}: gold patch doesn't reproduce the fix", flush=True)
                 continue
-            where = f"The bug is in {case['function']}(). " if case["function"] else ""
-            issue = f"{case['subject']}\n{where}This test fails:\n{_failure(out_before)}"
+            issue = _issue(case, out_before)
             prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                      file_content=shown, patch_mode=True)
             fh.write(json.dumps({"commit": case["commit"], "kind": "codemind_patch", "messages": [
