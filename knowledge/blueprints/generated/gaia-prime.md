@@ -84,7 +84,6 @@ None found.
 | gaia-core | `/health` | yes | gaia-core/gaia_core/cognition/turn/quality_gate.py |
 | gaia-core | `/model/load` | yes | gaia-core/gaia_core/cognition/turn/quality_gate.py |
 | gaia-core | `/v1/chat/completions` | yes | gaia-core/gaia_core/cognition/code_skill_loop.py |
-| gaia-core | `/v1/chat/completions` | yes | gaia-core/gaia_core/cognition/sleep_task_scheduler.py |
 | gaia-core | `/v1/chat/completions` | yes | gaia-core/gaia_core/cognition/turn/quality_gate.py |
 | gaia-core | `/v1/chat/completions` | yes | gaia-core/scripts/codemind_training_comparison.py |
 | gaia-doctor | `/health` | yes | candidates/gaia-doctor/doctor.py |

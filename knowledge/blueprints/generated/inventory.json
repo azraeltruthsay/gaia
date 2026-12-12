@@ -229,13 +229,6 @@
    "from": "gaia-core",
    "path": "/v1/chat/completions",
    "to": "gaia-prime",
-   "where": "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-core",
-   "path": "/v1/chat/completions",
-   "to": "gaia-prime",
    "where": "gaia-core/gaia_core/cognition/turn/quality_gate.py"
   },
   {
@@ -1986,6 +1979,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py"
+     ]
+    },
+    "DRIVE_NAV_OPEN_HOURS": {
+     "candidate": null,
+     "code": [
+      "'6'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/drive_nav.py"
      ]
     },
     "ECHO_GUARD_THRESHOLD": {
@@ -3884,6 +3887,13 @@
      "where": "gaia-core/gaia_core/main.py"
     },
     {
+     "handler": "heard_message",
+     "method": "POST",
+     "path": "/api/sessions/{session_id}/heard",
+     "router": "app",
+     "where": "gaia-core/gaia_core/main.py"
+    },
+    {
      "handler": "get_session_history",
      "method": "GET",
      "path": "/api/sessions/{session_id}/history",
@@ -5288,16 +5298,6 @@
      "candidate": null,
      "code": [
       "'http://gaia-core:6415'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-mcp/gaia_mcp/discord_tools.py"
-     ]
-    },
-    "GAIA_DISCORD_CHANNELS": {
-     "candidate": null,
-     "code": [
-      "DEFAULT_CHANNELS"
      ],
      "compose": null,
      "where": [
