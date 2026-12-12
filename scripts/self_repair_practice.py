@@ -216,6 +216,24 @@ def _issue(case: dict, out_before: str) -> str:
     return f"{case['subject']}\n{where}Make this test pass:\n{_failure(out_before)}"
 
 
+def _first_error(failure: str) -> str:
+    """The first error line of a failure: what fails first."""
+    for ln in (failure or "").splitlines():
+        if ln.startswith("E "):
+            return ln[1:].strip()[:200]
+    return (failure or "").strip().splitlines()[0][:200] if (failure or "").strip() else ""
+
+
+def _issue_progress(case: dict, failure: str, done: list, test_src: str) -> str:
+    """The task after a round made progress: what's fixed (and kept in the
+    code below), what fails now, and the goal, which hasn't changed."""
+    where = f"The bug is in {case['function']}(). " if case["function"] else ""
+    fixed = "".join(f"- {d}\n" for d in done)
+    text = (f"{case['subject']}\n{where}Make this test pass. Your earlier patch is kept in the code "
+            f"below; it fixed:\n{fixed}What still fails:\n{failure}")
+    return text + (f"\n\nThe failing test:\n{test_src}" if test_src else "")
+
+
 def _result(outcome: str, why: str) -> str:
     if outcome == "declined":
         return "You declined. Make your best fix from the test output above."
@@ -264,7 +282,8 @@ def failing_test_source(ws: Path, case: dict, out: str, limit: int = 2500) -> st
 
 
 def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_test: bool = False,
-        think: bool = False, temps: list | None = None, fuzzy: bool = False) -> None:
+        think: bool = False, temps: list | None = None, fuzzy: bool = False,
+        build_on: bool = False) -> None:
     temps = temps or [0.1]
     sys.path[:0] = ["/repo/candidates/gaia-common"]
     from gaia_common.utils.codemind_engine import CodeMindEngine
@@ -299,13 +318,14 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
         started, ask, tried, history = time.time(), prompt, [], []
+        base, base_fail, done = before, _failure(out_before), []  # what the next round starts from
         placed: list = []  # where fuzzy placed a near-copy, per block
         patcher = functools.partial(apply_patch, fuzzy=True, notes=placed) if fuzzy else apply_patch
         for rnd in range(1, rounds + 1):
             temp = temps[min(rnd, len(temps)) - 1]
             placed.clear()
-            outcome, why, diff_lines = _attempt(mind, ask, before, ws, case, row,
-                                                patcher, parse_patch_blocks, temp, think)
+            outcome, why, diff_lines, patched = _attempt(mind, ask, base, ws, case, row,
+                                                         patcher, parse_patch_blocks, temp, think)
             tried.append(outcome)
             row.setdefault("answers", []).append(row["answer"])
             if placed:
@@ -313,6 +333,21 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
             history.append((row["answer"], outcome, why))
             if outcome == "fixed" or "error" in row or rnd == rounds:
                 break
+            if build_on and outcome == "tests still fail" and patched is not None \
+                    and _first_error(why) != _first_error(base_fail):
+                # Progress: what failed first is fixed and something later
+                # fails now. Keep her patch; the next failure is the job (8jmj).
+                shown_now = patched if len(patched) <= LARGE_FILE else excerpt(patched, case["function"])
+                if shown_now:
+                    done.append(_first_error(base_fail))
+                    base, base_fail = patched, why
+                    prompt = CodeMindEngine.build_fix_prompt(
+                        file_path=case["src"], issue_description=_issue_progress(case, base_fail, done, test_src),
+                        file_content=shown_now, patch_mode=True)
+                    history.clear()
+                    row.setdefault("built_on", []).append(rnd)
+                    ask = prompt
+                    continue
             ask = retry_prompt(prompt, history)
         row.update(valid=True, seconds=round(time.time() - started, 1), outcome=outcome, rounds=tried)
         if why:
@@ -328,7 +363,8 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     tag = mind + (f"-r{rounds}" if rounds > 1 else "") + ("-think" if think else "") \
-        + ("-test" if show_test else "") + ("-fuzzy" if fuzzy else "") + ("-only" if only is not None else "")
+        + ("-test" if show_test else "") + ("-fuzzy" if fuzzy else "") + ("-buildon" if build_on else "") \
+        + ("-only" if only is not None else "")
     (work / f"results-{tag}-{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
     print(f"\n{tag}: fixed {len(fixed)} of {len(valid)} valid cases "
           f"({len(results) - len(valid)} dropped); results-{tag}-{stamp}.jsonl")
@@ -339,22 +375,23 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
 
 def _attempt(mind, ask, before, ws, case, row, apply_patch, parse_patch_blocks,
              temperature: float = 0.1, think: bool = False) -> tuple:
-    """One answer, checked: (outcome, why, changed lines). The answer goes in row["answer"]."""
+    """One answer, checked: (outcome, why, changed lines, patched code or None).
+    The answer goes in row["answer"]."""
     try:
         answer = _ask(mind, ask, temperature, think)
     except Exception as e:  # noqa: BLE001 - a case the mind couldn't answer
         answer, row["error"] = "", str(e)[:200]
     row["answer"] = answer[:4000]
     if answer.startswith("CANNOT_FIX"):
-        return "declined", None, None
+        return "declined", None, None, None
     blocks, perr = parse_patch_blocks(answer)
     patched, aerr = (None, perr) if perr else apply_patch(before, blocks)
     if patched is None:
-        return "patch didn't apply", aerr, None
+        return "patch didn't apply", aerr, None, None
     passed, out = _pytest(ws, case, patched)
     diff = sum(1 for a, b in zip(before.splitlines(), patched.splitlines()) if a != b) \
         + abs(len(before.splitlines()) - len(patched.splitlines()))
-    return ("fixed", None, diff) if passed else ("tests still fail", _failure(out)[:800], diff)
+    return ("fixed", None, diff, patched) if passed else ("tests still fail", _failure(out)[:800], diff, patched)
 
 
 def gold_patch(before: str, fixed: str, shown: str) -> str:
@@ -466,6 +503,8 @@ def main() -> None:
     r.add_argument("--think", action="store_true", help="Prime thinks before answering")
     r.add_argument("--temps", default="0.1", help="temperature per round, e.g. 0.1,0.3,0.5 (last repeats)")
     r.add_argument("--fuzzy", action="store_true", help="place near-copied SEARCH text (codemind_patch fuzzy)")
+    r.add_argument("--build-on", action="store_true",
+                   help="a patch that fixed what failed first is kept; the next round starts from it")
     rp = sub.add_parser("replay", help="score a results file's answers again (no model)")
     rp.add_argument("--work", type=Path, required=True)
     rp.add_argument("--results", type=Path, required=True)
@@ -478,7 +517,7 @@ def main() -> None:
         prepare(a.out, a.commits)
     elif a.cmd == "run":
         run(a.work, a.mind, a.rounds, json.loads(a.only.read_text()) if a.only else None, a.show_test,
-            a.think, [float(t) for t in a.temps.split(",")], a.fuzzy)
+            a.think, [float(t) for t in a.temps.split(",")], a.fuzzy, a.build_on)
     elif a.cmd == "replay":
         replay(a.work, a.results, not a.strict)
     else:
