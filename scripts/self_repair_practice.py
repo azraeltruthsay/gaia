@@ -38,6 +38,8 @@ LARGE_FILE = 30000          # like CodeMind: past this she sees the function onl
 TEST_TIMEOUT = 180
 MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777",
          "groq": "https://api.groq.com/openai"}  # the teacher, as a ceiling for the others
+CLOSE_LINE = os.environ.get("PRACTICE_CLOSE_LINE",
+                            "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
 GROQ_KEY_FILE = Path(os.environ.get("GROQ_KEY_FILE", "/run/secrets/groq_api_key"))
 
@@ -187,6 +189,10 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
         body["chat_template_kwargs"] = {"enable_thinking": True, "native_thinking": True}
         if budget:
             body["chat_template_kwargs"]["thinking_budget"] = budget
+            # Said where her thought is cut: the format rule at the end of the
+            # prompt fades over 3000 tokens of thinking, and 13 of 21 unapplied
+            # answers were a plain code block (runs 10-11). Engine: thinking_close_text.
+            body["chat_template_kwargs"]["thinking_close_text"] = CLOSE_LINE
     # Stream from a local engine: its non-streaming proxy gives up after 300 s,
     # which long thinking passes (502s, 2026-12-11); a stream only needs tokens
     # to keep coming.
