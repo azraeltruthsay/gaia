@@ -260,6 +260,26 @@ def _first_error(failure: str) -> str:
     return (failure or "").strip().splitlines()[0][:200] if (failure or "").strip() else ""
 
 
+_FAIL_AT = re.compile(r"^(\S+\.py):(\d+): \w*(?:Error|Exception)", re.M)
+
+
+def _made_progress(before: str, after: str) -> bool:
+    """Whether a patch that applied moved the failure forward. Fewer failing
+    tests is progress; more is not. With the same number, the failing check
+    must sit later in the same test file: a new error at an earlier line is
+    a check that passed before and fails now (run 12, 0ab4380: a patch that
+    broke the __pycache__ check counted as progress because the first error
+    changed). When the location can't be read, a changed first error counts."""
+    n_before = len(re.findall(r"^FAILED ", before or "", re.M))
+    n_after = len(re.findall(r"^FAILED ", after or "", re.M))
+    if n_before != n_after:
+        return n_after < n_before
+    at_before, at_after = _FAIL_AT.search(before or ""), _FAIL_AT.search(after or "")
+    if at_before and at_after and at_before.group(1) == at_after.group(1):
+        return int(at_after.group(2)) > int(at_before.group(2))
+    return _first_error(after) != _first_error(before)
+
+
 def _issue_progress(case: dict, failure: str, done: list, test_src: str) -> str:
     """The task after a round made progress: what's fixed (and kept in the
     code below), what fails now, and the goal, which hasn't changed."""
@@ -370,13 +390,13 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
             if outcome == "fixed" or "error" in row or rnd == rounds:
                 break
             if build_on and outcome == "tests still fail" and patched is not None \
-                    and _first_error(why) != _first_error(base_fail):
+                    and _made_progress(base_fail, row.get("_failure") or why):
                 # Progress: what failed first is fixed and something later
                 # fails now. Keep her patch; the next failure is the job (8jmj).
                 shown_now = patched if len(patched) <= LARGE_FILE else excerpt(patched, case["function"])
                 if shown_now:
                     done.append(_first_error(base_fail))
-                    base, base_fail = patched, why
+                    base, base_fail = patched, row.get("_failure") or why
                     prompt = CodeMindEngine.build_fix_prompt(
                         file_path=case["src"], issue_description=_issue_progress(case, base_fail, done, test_src),
                         file_content=shown_now, patch_mode=True)
@@ -385,6 +405,7 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
                     ask = prompt
                     continue
             ask = retry_prompt(prompt, history)
+        row.pop("_failure", None)
         row.update(valid=True, seconds=round(time.time() - started, 1), outcome=outcome, rounds=tried)
         if why:
             row["why"] = why
@@ -427,6 +448,7 @@ def _attempt(mind, ask, before, ws, case, row, apply_patch, parse_patch_blocks,
     if patched is None:
         return "patch didn't apply", aerr, None, None
     passed, out = _pytest(ws, case, patched)
+    row["_failure"] = "" if passed else _failure(out)  # whole, for the progress check
     diff = sum(1 for a, b in zip(before.splitlines(), patched.splitlines()) if a != b) \
         + abs(len(before.splitlines()) - len(patched.splitlines()))
     return ("fixed", None, diff, patched) if passed else ("tests still fail", _failure(out)[:800], diff, patched)
