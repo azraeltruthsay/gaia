@@ -148,12 +148,27 @@ def _apply_fuzzy(content: str, b: PatchBlock) -> Tuple[Optional[str], str]:
     return "".join(file_lines[:start] + new + file_lines[start + length:]), how
 
 
+def _line_starts(content: str, search: str, anywhere: bool = False) -> List[int]:
+    """Where `search` occurs starting at the beginning of a line (or
+    anywhere, for a one-line edit within a line). A multi-line match that
+    starts partway into a line is not a copy of those lines: a SEARCH
+    indented 4 spaces is found inside a line indented 12, and replacing
+    there leaves the 8 extra spaces before the first replacement line only
+    (05ab27a, run 14: the patched file no longer imported)."""
+    out, i = [], content.find(search)
+    while i != -1:
+        if anywhere or i == 0 or content[i - 1] == "\n":
+            out.append(i)
+        i = content.find(search, i + 1)
+    return out
+
+
 def apply_patch(original: str, blocks: List[PatchBlock], fuzzy: bool = False,
                 notes: Optional[List[str]] = None) -> Tuple[Optional[str], Optional[str]]:
     """Apply blocks to original content. Returns (new_content, error).
 
     Each SEARCH must occur exactly once in the (progressively patched)
-    content. Zero matches or more than one match aborts the whole patch,
+    content, starting at the beginning of a line. Zero matches or more than one match aborts the whole patch,
     unless fuzzy finds the one place a near-copy belongs (see the module
     docstring); each such placement is described in `notes`.
     """
@@ -161,7 +176,10 @@ def apply_patch(original: str, blocks: List[PatchBlock], fuzzy: bool = False,
         return None, "no blocks to apply"
     content = original
     for i, b in enumerate(blocks):
-        count = content.count(b.search)
+        inline = "\n" not in b.search and "\n" not in b.replace
+        at = _line_starts(content, b.search, anywhere=inline)
+        count = len(at)
+        partial = count == 0 and b.search in content
         if count == 0 and fuzzy:
             placed, how = _apply_fuzzy(content, b)
             if placed is None:
@@ -170,11 +188,14 @@ def apply_patch(original: str, blocks: List[PatchBlock], fuzzy: bool = False,
                 notes.append(f"block {i + 1}: placed by {how}")
             content = placed
             continue
+        if partial:
+            return None, (f"block {i + 1}: SEARCH text matches only part of a line "
+                          "(copy whole lines, with their indentation)")
         if count == 0:
             return None, f"block {i + 1}: SEARCH text not found in file"
         if count > 1:
             return None, f"block {i + 1}: SEARCH text matches {count} locations (must be unique)"
-        content = content.replace(b.search, b.replace, 1)
+        content = content[:at[0]] + b.replace + content[at[0] + len(b.search):]
     if content == original:
         return None, "patch produced no change"
     return content, None
