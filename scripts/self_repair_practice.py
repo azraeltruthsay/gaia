@@ -298,12 +298,21 @@ def _result(outcome: str, why: str) -> str:
     return f"It applied, but the test still fails:\n{why}"
 
 
-def retry_prompt(prompt: str, history: list) -> str:
+def _change_key(answer: str, patched) -> str:
+    """What a try changed, for spotting a repeat: the patched code when it
+    applied (so whitespace or a reworded SEARCH doesn't hide a repeat), else
+    the answer with blank space ignored."""
+    return patched if patched is not None else "unapplied:" + " ".join((answer or "").split())
+
+
+def retry_prompt(prompt: str, history: list, same_as: int = 0) -> str:
     """The next try, as one fresh prompt: the task with the code as before, her
     earlier tries (the last in full, older ones in a line) and the rules again.
     One prompt, not a growing conversation: by round 3 of a conversation she
     copied SEARCH lines from her own answers and drifted into asking which
-    approach to take. `history` is [(answer, outcome, why)], oldest first."""
+    approach to take. `history` is [(answer, outcome, why)], oldest first.
+    `same_as`: the earlier try the last one repeats exactly (8jmj, run 14:
+    in 3 of 4 unfixed cases she sent the same patch again)."""
     def first_line(w):
         w = (w or "").strip()
         return w.splitlines()[0][:160] if w else ""
@@ -311,7 +320,9 @@ def retry_prompt(prompt: str, history: list) -> str:
     answer, outcome, why = history[-1]
     return (f"{prompt}\n\n"
             + (f"--- Earlier tries that failed ---\n{older}" if older else "")
-            + f"--- Your last try ---\n{answer.strip()[:3000]}\n--- Result ---\n{_result(outcome, why or '')}\n\n"
+            + f"--- Your last try ---\n{answer.strip()[:3000]}\n--- Result ---\n"
+            + (f"It makes the same change as your try {same_as}, so it fails the same way.\n" if same_as else "")
+            + f"{_result(outcome, why or '')}\n\n"
             "The code above is unchanged: no earlier patch was kept. Write a different fix.\n"
             "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n"
             "- The tests are correct; fix the code, not the tests.\n"
@@ -374,6 +385,7 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
         prompt = CodeMindEngine.build_fix_prompt(file_path=case["src"], issue_description=issue,
                                                  file_content=shown, patch_mode=True)
         started, ask, tried, history = time.time(), prompt, [], []
+        seen: dict = {}  # what each try changed -> its number in history
         base, base_fail, done = before, _failure(out_before), []  # what the next round starts from
         placed: list = []  # where fuzzy placed a near-copy, per block
         patcher = functools.partial(apply_patch, fuzzy=True, notes=placed) if fuzzy else apply_patch
@@ -382,6 +394,17 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
             placed.clear()
             outcome, why, diff_lines, patched = _attempt(mind, ask, base, ws, case, row,
                                                          patcher, parse_patch_blocks, temp, think)
+            same = seen.get(_change_key(row["answer"], patched)) if outcome != "fixed" else None
+            if same and "error" not in row:
+                # The same change as an earlier try: say so and ask once more,
+                # rather than spend the round on it. A second repeat stands.
+                row.setdefault("repeats", []).append({"round": rnd, "same_as": same})
+                row.setdefault("answers", []).append(row["answer"])
+                again = retry_prompt(prompt, history + [(row["answer"], outcome, why)], same_as=same)
+                placed.clear()
+                outcome, why, diff_lines, patched = _attempt(mind, again, base, ws, case, row,
+                                                             patcher, parse_patch_blocks, temp, think)
+            seen.setdefault(_change_key(row["answer"], patched), len(history) + 1)
             tried.append(outcome)
             row.setdefault("answers", []).append(row["answer"])
             if placed:
@@ -401,6 +424,7 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
                         file_path=case["src"], issue_description=_issue_progress(case, base_fail, done, test_src),
                         file_content=shown_now, patch_mode=True)
                     history.clear()
+                    seen.clear()
                     row.setdefault("built_on", []).append(rnd)
                     ask = prompt
                     continue
@@ -416,7 +440,8 @@ def run(work: Path, mind: str, rounds: int = 1, only: list | None = None, show_t
         results.append(row)
         print(f"{case['commit']} {row['file']}::{row['function']}: {row['outcome']}"
               f"{' in round ' + str(len(tried)) if rounds > 1 else ''} ({row['seconds']}s)"
-              f"{'; built on round ' + ', '.join(map(str, row['built_on'])) if row.get('built_on') else ''}",
+              f"{'; built on round ' + ', '.join(map(str, row['built_on'])) if row.get('built_on') else ''}"
+              f"{'; repeated a try in round ' + ', '.join(str(x['round']) for x in row['repeats']) if row.get('repeats') else ''}",
               flush=True)
     valid = [r for r in results if r.get("valid")]
     fixed = [r for r in valid if r.get("outcome") == "fixed"]
