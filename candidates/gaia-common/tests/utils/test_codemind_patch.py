@@ -168,3 +168,39 @@ def test_fuzzy_keeps_missing_final_newline():
     b = [PatchBlock(search="  return 1  ", replace="  return 3")]
     content, err = apply_patch(src, b, fuzzy=True)
     assert content == "def f():\n    return 3"
+
+
+NESTED = """def handle(user):
+    if user:
+        if user.admin:
+            value = clean(user.text)
+            log(value)
+"""
+
+
+def test_under_indented_search_is_not_matched_inside_a_line():
+    # The 4-space SEARCH is a substring of the 12-space line; replacing
+    # there kept 8 extra spaces on the first line only (05ab27a, run 14).
+    blocks = [PatchBlock(search="    value = clean(user.text)",
+                         replace="    value = clean(user.text)\n    value = value.strip()")]
+    patched, err = apply_patch(NESTED, blocks)
+    assert patched is None
+    assert "only part of a line" in err
+
+
+def test_fuzzy_reindents_every_line_of_an_under_indented_search():
+    blocks = [PatchBlock(search="    value = clean(user.text)",
+                         replace="    value = clean(user.text)\n    value = value.strip()")]
+    notes = []
+    patched, err = apply_patch(NESTED, blocks, fuzzy=True, notes=notes)
+    assert err is None
+    assert "            value = clean(user.text)\n            value = value.strip()\n" in patched
+    assert notes == ["block 1: placed by indentation"]
+    compile(patched, "nested.py", "exec")
+
+
+def test_exact_whole_line_match_still_applies():
+    blocks = [PatchBlock(search="            log(value)", replace="            log(value, level=1)")]
+    patched, err = apply_patch(NESTED, blocks)
+    assert err is None
+    assert "            log(value, level=1)\n" in patched
