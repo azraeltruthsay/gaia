@@ -2470,6 +2470,32 @@ def _check_neural_handoff():
         _alarmed_services.discard("neural_handoff")
 
 
+# flor: an engine's /health says when a stream has had no token for too long
+# (gaia-engine cc39da2; 2026-12-13 a game took the GPU's memory and Prime sat
+# 18.5 min on one request while every caller queued). Both minds' engines.
+STALL_ENGINES = {"prime": "http://gaia-prime:7777/health"}
+
+
+def _check_inference_stall():
+    stalled = []
+    for mind, url in {**STALL_ENGINES, "core": f"{_CORE_ENGINE}/health"}.items():
+        try:
+            with urlopen(url, timeout=5) as resp:
+                st = (json.loads(resp.read().decode("utf-8")) or {}).get("stream") or {}
+        except Exception:
+            continue   # down is the health checks' business, not this one's
+        if st.get("stalled"):
+            which = "next" if st.get("chunks") else "first"
+            stalled.append(f"{mind}: no {which} token for {st.get('no_token_for_s', 0):.0f}s "
+                           f"(request running {st.get('for_s', 0):.0f}s)")
+    if stalled and "inference_stall" not in _alarmed_services:
+        raise_alarm("inference_stall", "; ".join(stalled)
+                    + ". New requests are refused until it moves. Is something else using the GPU?")
+    elif not stalled and "inference_stall" in _alarmed_services:
+        _alarmed_services.discard("inference_stall")
+        log.info("Inference moving again: stall alarm cleared")
+
+
 # ── Generated inventory (rdq1.1) ─────────────────────────────────────────
 # knowledge/blueprints/generated/ is written from the code by
 # scripts/generate_inventory.py. The doctor checks it hourly and says so
@@ -3637,6 +3663,11 @@ def poll_cycle():
         _check_neural_handoff()
     except Exception:
         log.debug("Neural handoff check failed", exc_info=True)
+
+    try:
+        _check_inference_stall()
+    except Exception:
+        log.debug("Inference stall check failed", exc_info=True)
 
     try:
         _check_inventory()
