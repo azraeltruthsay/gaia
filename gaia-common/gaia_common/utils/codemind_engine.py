@@ -329,10 +329,10 @@ class CodeMindEngine:
         """
         suggestion_line = f"\nSUGGESTED APPROACH: {suggestion}" if suggestion else ""
         if patch_mode:
-            return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the specific error below by emitting a surgical patch.
+            return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the problem below by emitting a surgical patch. When a test fails, make it pass: fix every cause of the failure, not only the first error shown.
 
 RULES:
-- Make the MINIMAL change needed to fix the error
+- Change only what the fix needs, but fix all of it: if more than one thing makes it fail, fix each
 - Respond with one or more SEARCH/REPLACE blocks in EXACTLY this format:
 
 <<<<<<< SEARCH
@@ -355,10 +355,10 @@ CURRENT CODE:
 ```
 
 Respond with ONLY the SEARCH/REPLACE block(s). No markdown fences around them. No explanation."""
-        return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the specific error below.
+        return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the problem below. When a test fails, make it pass: fix every cause of the failure, not only the first error shown.
 
 RULES:
-- Make the MINIMAL change needed to fix the error
+- Change only what the fix needs, but fix all of it: if more than one thing makes it fail, fix each
 - Do NOT add comments, docstrings, or refactoring beyond the fix
 - Do NOT reorganize code that isn't broken
 - Prefer deletion over addition

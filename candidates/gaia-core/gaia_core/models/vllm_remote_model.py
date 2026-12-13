@@ -25,6 +25,7 @@ import requests
 logger = logging.getLogger("GAIA.VLLMRemote")
 
 # Adapter names already reported missing (warned once per process).
+_UNKNOWN = object()  # an engine state that could not be read
 _MISSING_ADAPTERS_WARNED: set = set()
 
 # Background work never wakes her (gi-2d8e35): the missed-message sweep asked
@@ -582,6 +583,17 @@ class VLLMRemoteModel:
             logger.warning("VLLMRemoteModel(gaia): /adapter/set error: %s", e)
             self._active_adapter = None
 
+    def _engine_active_adapter(self):
+        """The adapter the gaia engine has active now (None = base model),
+        or _UNKNOWN when it can't be read."""
+        try:
+            r = self._session.get(f"{self.endpoint}/adapter/status", timeout=10)
+            if r.status_code == 200:
+                return (r.json() or {}).get("active")
+        except Exception:
+            logger.debug("adapter/status failed", exc_info=True)
+        return _UNKNOWN
+
     def create_chat_completion_with_adapter(
         self,
         adapter_name: str,
@@ -597,6 +609,16 @@ class VLLMRemoteModel:
         than fixing it (o9dh/saq3).
         """
         prev = self._active_adapter
+        # The engine's adapter is one setting every client shares: what was
+        # active there is what gets put back, not what this client last set.
+        # Restoring our own view (usually None) took a practice run's
+        # thinking adapter away mid-run (rpii, 2026-12-12).
+        if self._detect_engine_kind() == "gaia":
+            engine_prev = self._engine_active_adapter()
+            if engine_prev is not _UNKNOWN:
+                prev = engine_prev
+                if prev:  # active there, so loaded there: put back with /set alone
+                    self._loaded_adapters_remote.add(prev)
         try:
             self.set_active_adapter(adapter_name)
             return self.create_chat_completion(messages=messages, **kwargs)
