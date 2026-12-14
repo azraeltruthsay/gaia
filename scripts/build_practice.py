@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Build practice (nr5h): can she write code that isn't there yet?
+
+The repair practice (self_repair_practice.py) asks her to fix a known bug.
+This one asks her to build, in levels:
+
+  1  one function from a short spec
+  2  a small module from a spec
+  3  a new feature in code that already works, without breaking it
+
+Each task has visible tests, which she is shown and told the result of, and
+hidden tests, which check the rest of the same spec. A task counts as built
+only when both pass. When the visible tests pass and the hidden ones don't,
+the task ends there as "hidden tests fail": she is never told about a hidden
+test, so a later round can't be fitted to one.
+
+The tasks stay out of the repo: they hold hidden tests and a reference
+solution. The solution only proves the tests can be passed (`check`). It is
+never shown to her and must never become training data: what she learns from
+is her own answers that passed.
+
+  # every task: the solution passes, the starting code doesn't
+  docker run --rm --network none -v $PWD:/repo:ro -v DIR:/work \\
+    --entrypoint python localhost:5000/gaia-core:local \\
+    /repo/scripts/build_practice.py check --work /work
+  # her turn (needs Prime loaded)
+  docker run --rm --network gaia-network -v $PWD:/repo:ro -v DIR:/work \\
+    --entrypoint python localhost:5000/gaia-core:local \\
+    /repo/scripts/build_practice.py run --work /work --think --rounds 3
+
+A task file, DIR/tasks/level<N>/<id>.task, is sections, each opened by a line
+"=== <name>": title, file, spec, visible, hidden, solution, and for level 3
+start (the code as it is) and keep (tests of what it already does, which pass
+before and must still pass after; she is shown them).
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import re
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent),
+                str(Path(__file__).resolve().parent.parent / "candidates" / "gaia-common")]
+
+TEST_TIMEOUT = 30
+MEMORY_LIMIT = 1024 ** 3
+SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep")
+CLOSE_FILE = "That's my thinking time. Now the whole file, in one python code block:"
+CLOSE_PATCH = "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:"
+
+# Her code runs in the tests. It has no business on the network: from inside
+# the container it could reach the engine that is answering her.
+_NO_NETWORK = '''
+import socket
+def _blocked(*a, **k):
+    raise OSError("no network in build practice")
+socket.socket.connect = _blocked
+socket.socket.connect_ex = _blocked
+socket.create_connection = _blocked
+socket.getaddrinfo = _blocked
+'''
+
+
+# ── tasks ─────────────────────────────────────────────────────────────────
+def parse_task(text: str, task_id: str = "", level: int = 0) -> dict:
+    task: dict = {"id": task_id, "level": level}
+    name, lines = "", []
+    for line in [*text.splitlines(), "=== "]:
+        m = re.match(r"^=== ?(\w*)\s*$", line)
+        if not m:
+            lines.append(line)
+            continue
+        if name:
+            task[name] = "\n".join(lines).strip("\n") + "\n"
+        name, lines = m.group(1), []
+        if name and name not in SECTIONS:
+            raise ValueError(f"{task_id}: unknown section {name!r}")
+    for key in ("title", "file"):
+        task[key] = task.get(key, "").strip()
+    missing = [k for k in ("title", "file", "spec", "visible", "hidden", "solution") if not task.get(k)]
+    if ("start" in task) != ("keep" in task):
+        missing.append("start and keep go together")
+    if missing:
+        raise ValueError(f"{task_id}: missing {', '.join(missing)}")
+    return task
+
+
+def load_tasks(work: Path, levels: list | None = None, only: list | None = None) -> list:
+    tasks = []
+    for path in sorted((work / "tasks").glob("level*/*.task")):
+        level = int(path.parent.name.removeprefix("level"))
+        if (levels and level not in levels) or (only and path.stem not in only):
+            continue
+        tasks.append(parse_task(path.read_text(encoding="utf-8"), path.stem, level))
+    return tasks
+
+
+# ── running tests ─────────────────────────────────────────────────────────
+def _limits() -> None:
+    resource.setrlimit(resource.RLIMIT_CPU, (TEST_TIMEOUT, TEST_TIMEOUT))
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (10 * 1024 ** 2, 10 * 1024 ** 2))
+
+
+def run_tests(task: dict, code: str, which: tuple) -> tuple:
+    """(passed, output) for the named test sections with `code` as the file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / task["file"]).write_text(code, encoding="utf-8")
+        (root / "conftest.py").write_text(_NO_NETWORK, encoding="utf-8")
+        files = []
+        for name in which:
+            if task.get(name):
+                files.append(f"test_{name}.py")
+                (root / files[-1]).write_text(task[name], encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": tmp, "HOME": tmp, "TMPDIR": tmp,
+               "PYTHONDONTWRITEBYTECODE": "1", "TZ": "UTC", "LANG": "C.UTF-8"}
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short",
+                                *files], cwd=tmp, env=env, capture_output=True, text=True,
+                               timeout=TEST_TIMEOUT, preexec_fn=_limits)
+        except subprocess.TimeoutExpired:
+            return False, "E   the tests ran out of time (is there a loop that doesn't end?)"
+        return r.returncode == 0, (r.stdout + r.stderr).replace(tmp + "/", "")[-8000:]
+
+
+def failure(out: str) -> str:
+    """What went wrong, in pytest's own words."""
+    keep = [ln for ln in out.splitlines()
+            if ln.startswith(("E ", "FAILED", "ERROR", "    ")) or re.match(r"^\S+\.py:\d+:", ln)]
+    return "\n".join(keep[-30:])[-2500:] or out[-800:]
+
+
+# ── her turn ──────────────────────────────────────────────────────────────
+def build_prompt(task: dict) -> str:
+    """The task as she sees it: the spec, the code when there is some, the
+    visible tests, and how to answer."""
+    from gaia_common.utils.codemind_engine import CodeMindEngine
+    if task.get("start"):
+        ask = (f"New feature: {task['title']}\n\n{task['spec']}\n"
+               "What the code does today must keep working. These tests pass now and must still pass:\n"
+               f"```python\n{task['keep']}```\n\n"
+               f"These tests are for the new feature:\n```python\n{task['visible']}```")
+        # The answer format her real loop uses, so what she learns here carries over.
+        patch = CodeMindEngine.build_fix_prompt(file_path=task["file"], issue_description="@@", patch_mode=True,
+                                                file_content="@@")
+        rules = patch[patch.index("- Respond with one or more"):patch.index("- Do NOT rewrite")]
+        return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
+                f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{task['start']}```\n\nRULES:\n"
+                "- The tests show part of the spec; the code must do all of it\n"
+                f"{rules}"
+                "- Standard library only\n\n"
+                "Respond with ONLY the SEARCH/REPLACE block(s). No markdown fences around them. No explanation.")
+    return (f"You are CodeMind, GAIA's code self-improvement layer. Write {task['file']}.\n\n"
+            f"{task['title']}\n\n{task['spec']}\n"
+            f"These tests will import it:\n```python\n{task['visible']}```\n\nRULES:\n"
+            "- The tests show part of the spec; the code must do all of it\n"
+            "- Python 3.11, standard library only\n\n"
+            f"Respond with ONLY the complete {task['file']}, in one ```python code block. No explanation.")
+
+
+_FENCE = re.compile(r"^```[a-zA-Z]*[ \t]*\n(.*?)^```[ \t]*$", re.S | re.M)
+
+
+def read_file_answer(answer: str) -> tuple:
+    """(code, why not). The longest code block; an answer with no block is
+    taken whole when it is Python."""
+    blocks = _FENCE.findall(answer or "")
+    if not blocks and "```" in (answer or ""):   # opened and never closed
+        blocks = [re.sub(r"^.*?```[a-zA-Z]*[ \t]*\n", "", answer, count=1, flags=re.S)]
+    code = max(blocks, key=len) if blocks else (answer or "")
+    if not code.strip():
+        return None, "there was no code in the answer"
+    try:
+        ast.parse(code)
+    except (SyntaxError, ValueError) as e:
+        return None, f"it isn't valid Python: {e}"
+    return code.rstrip("\n") + "\n", ""
+
+
+def read_patch_answer(answer: str, start: str) -> tuple:
+    from gaia_common.utils.codemind_patch import apply_patch, parse_patch_blocks
+    blocks, why = parse_patch_blocks(answer or "")
+    if why:
+        return None, why
+    code, why = apply_patch(start, blocks, fuzzy=True)
+    return (code, "") if code is not None else (None, why)
+
+
+def attempt(task: dict, answer: str) -> tuple:
+    """(outcome, why, code). Outcomes: built, no usable code, breaks what
+    worked, visible tests fail, hidden tests fail."""
+    code, why = (read_patch_answer(answer, task["start"]) if task.get("start") else read_file_answer(answer))
+    if code is None:
+        return "no usable code", why, None
+    if task.get("keep"):
+        ok, out = run_tests(task, code, ("keep",))
+        if not ok:
+            return "breaks what worked", failure(out), code
+    ok, out = run_tests(task, code, ("visible",))
+    if not ok:
+        return "visible tests fail", failure(out), code
+    ok, out = run_tests(task, code, ("hidden",))
+    return ("built", "", code) if ok else ("hidden tests fail", failure(out), code)
+
+
+def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> str:
+    """The next try: the task as before, her last answer and what happened."""
+    answer, outcome, why = history[-1]
+    said = {"no usable code": "It couldn't be used",
+            "breaks what worked": "It breaks something the code did before",
+            "visible tests fail": "It runs, but the tests fail"}[outcome]
+    again = ("The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
+             "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
+             f"Write the complete {task['file']} again, corrected, in one ```python code block.")
+    return (f"{prompt}\n\n--- Your last try ---\n{answer.strip()[:6000]}\n--- Result ---\n"
+            + (f"It does the same as your try {same_as}, so it fails the same way.\n" if same_as else "")
+            + f"{said}:\n{why}\n\nThe tests are correct. {again}")
+
+
+def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
+    """Her tries at one task. `ask(prompt, temperature)` returns her answer."""
+    prompt = build_prompt(task)
+    row = {"id": task["id"], "level": task["level"], "rounds": [], "tries": []}
+    started, history, seen, this = time.time(), [], {}, prompt
+    for rnd in range(1, rounds + 1):
+        answer = ask(this, temps[min(rnd, len(temps)) - 1])
+        outcome, why, code = attempt(task, answer)
+        # Her passing answers are what she may learn from, so each try keeps
+        # the prompt it answered.
+        row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why})
+        row["rounds"].append(outcome)
+        if outcome in ("built", "hidden tests fail"):
+            break
+        key = code if code is not None else " ".join(answer.split())
+        history.append((answer, outcome, why))
+        this = retry_prompt(prompt, task, history, seen.get(key, 0))
+        if key in seen:
+            row.setdefault("repeats", []).append(rnd)
+        seen.setdefault(key, rnd)
+    row.update(outcome=row["rounds"][-1], seconds=round(time.time() - started, 1))
+    return row
+
+
+def summary(rows: list) -> str:
+    out = []
+    for level in sorted({r["level"] for r in rows}):
+        mine = [r for r in rows if r["level"] == level]
+        built = [r for r in mine if r["outcome"] == "built"]
+        first = sum(r["rounds"] == ["built"] for r in mine)
+        rest = {}
+        for r in mine:
+            if r["outcome"] != "built":
+                rest[r["outcome"]] = rest.get(r["outcome"], 0) + 1
+        out.append(f"level {level}: built {len(built)} of {len(mine)} ({first} on the first try)"
+                   + ("; " + ", ".join(f"{k} {v}" for k, v in sorted(rest.items())) if rest else ""))
+    return "\n".join(out)
+
+
+def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool) -> None:
+    import self_repair_practice as practice
+    tasks = load_tasks(work, levels, only)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = work / f"results-{mind}-r{rounds}{'-think' if think else ''}-{stamp}.jsonl"
+    rows = []
+    for task in tasks:
+        practice.CLOSE_LINE = CLOSE_PATCH if task.get("start") else CLOSE_FILE
+        try:
+            row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps)
+        except Exception as e:  # noqa: BLE001 - the engine failed, not her: not scored
+            print(f"L{task['level']} {task['id']}: not scored ({type(e).__name__}: {str(e)[:160]})", flush=True)
+            continue
+        rows.append(row)
+        with open(path, "a", encoding="utf-8") as fh:   # as it goes: a stalled run keeps what it has
+            fh.write(json.dumps(row) + "\n")
+        print(f"L{row['level']} {row['id']}: {' -> '.join(row['rounds'])} ({row['seconds']}s)", flush=True)
+    print(f"\n{summary(rows)}\nscored {len(rows)} of {len(tasks)}; {path.name}")
+
+
+def check(work: Path, levels: list, only: list) -> int:
+    """Every task can be built, and isn't already: its solution passes
+    everything, the code as it is fails the visible and the hidden tests."""
+    bad = 0
+    tasks = load_tasks(work, levels, only)
+    for task in tasks:
+        problems = []
+        for which in ("keep", "visible", "hidden"):
+            if task.get(which):
+                ok, out = run_tests(task, task["solution"], (which,))
+                if not ok:
+                    problems.append(f"the solution fails {which}:\n{failure(out)}")
+        if task.get("start"):
+            ok, out = run_tests(task, task["start"], ("keep",))
+            if not ok:
+                problems.append(f"the code as it is fails keep:\n{failure(out)}")
+        for which in ("visible", "hidden"):
+            if run_tests(task, task.get("start") or "", (which,))[0]:
+                problems.append(f"{which} passes before anything is built")
+        bad += bool(problems)
+        print(f"L{task['level']} {task['id']}: {'ok' if not problems else 'PROBLEM: ' + '; '.join(problems)}", flush=True)
+    print(f"\n{len(tasks) - bad} of {len(tasks)} tasks ok")
+    return 1 if bad or not tasks else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("check", "run"):
+        p = sub.add_parser(name)
+        p.add_argument("--work", type=Path, required=True)
+        p.add_argument("--levels", default="", help="e.g. 1,2 (default: all)")
+        p.add_argument("--only", default="", help="task ids, comma-separated")
+        if name == "run":
+            p.add_argument("--mind", choices=("prime", "core"), default="prime")
+            p.add_argument("--rounds", type=int, default=3)
+            p.add_argument("--temps", default="0.6,0.6,0.7", help="temperature per round (last repeats)")
+            p.add_argument("--think", action="store_true", help="Prime thinks before answering")
+    a = ap.parse_args()
+    levels = [int(x) for x in a.levels.split(",") if x]
+    only = [x for x in a.only.split(",") if x]
+    if a.cmd == "check":
+        return check(a.work, levels, only)
+    run(a.work, a.mind, levels, only, a.rounds, [float(t) for t in a.temps.split(",")], a.think)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
