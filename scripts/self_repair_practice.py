@@ -30,7 +30,17 @@ import subprocess
 import sys
 import tarfile
 import time
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+
+# The same round logic the sleep cycle runs. Loaded by path: `prepare` runs on
+# the host, which lacks what gaia_common's package import needs.
+_spec = spec_from_file_location("codemind_rounds", Path(__file__).resolve().parent.parent
+                                / "candidates/gaia-common/gaia_common/utils/codemind_rounds.py")
+_rounds = module_from_spec(_spec)
+_spec.loader.exec_module(_rounds)
+_failure, _first_error, _made_progress = _rounds.failure_lines, _rounds.first_error, _rounds.made_progress
+_change_key, retry_prompt = _rounds.change_key, _rounds.retry_prompt
 
 PKGS = ("candidates/gaia-core", "candidates/gaia-common", "candidates/gaia-mcp")
 MAX_SRC_LINES = int(os.environ.get("PRACTICE_MAX_LINES", "40"))  # changed lines in the fixed file
@@ -38,8 +48,7 @@ LARGE_FILE = 30000          # like CodeMind: past this she sees the function onl
 TEST_TIMEOUT = 180
 MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777",
          "groq": "https://api.groq.com/openai"}  # the teacher, as a ceiling for the others
-CLOSE_LINE = os.environ.get("PRACTICE_CLOSE_LINE",
-                            "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:")
+CLOSE_LINE = os.environ.get("PRACTICE_CLOSE_LINE", _rounds.CLOSE_LINE)
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
 GROQ_KEY_FILE = Path(os.environ.get("GROQ_KEY_FILE", "/run/secrets/groq_api_key"))
 
@@ -124,13 +133,6 @@ def _pytest(ws: Path, case: dict, code: str) -> tuple:
     except subprocess.TimeoutExpired:
         return False, "timeout"
     return r.returncode == 0, (r.stdout + r.stderr)[-6000:]
-
-
-def _failure(out: str) -> str:
-    """The lines of a pytest failure that say what went wrong."""
-    keep = [ln for ln in out.splitlines()
-            if ln.startswith(("E ", ">", "FAILED")) or re.match(r"^\S+\.py:\d+:", ln)]
-    return "\n".join(keep[-25:])[:2500]
 
 
 def _adapter_call(mind: str, name=None, check: bool = False):
@@ -252,34 +254,6 @@ def _issue(case: dict, out_before: str) -> str:
     return f"{case['subject']}\n{where}Make this test pass:\n{_failure(out_before)}"
 
 
-def _first_error(failure: str) -> str:
-    """The first error line of a failure: what fails first."""
-    for ln in (failure or "").splitlines():
-        if ln.startswith("E "):
-            return ln[1:].strip()[:200]
-    return (failure or "").strip().splitlines()[0][:200] if (failure or "").strip() else ""
-
-
-_FAIL_AT = re.compile(r"^(\S+\.py):(\d+): \w*(?:Error|Exception)", re.M)
-
-
-def _made_progress(before: str, after: str) -> bool:
-    """Whether a patch that applied moved the failure forward. Fewer failing
-    tests is progress; more is not. With the same number, the failing check
-    must sit later in the same test file: a new error at an earlier line is
-    a check that passed before and fails now (run 12, 0ab4380: a patch that
-    broke the __pycache__ check counted as progress because the first error
-    changed). When the location can't be read, a changed first error counts."""
-    n_before = len(re.findall(r"^FAILED ", before or "", re.M))
-    n_after = len(re.findall(r"^FAILED ", after or "", re.M))
-    if n_before != n_after:
-        return n_after < n_before
-    at_before, at_after = _FAIL_AT.search(before or ""), _FAIL_AT.search(after or "")
-    if at_before and at_after and at_before.group(1) == at_after.group(1):
-        return int(at_after.group(2)) > int(at_before.group(2))
-    return _first_error(after) != _first_error(before)
-
-
 def _issue_progress(case: dict, failure: str, done: list, test_src: str) -> str:
     """The task after a round made progress: what's fixed (and kept in the
     code below), what fails now, and the goal, which hasn't changed."""
@@ -288,45 +262,6 @@ def _issue_progress(case: dict, failure: str, done: list, test_src: str) -> str:
     text = (f"{case['subject']}\n{where}Make this test pass. Your earlier patch is kept in the code "
             f"below; it fixed:\n{fixed}What still fails:\n{failure}")
     return text + (f"\n\nThe failing test:\n{test_src}" if test_src else "")
-
-
-def _result(outcome: str, why: str) -> str:
-    if outcome == "declined":
-        return "You declined. Make your best fix from the test output above."
-    if outcome == "patch didn't apply":
-        return f"It didn't apply: {why}"
-    return f"It applied, but the test still fails:\n{why}"
-
-
-def _change_key(answer: str, patched) -> str:
-    """What a try changed, for spotting a repeat: the patched code when it
-    applied (so whitespace or a reworded SEARCH doesn't hide a repeat), else
-    the answer with blank space ignored."""
-    return patched if patched is not None else "unapplied:" + " ".join((answer or "").split())
-
-
-def retry_prompt(prompt: str, history: list, same_as: int = 0) -> str:
-    """The next try, as one fresh prompt: the task with the code as before, her
-    earlier tries (the last in full, older ones in a line) and the rules again.
-    One prompt, not a growing conversation: by round 3 of a conversation she
-    copied SEARCH lines from her own answers and drifted into asking which
-    approach to take. `history` is [(answer, outcome, why)], oldest first.
-    `same_as`: the earlier try the last one repeats exactly (8jmj, run 14:
-    in 3 of 4 unfixed cases she sent the same patch again)."""
-    def first_line(w):
-        w = (w or "").strip()
-        return w.splitlines()[0][:160] if w else ""
-    older = "".join(f"- try {n}: {o}: {first_line(w)}\n" for n, (_, o, w) in enumerate(history[:-1], 1))
-    answer, outcome, why = history[-1]
-    return (f"{prompt}\n\n"
-            + (f"--- Earlier tries that failed ---\n{older}" if older else "")
-            + f"--- Your last try ---\n{answer.strip()[:3000]}\n--- Result ---\n"
-            + (f"It makes the same change as your try {same_as}, so it fails the same way.\n" if same_as else "")
-            + f"{_result(outcome, why or '')}\n\n"
-            "The code above is unchanged: no earlier patch was kept. Write a different fix.\n"
-            "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n"
-            "- The tests are correct; fix the code, not the tests.\n"
-            "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation.")
 
 
 def failing_test_source(ws: Path, case: dict, out: str, limit: int = 2500) -> str:

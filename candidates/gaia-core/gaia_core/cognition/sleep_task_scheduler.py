@@ -1242,6 +1242,8 @@ class SleepTaskScheduler:
         proposes fixes, validates, and optionally applies to candidates/.
         Gated on CODEMIND.enabled in config.
         """
+        self._codemind_unproven: Dict[str, str] = {}   # file on disk with a patch not yet proven -> original
+        self._codemind_new_test: Optional[Path] = None  # its regression test
         try:
             codemind_cfg = self.config.constants.get("CODEMIND", {})
             if not codemind_cfg.get("enabled", False):
@@ -1318,6 +1320,7 @@ class SleepTaskScheduler:
             self._codemind_unavailable = False
             self._codemind_deferred = []
             self._codemind_current = None
+            _backed_up: set = set()
             _issue_skips: Dict[str, str] = {}  # file -> why an issue's fix wasn't tried
             if not detections:
                 logger.info("CodeMind cycle: no pending detections")
@@ -1344,366 +1347,436 @@ class SleepTaskScheduler:
                 has_blueprint_for,
             )
 
-            for detection in detections:
-                if engine.circuit_breaker.is_tripped():
-                    break
-                if self._codemind_unavailable:
-                    # a0aw.11: no mind to propose; the rest wait too
-                    self._codemind_deferred.append(detection)
-                    continue
-                self._codemind_current = detection
-                self.check_interrupted()
-
-                file_path = detection.get("file_path", "")
-                issue = detection.get("description", "")
-
-                # ── Capability gap: hallucinated-tool-call payload (vp52) →
-                # draft a real skill (9ar0); anything else → awareness note ──
-                if detection.get("issue_type") == "capability_gap":
-                    _skill_payload = self._parse_capability_gap_payload(issue)
-                    if _skill_payload:
-                        try:
-                            self._draft_capability_skill(engine, detection, _skill_payload, cycle)
-                        except Exception as exc:
-                            logger.error("CodeMind: capability skill draft failed: %s", exc, exc_info=True)
-                            self._mark_seed_reviewed(detection, "skill_draft_failed")
+            _woken = False
+            try:
+                for detection in detections:
+                    if engine.circuit_breaker.is_tripped():
+                        # taken from the queue, so it must go back there
+                        self._codemind_deferred.append(detection)
                         continue
-                    try:
-                        awareness_path = self._knowledge_path(
-                            file_path or "knowledge/awareness/operational/architecture_facts.md")
-                        current_awareness = ""
-                        if os.path.isfile(awareness_path):
-                            with open(awareness_path, "r", encoding="utf-8") as f:
-                                current_awareness = f.read()
-
-                        awareness_prompt = engine.build_awareness_prompt(issue, current_awareness)
-                        proposed_addition = self._codemind_propose(awareness_prompt)
-
-                        if proposed_addition and not proposed_addition.strip().startswith("ALREADY_DOCUMENTED"):
-                            # Validate: must be short markdown, not code
-                            lines = proposed_addition.strip().splitlines()
-                            if len(lines) <= 5 and all(len(l) < 200 for l in lines):
-                                if not cycle.dry_run:
-                                    os.makedirs(os.path.dirname(awareness_path), exist_ok=True)
-                                    with open(awareness_path, "a", encoding="utf-8") as f:
-                                        f.write("\n" + proposed_addition.strip() + "\n")
-                                    logger.info("CodeMind: awareness updated: %s", awareness_path)
-                                else:
-                                    logger.info("CodeMind [dry_run]: would append to %s: %s", awareness_path, proposed_addition.strip()[:100])
-
-                                engine.record_change(CodeMindChange(
-                                    file_path=awareness_path,
-                                    issue=issue,
-                                    scope_tier=1,
-                                    diff_summary=f"awareness addition ({len(lines)} lines)",
-                                    applied=not cycle.dry_run,
-                                ))
-                                # Mark seed as reviewed so it doesn't re-queue
-                                self._mark_seed_reviewed(detection, "awareness_updated")
-                            else:
-                                logger.warning("CodeMind: awareness proposal too long (%d lines), skipping", len(lines))
-                        elif proposed_addition and proposed_addition.strip().startswith("ALREADY_DOCUMENTED"):
-                            logger.info("CodeMind: capability gap already documented, skipping")
-                            self._mark_seed_reviewed(detection, "already_documented")
-                    except Exception as exc:
-                        logger.error("CodeMind: awareness update failed: %s", exc, exc_info=True)
-                    continue
-
-                # ── Complexity classification ──
-                # a0aw.7: she named the file (or function) of an issue she
-                # filed: a direct fix there, whatever kind of bug it is. A
-                # behavioral bug otherwise only ever got a blueprint.
-                _from_issue = bool((detection.get("metadata") or {}).get("issue_id"))
-                complexity = FixComplexity.SIMPLE if _from_issue else classify_complexity(detection)
-
-                if complexity in (FixComplexity.MODERATE, FixComplexity.COMPLEX):
-                    if has_blueprint_for(detection):
-                        logger.info("CodeMind: a fix blueprint already exists for %s in %s; skipping",
-                                    detection.get("issue_type"), detection.get("file_path"))
+                    if self._codemind_unavailable:
+                        # a0aw.11: no mind to propose; the rest wait too
+                        self._codemind_deferred.append(detection)
                         continue
-                    # Multi-file or architectural issue — generate blueprint
-                    logger.info(
-                        "CodeMind: %s issue detected, generating fix blueprint: %s",
-                        complexity, issue[:100],
-                    )
-                    related = trace_related_files(detection)
-                    analysis_prompt = build_analysis_prompt(detection, related)
-                    analysis_response = self._codemind_propose(analysis_prompt)
-                    if analysis_response:
-                        blueprint = parse_analysis_response(analysis_response)
-                        if blueprint:
-                            blueprint.source_detection = detection
-                            blueprint.symptom = issue
-                            save_blueprint(blueprint)
-                            logger.info(
-                                "CodeMind: fix blueprint saved: %s (%d targets)",
-                                blueprint.title, len(blueprint.targets),
-                            )
-                    engine.record_change(CodeMindChange(
-                        file_path=file_path or "(multi-file)",
-                        issue=issue,
-                        scope_tier=3 if complexity == FixComplexity.COMPLEX else 2,
-                        diff_summary=f"blueprint generated ({complexity})",
-                    ))
-                    continue
-
-                # ── Simple/trivial: direct fix path ──
-                if not file_path or not engine.is_scope_allowed(file_path):
-                    logger.info("CodeMind: scope not allowed for %s", file_path)
-                    continue
-
-                # Check file exists
-                if not os.path.isfile(file_path):
-                    logger.info("CodeMind: skipping deleted file: %s", file_path)
-                    continue
-
-                logger.info(
-                    "CodeMind detection: [%s] %s — %s",
-                    detection.get("issue_type", "unknown"),
-                    file_path,
-                    issue[:100],
-                )
-
-                # ── PROPOSE: generate fix via code-architect adapter ──
-                engine.transition(CodeMindState.PROPOSE)
-                self.check_interrupted()
-
-                try:
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        original_content = f.read()
-                except Exception as e:
-                    logger.warning("CodeMind: cannot read %s: %s", file_path, e)
-                    engine.transition(CodeMindState.IDLE)
-                    continue
-
-                # A file too large to show whole is shown as the function she
-                # named; the patch still applies to the whole file (a0aw.7).
-                prompt_content = original_content
-                if len(original_content) > 30000:
-                    from gaia_common.utils.codemind_issues import excerpt
-                    prompt_content = excerpt(original_content,
-                                             (detection.get("metadata") or {}).get("symbol", "")) or ""
-                    if not prompt_content:
-                        logger.info("CodeMind: file too large, skipping: %s", file_path)
-                        _issue_skips[file_path] = ("the file is too large to read whole; "
-                                                   "name the function where the bug is")
-                        engine.transition(CodeMindState.IDLE)
-                        continue
-                    logger.info("CodeMind: %s is large; showing %s (%d chars)", file_path,
-                                detection["metadata"]["symbol"], len(prompt_content))
-
-                # a0aw.2: PROPOSE → VALIDATE → APPLY → VERIFY (the touched
-                # module's tests in the candidate). Failed tests restore the
-                # file and go back to PROPOSE once, with what failed.
-                run_tests = bool(engine.config.get("validation", {}).get("pytest", True))
-                attempts = 1 + (int(codemind_cfg.get("test_retries", 1)) if run_tests else 0)
-                feedback = ""
-                extra_test_path: Optional[Path] = None
-                for attempt in range(attempts):
-                    if attempt:
-                        engine.transition(CodeMindState.PROPOSE)
-                    self.check_interrupted()
-                    proposed_content = self._codemind_propose_fix(
-                        engine, file_path, issue + feedback, original_content, codemind_cfg,
-                        prompt_content=prompt_content)
-                    if proposed_content is None:
-                        engine.transition(CodeMindState.IDLE)
-                        break
-
-                    # ── VALIDATE: syntax + lint + diff safety ──
-                    engine.transition(CodeMindState.VALIDATE)
+                    self._codemind_current = detection
                     self.check_interrupted()
 
-                    val_result = validate_full(
-                        proposed_content, file_path,
-                        checks=engine.config.get("validation", {}),
-                    )
-                    safety = validate_diff_safety(original_content, proposed_content)
+                    file_path = detection.get("file_path", "")
+                    issue = detection.get("description", "")
 
-                    change = CodeMindChange(
-                        file_path=file_path,
-                        issue=issue,
-                        scope_tier=engine.config["scope_tiers"].get("tier2_supervised", 2),
-                        diff_summary=f"safety={safety.get('safe')}, ratio={safety.get('change_ratio', 'N/A')}",
-                        validation_result=val_result.to_dict(),
-                    )
-
-                    _hint = (detection.get("metadata") or {}).get("issue_id") or os.path.basename(file_path)
-                    if not val_result.passed or not safety.get("safe", True):
-                        # kept too: rejected before it was applied (24bs: an 80% rewrite)
-                        self._codemind_keep_attempt(
-                            cycle.cycle_id, _hint, attempt, file_path, original_content, proposed_content,
-                            {"summary": f"not applied: {val_result.errors if not val_result.passed else safety.get('reason')}"},
-                            None)
-                    if not val_result.passed:
-                        change.error = f"Validation failed: {val_result.errors}"
-                        logger.warning("CodeMind: validation failed for %s: %s", file_path, val_result.errors)
-                        engine.record_change(change)
-                        engine.transition(CodeMindState.IDLE)
-                        break
-
-                    if not safety.get("safe", True):
-                        change.error = f"Diff safety failed: {safety.get('reason')}"
-                        logger.warning("CodeMind: diff too destructive for %s: %s", file_path, safety.get("reason"))
-                        engine.record_change(change)
-                        engine.transition(CodeMindState.IDLE)
-                        break
-
-                    # ── APPLY (if not dry_run) ──
-                    if cycle.dry_run:
-                        logger.info("CodeMind [dry_run]: would apply fix to %s", file_path)
-                        change.applied = False
-                        engine.record_change(change)
-                        engine.transition(CodeMindState.IDLE)
-                        break
-
-                    # ── a0aw.8: write a regression test while the original is
-                    # still on disk — it's only trustworthy proof if it fails
-                    # against the unfixed code. For a seed or queue detection it is
-                    # advisory; for her issue's fix it is the proof the bug is gone
-                    # (with a replay the other way to show it, n0by). Tried again on
-                    # a later attempt if the first gave none.
-                    if (extra_test_path is None
-                            and bool(codemind_cfg.get("write_regression_test", True))):
-                        extra_test_path = self._codemind_write_regression_test(
-                            engine, file_path, issue + feedback, prompt_content,
-                            change.diff_summary,
-                            hint=(detection.get("metadata") or {}).get("issue_id")
-                                 or os.path.basename(file_path))
-
-                    engine.transition(CodeMindState.APPLY)
-                    self.check_interrupted()
-
-                    try:
-                        import shutil
-                        backup_path = f"{file_path}.bak"
-                        if not attempt:
-                            shutil.copy2(file_path, backup_path)
-                        with open(file_path, "w", encoding="utf-8") as f:
-                            f.write(proposed_content)
-                        logger.info("CodeMind: applied fix to %s (backup at %s)", file_path, backup_path)
-                    except Exception as e:
-                        change.error = f"Apply failed: {e}"
-                        logger.warning("CodeMind: apply failed for %s: %s", file_path, e)
-                        engine.record_change(change)
-                        engine.transition(CodeMindState.IDLE)
-                        break
-
-                    # ── VERIFY: the module's tests, in the candidate ──
-                    if run_tests:
-                        engine.transition(CodeMindState.VERIFY)
-                        from gaia_common.utils.codemind_tests import run_test_step
-                        tested = run_test_step(
-                            file_path, extra=[str(extra_test_path)] if extra_test_path else None)
-                        change.validation_result = {**(change.validation_result or {}), "tests": {
-                            k: tested.get(k) for k in ("ok", "service", "paths", "summary")}}
-                        _kept = self._codemind_keep_attempt(
-                            cycle.cycle_id, (detection.get("metadata") or {}).get("issue_id")
-                            or os.path.basename(file_path), attempt, file_path, original_content,
-                            proposed_content, tested, extra_test_path)
-                        if _kept:
-                            change.validation_result["attempt_dir"] = _kept
-                        if not tested.get("ok"):
-                            with open(file_path, "w", encoding="utf-8") as f:
-                                f.write(original_content)
-                            change.error = f"Tests failed: {tested.get('summary')}"
-                            logger.warning("CodeMind: tests failed for %s (%s); file restored%s",
-                                           file_path, tested.get("summary"),
-                                           ", proposing again" if attempt + 1 < attempts else "")
-                            engine.record_change(change)
-                            feedback = (
-                                "\n\nYour previous fix for this failed the module's tests in the candidate "
-                                f"({tested.get('summary')}). Their report:\n"
-                                f"{str(tested.get('output', ''))[-2000:]}\n"
-                                "Propose a fix that keeps these tests passing, or answer CANNOT_FIX.")
-                            if attempt + 1 >= attempts:
-                                engine.transition(CodeMindState.IDLE)
+                    # ── Capability gap: hallucinated-tool-call payload (vp52) →
+                    # draft a real skill (9ar0); anything else → awareness note ──
+                    if detection.get("issue_type") == "capability_gap":
+                        _skill_payload = self._parse_capability_gap_payload(issue)
+                        if _skill_payload:
+                            try:
+                                self._draft_capability_skill(engine, detection, _skill_payload, cycle)
+                            except Exception as exc:
+                                logger.error("CodeMind: capability skill draft failed: %s", exc, exc_info=True)
+                                self._mark_seed_reviewed(detection, "skill_draft_failed")
                             continue
-                        logger.info("CodeMind: tests passed for %s: %s", file_path, tested.get("summary"))
-                        _cycle_tested.append(f"{os.path.basename(file_path)}: {tested.get('summary')}")
+                        try:
+                            awareness_path = self._knowledge_path(
+                                file_path or "knowledge/awareness/operational/architecture_facts.md")
+                            current_awareness = ""
+                            if os.path.isfile(awareness_path):
+                                with open(awareness_path, "r", encoding="utf-8") as f:
+                                    current_awareness = f.read()
 
-                    # ── a0aw.3: replay the offending turn on the candidate —
-                    # the module's tests prove the function behaves; this
-                    # proves the real symptom is gone, independent of whether
-                    # her diagnosis even named the right place.
-                    _replay_result: Optional[dict] = None
-                    if _from_issue and bool(codemind_cfg.get("replay_check", True)):
-                        from gaia_common.utils import codemind_replay
-                        _meta = detection.get("metadata") or {}
-                        _checks = (codemind_replay.check_for_playbook(_meta.get("playbook", ""))
-                                   if _meta.get("original_prompt") else None)
-                        if _checks:
-                            if not run_tests:
-                                engine.transition(CodeMindState.VERIFY)
-                            self.check_interrupted()
-                            _replay_result = codemind_replay.replay_turn(_meta["original_prompt"], **_checks)
-                            if _replay_result.get("symptom_seen"):
+                            awareness_prompt = engine.build_awareness_prompt(issue, current_awareness)
+                            proposed_addition = self._codemind_propose(awareness_prompt)
+
+                            if proposed_addition and not proposed_addition.strip().startswith("ALREADY_DOCUMENTED"):
+                                # Validate: must be short markdown, not code
+                                lines = proposed_addition.strip().splitlines()
+                                if len(lines) <= 5 and all(len(l) < 200 for l in lines):
+                                    if not cycle.dry_run:
+                                        os.makedirs(os.path.dirname(awareness_path), exist_ok=True)
+                                        with open(awareness_path, "a", encoding="utf-8") as f:
+                                            f.write("\n" + proposed_addition.strip() + "\n")
+                                        logger.info("CodeMind: awareness updated: %s", awareness_path)
+                                    else:
+                                        logger.info("CodeMind [dry_run]: would append to %s: %s", awareness_path, proposed_addition.strip()[:100])
+
+                                    engine.record_change(CodeMindChange(
+                                        file_path=awareness_path,
+                                        issue=issue,
+                                        scope_tier=1,
+                                        diff_summary=f"awareness addition ({len(lines)} lines)",
+                                        applied=not cycle.dry_run,
+                                    ))
+                                    # Mark seed as reviewed so it doesn't re-queue
+                                    self._mark_seed_reviewed(detection, "awareness_updated")
+                                else:
+                                    logger.warning("CodeMind: awareness proposal too long (%d lines), skipping", len(lines))
+                            elif proposed_addition and proposed_addition.strip().startswith("ALREADY_DOCUMENTED"):
+                                logger.info("CodeMind: capability gap already documented, skipping")
+                                self._mark_seed_reviewed(detection, "already_documented")
+                        except Exception as exc:
+                            logger.error("CodeMind: awareness update failed: %s", exc, exc_info=True)
+                        continue
+
+                    # ── Complexity classification ──
+                    # a0aw.7: she named the file (or function) of an issue she
+                    # filed: a direct fix there, whatever kind of bug it is. A
+                    # behavioral bug otherwise only ever got a blueprint.
+                    _from_issue = bool((detection.get("metadata") or {}).get("issue_id"))
+                    complexity = FixComplexity.SIMPLE if _from_issue else classify_complexity(detection)
+
+                    if complexity in (FixComplexity.MODERATE, FixComplexity.COMPLEX):
+                        if has_blueprint_for(detection):
+                            logger.info("CodeMind: a fix blueprint already exists for %s in %s; skipping",
+                                        detection.get("issue_type"), detection.get("file_path"))
+                            continue
+                        # Multi-file or architectural issue — generate blueprint
+                        logger.info(
+                            "CodeMind: %s issue detected, generating fix blueprint: %s",
+                            complexity, issue[:100],
+                        )
+                        related = trace_related_files(detection)
+                        analysis_prompt = build_analysis_prompt(detection, related)
+                        analysis_response = self._codemind_propose(analysis_prompt)
+                        if analysis_response:
+                            blueprint = parse_analysis_response(analysis_response)
+                            if blueprint:
+                                blueprint.source_detection = detection
+                                blueprint.symptom = issue
+                                save_blueprint(blueprint)
+                                logger.info(
+                                    "CodeMind: fix blueprint saved: %s (%d targets)",
+                                    blueprint.title, len(blueprint.targets),
+                                )
+                        engine.record_change(CodeMindChange(
+                            file_path=file_path or "(multi-file)",
+                            issue=issue,
+                            scope_tier=3 if complexity == FixComplexity.COMPLEX else 2,
+                            diff_summary=f"blueprint generated ({complexity})",
+                        ))
+                        continue
+
+                    # ── Simple/trivial: direct fix path ──
+                    if not file_path or not engine.is_scope_allowed(file_path):
+                        logger.info("CodeMind: scope not allowed for %s", file_path)
+                        continue
+
+                    # Check file exists
+                    if not os.path.isfile(file_path):
+                        logger.info("CodeMind: skipping deleted file: %s", file_path)
+                        continue
+
+                    logger.info(
+                        "CodeMind detection: [%s] %s — %s",
+                        detection.get("issue_type", "unknown"),
+                        file_path,
+                        issue[:100],
+                    )
+
+                    # ── PROPOSE: generate fix via code-architect adapter ──
+                    engine.transition(CodeMindState.PROPOSE)
+                    self.check_interrupted()
+
+                    try:
+                        with open(file_path, "r", encoding="utf-8") as f:
+                            original_content = f.read()
+                    except Exception as e:
+                        logger.warning("CodeMind: cannot read %s: %s", file_path, e)
+                        engine.transition(CodeMindState.IDLE)
+                        continue
+
+                    # A file too large to show whole is shown as the function she
+                    # named; the patch still applies to the whole file (a0aw.7).
+                    prompt_content = original_content
+                    if len(original_content) > 30000:
+                        from gaia_common.utils.codemind_issues import excerpt
+                        prompt_content = excerpt(original_content,
+                                                 (detection.get("metadata") or {}).get("symbol", "")) or ""
+                        if not prompt_content:
+                            logger.info("CodeMind: file too large, skipping: %s", file_path)
+                            _issue_skips[file_path] = ("the file is too large to read whole; "
+                                                       "name the function where the bug is")
+                            engine.transition(CodeMindState.IDLE)
+                            continue
+                        logger.info("CodeMind: %s is large; showing %s (%d chars)", file_path,
+                                    detection["metadata"]["symbol"], len(prompt_content))
+
+                    # a0aw.2: PROPOSE → VALIDATE → APPLY → VERIFY (the touched
+                    # module's tests in the candidate). Failed tests restore the
+                    # file and go back to PROPOSE once, with what failed.
+                    run_tests = bool(engine.config.get("validation", {}).get("pytest", True))
+                    attempts = 1 + (int(codemind_cfg.get("test_retries", 1)) if run_tests else 0)
+                    feedback = ""
+                    extra_test_path: Optional[Path] = None
+                    # a0aw.14: the setup self-repair practice settled on
+                    rounds = self._codemind_rounds(engine, codemind_cfg, detection, file_path, issue,
+                                                   original_content, prompt_content)
+                    if rounds is not None:
+                        attempts = max(1, int(codemind_cfg["rounds"].get("max", 3)))
+                        # Her regression test comes first: practice gave her a
+                        # failing test to work from, and a test written before
+                        # the fix can't be shaped by it.
+                        if run_tests and not cycle.dry_run and bool(codemind_cfg.get("write_regression_test", True)):
+                            extra_test_path = self._codemind_write_regression_test(
+                                engine, file_path, issue, prompt_content, "",
+                                hint=(detection.get("metadata") or {}).get("issue_id")
+                                     or os.path.basename(file_path))
+                            self._codemind_new_test = extra_test_path
+                            if self._codemind_unavailable:
+                                engine.transition(CodeMindState.IDLE)
+                                continue
+                            if extra_test_path:
+                                rounds.has_test(extra_test_path.read_text(encoding="utf-8"),
+                                                self._codemind_test_report)
+                    for attempt in range(attempts):
+                        if engine.state != CodeMindState.PROPOSE:
+                            engine.transition(CodeMindState.PROPOSE)
+                        self.check_interrupted()
+                        if rounds is not None:
+                            proposed_content = rounds.propose(
+                                lambda prompt, temp: self._codemind_think(prompt, temp, codemind_cfg["rounds"]))
+                            if proposed_content is None and rounds.outcome == "patch didn't apply":
+                                logger.info("CodeMind: try %d of %d for %s didn't apply (%s)",
+                                            attempt + 1, attempts, file_path, rounds.why)
+                                _issue_skips[file_path] = f"no usable patch in {attempt + 1} tries: {rounds.why}"
+                                self._codemind_keep_attempt(
+                                    cycle.cycle_id, (detection.get("metadata") or {}).get("issue_id")
+                                    or os.path.basename(file_path), attempt, file_path, original_content,
+                                    original_content, {"summary": f"didn't apply: {rounds.why}",
+                                                       "output": rounds.answer}, None)
+                                if attempt + 1 < attempts:
+                                    continue
+                        else:
+                            proposed_content = self._codemind_propose_fix(
+                                engine, file_path, issue + feedback, original_content, codemind_cfg,
+                                prompt_content=prompt_content)
+                        if proposed_content is None:
+                            engine.transition(CodeMindState.IDLE)
+                            break
+
+                        # ── VALIDATE: syntax + lint + diff safety ──
+                        engine.transition(CodeMindState.VALIDATE)
+                        self.check_interrupted()
+
+                        val_result = validate_full(
+                            proposed_content, file_path,
+                            checks=engine.config.get("validation", {}),
+                        )
+                        safety = validate_diff_safety(original_content, proposed_content)
+
+                        change = CodeMindChange(
+                            file_path=file_path,
+                            issue=issue,
+                            scope_tier=engine.config["scope_tiers"].get("tier2_supervised", 2),
+                            diff_summary=f"safety={safety.get('safe')}, ratio={safety.get('change_ratio', 'N/A')}",
+                            validation_result=val_result.to_dict(),
+                        )
+
+                        _hint = (detection.get("metadata") or {}).get("issue_id") or os.path.basename(file_path)
+                        if not val_result.passed or not safety.get("safe", True):
+                            # kept too: rejected before it was applied (24bs: an 80% rewrite)
+                            self._codemind_keep_attempt(
+                                cycle.cycle_id, _hint, attempt, file_path, original_content, proposed_content,
+                                {"summary": f"not applied: {val_result.errors if not val_result.passed else safety.get('reason')}"},
+                                None)
+                        if not val_result.passed:
+                            change.error = f"Validation failed: {val_result.errors}"
+                            logger.warning("CodeMind: validation failed for %s: %s", file_path, val_result.errors)
+                            engine.record_change(change)
+                            if rounds is not None and attempt + 1 < attempts:
+                                rounds.failed("rejected", change.error)
+                                continue
+                            engine.transition(CodeMindState.IDLE)
+                            break
+
+                        if not safety.get("safe", True):
+                            change.error = f"Diff safety failed: {safety.get('reason')}"
+                            logger.warning("CodeMind: diff too destructive for %s: %s", file_path, safety.get("reason"))
+                            engine.record_change(change)
+                            if rounds is not None and attempt + 1 < attempts:
+                                rounds.failed("rejected", change.error)
+                                continue
+                            engine.transition(CodeMindState.IDLE)
+                            break
+
+                        # ── APPLY (if not dry_run) ──
+                        if cycle.dry_run:
+                            logger.info("CodeMind [dry_run]: would apply fix to %s", file_path)
+                            change.applied = False
+                            engine.record_change(change)
+                            engine.transition(CodeMindState.IDLE)
+                            break
+
+                        # ── a0aw.8: write a regression test while the original is
+                        # still on disk — it's only trustworthy proof if it fails
+                        # against the unfixed code. For a seed or queue detection it is
+                        # advisory; for her issue's fix it is the proof the bug is gone
+                        # (with a replay the other way to show it, n0by). Tried again on
+                        # a later attempt if the first gave none.
+                        if (extra_test_path is None
+                                and bool(codemind_cfg.get("write_regression_test", True))):
+                            extra_test_path = self._codemind_write_regression_test(
+                                engine, file_path, issue + feedback, prompt_content,
+                                change.diff_summary,
+                                hint=(detection.get("metadata") or {}).get("issue_id")
+                                     or os.path.basename(file_path))
+                            self._codemind_new_test = extra_test_path
+                            if rounds is not None and extra_test_path:
+                                rounds.has_test(extra_test_path.read_text(encoding="utf-8"),
+                                                self._codemind_test_report)
+
+                        engine.transition(CodeMindState.APPLY)
+                        self.check_interrupted()
+
+                        try:
+                            import shutil
+                            backup_path = f"{file_path}.bak"
+                            if file_path not in _backed_up:
+                                shutil.copy2(file_path, backup_path)
+                                _backed_up.add(file_path)
+                            self._codemind_unproven[file_path] = original_content
+                            with open(file_path, "w", encoding="utf-8") as f:
+                                f.write(proposed_content)
+                            logger.info("CodeMind: applied fix to %s (backup at %s)", file_path, backup_path)
+                        except Exception as e:
+                            change.error = f"Apply failed: {e}"
+                            logger.warning("CodeMind: apply failed for %s: %s", file_path, e)
+                            engine.record_change(change)
+                            engine.transition(CodeMindState.IDLE)
+                            break
+
+                        # ── VERIFY: the module's tests, in the candidate ──
+                        if run_tests:
+                            engine.transition(CodeMindState.VERIFY)
+                            from gaia_common.utils.codemind_tests import run_test_step
+                            tested = run_test_step(
+                                file_path, extra=[str(extra_test_path)] if extra_test_path else None)
+                            change.validation_result = {**(change.validation_result or {}), "tests": {
+                                k: tested.get(k) for k in ("ok", "service", "paths", "summary")}}
+                            _kept = self._codemind_keep_attempt(
+                                cycle.cycle_id, (detection.get("metadata") or {}).get("issue_id")
+                                or os.path.basename(file_path), attempt, file_path, original_content,
+                                proposed_content, tested, extra_test_path)
+                            if _kept:
+                                change.validation_result["attempt_dir"] = _kept
+                            if not tested.get("ok"):
                                 with open(file_path, "w", encoding="utf-8") as f:
                                     f.write(original_content)
-                                change.error = f"Replay: symptom still present ({_replay_result.get('detail')})"
-                                change.validation_result = {**(change.validation_result or {}),
-                                                            "replay": _replay_result}
-                                logger.warning(
-                                    "CodeMind: replay still shows the symptom for %s (%s); file restored%s",
-                                    file_path, _replay_result.get("detail"),
-                                    ", proposing again" if attempt + 1 < attempts else "")
+                                change.error = f"Tests failed: {tested.get('summary')}"
+                                logger.warning("CodeMind: tests failed for %s (%s); file restored%s",
+                                               file_path, tested.get("summary"),
+                                               ", proposing again" if attempt + 1 < attempts else "")
                                 engine.record_change(change)
                                 feedback = (
-                                    "\n\nYour previous fix passed the tests, but replaying the original "
-                                    "request against the candidate still showed the symptom "
-                                    f"({_replay_result.get('detail')}). Propose a different fix, or "
-                                    "answer CANNOT_FIX.")
+                                    "\n\nYour previous fix for this failed the module's tests in the candidate "
+                                    f"({tested.get('summary')}). Their report:\n"
+                                    f"{str(tested.get('output', ''))[-2000:]}\n"
+                                    "Propose a fix that keeps these tests passing, or answer CANNOT_FIX.")
+                                if rounds is not None:
+                                    rounds.failed("tests still fail", str(tested.get("summary")),
+                                                  str(tested.get("output", "")))
                                 if attempt + 1 >= attempts:
                                     engine.transition(CodeMindState.IDLE)
                                 continue
-                            if _replay_result.get("ok"):
-                                change.validation_result = {**(change.validation_result or {}),
-                                                            "replay": _replay_result}
-                            else:
-                                _replay_result = None  # inconclusive — trusted neither way
+                            logger.info("CodeMind: tests passed for %s: %s", file_path, tested.get("summary"))
+                            _cycle_tested.append(f"{os.path.basename(file_path)}: {tested.get('summary')}")
 
-                    # n0by: an issue's fix is kept only with proof the bug is
-                    # gone. The module's own tests only say nothing broke: her
-                    # 24bs patch (strip "____" from the reply) passed 85 of
-                    # them while touching nothing in the issue, its regression
-                    # test lost to a markdown fence and no replay to run, and
-                    # was proposed for promotion.
-                    _replayed = bool(_replay_result and _replay_result.get("ok")
-                                     and not _replay_result.get("symptom_seen"))
-                    if _from_issue and not ((extra_test_path and run_tests) or _replayed):
-                        with open(file_path, "w", encoding="utf-8") as f:
-                            f.write(original_content)
-                        change.error = ("Not kept: nothing showed the bug is gone (no regression test that "
-                                        "failed before the fix, and no replay of the turn)")
-                        logger.warning("CodeMind: no proof the bug is gone for %s; file restored%s", file_path,
-                                       ", proposing again" if attempt + 1 < attempts else "")
+                        # ── a0aw.3: replay the offending turn on the candidate —
+                        # the module's tests prove the function behaves; this
+                        # proves the real symptom is gone, independent of whether
+                        # her diagnosis even named the right place.
+                        _replay_result: Optional[dict] = None
+                        if _from_issue and bool(codemind_cfg.get("replay_check", True)):
+                            from gaia_common.utils import codemind_replay
+                            _meta = detection.get("metadata") or {}
+                            _checks = (codemind_replay.check_for_playbook(_meta.get("playbook", ""))
+                                       if _meta.get("original_prompt") else None)
+                            if _checks:
+                                if not run_tests:
+                                    engine.transition(CodeMindState.VERIFY)
+                                self.check_interrupted()
+                                _replay_result = codemind_replay.replay_turn(_meta["original_prompt"], **_checks)
+                                if _replay_result.get("symptom_seen"):
+                                    with open(file_path, "w", encoding="utf-8") as f:
+                                        f.write(original_content)
+                                    change.error = f"Replay: symptom still present ({_replay_result.get('detail')})"
+                                    change.validation_result = {**(change.validation_result or {}),
+                                                                "replay": _replay_result}
+                                    logger.warning(
+                                        "CodeMind: replay still shows the symptom for %s (%s); file restored%s",
+                                        file_path, _replay_result.get("detail"),
+                                        ", proposing again" if attempt + 1 < attempts else "")
+                                    engine.record_change(change)
+                                    feedback = (
+                                        "\n\nYour previous fix passed the tests, but replaying the original "
+                                        "request against the candidate still showed the symptom "
+                                        f"({_replay_result.get('detail')}). Propose a different fix, or "
+                                        "answer CANNOT_FIX.")
+                                    if rounds is not None:
+                                        rounds.failed("rejected", change.error)
+                                    if attempt + 1 >= attempts:
+                                        engine.transition(CodeMindState.IDLE)
+                                    continue
+                                if _replay_result.get("ok"):
+                                    change.validation_result = {**(change.validation_result or {}),
+                                                                "replay": _replay_result}
+                                else:
+                                    _replay_result = None  # inconclusive — trusted neither way
+
+                        # n0by: an issue's fix is kept only with proof the bug is
+                        # gone. The module's own tests only say nothing broke: her
+                        # 24bs patch (strip "____" from the reply) passed 85 of
+                        # them while touching nothing in the issue, its regression
+                        # test lost to a markdown fence and no replay to run, and
+                        # was proposed for promotion.
+                        _replayed = bool(_replay_result and _replay_result.get("ok")
+                                         and not _replay_result.get("symptom_seen"))
+                        if _from_issue and not ((extra_test_path and run_tests) or _replayed):
+                            with open(file_path, "w", encoding="utf-8") as f:
+                                f.write(original_content)
+                            change.error = ("Not kept: nothing showed the bug is gone (no regression test that "
+                                            "failed before the fix, and no replay of the turn)")
+                            logger.warning("CodeMind: no proof the bug is gone for %s; file restored%s", file_path,
+                                           ", proposing again" if attempt + 1 < attempts else "")
+                            engine.record_change(change)
+                            feedback = (
+                                "\n\nYour previous fix passed the module's tests, but nothing showed the bug is "
+                                "gone: no regression test reproduced it. Fix the cause the issue describes, so a "
+                                "test built from the issue's quoted case fails before and passes after, or answer "
+                                "CANNOT_FIX.")
+                            if rounds is not None:
+                                rounds.failed("rejected", change.error)
+                            if attempt + 1 >= attempts:
+                                engine.transition(CodeMindState.IDLE)
+                            continue
+
+                        change.applied = True
+                        self._codemind_unproven.pop(file_path, None)
+                        self._codemind_new_test = None
+                        _cycle_applied_files.append(file_path)
+                        if extra_test_path:
+                            _cycle_regression_tests.append(str(extra_test_path))
+                        if _replay_result and _replay_result.get("ok") and not _replay_result.get("symptom_seen"):
+                            _cycle_replay_confirmed.add(file_path)
+                            _cycle_replay_notes.append(
+                                f"{os.path.basename(file_path)}: replay confirmed symptom gone "
+                                f"({_replay_result.get('detail')})")
                         engine.record_change(change)
-                        feedback = (
-                            "\n\nYour previous fix passed the module's tests, but nothing showed the bug is "
-                            "gone: no regression test reproduced it. Fix the cause the issue describes, so a "
-                            "test built from the issue's quoted case fails before and passes after, or answer "
-                            "CANNOT_FIX.")
-                        if attempt + 1 >= attempts:
-                            engine.transition(CodeMindState.IDLE)
-                        continue
+                        engine.transition(CodeMindState.IDLE)
+                        break
 
-                    change.applied = True
-                    _cycle_applied_files.append(file_path)
-                    if extra_test_path:
-                        _cycle_regression_tests.append(str(extra_test_path))
-                    if _replay_result and _replay_result.get("ok") and not _replay_result.get("symptom_seen"):
-                        _cycle_replay_confirmed.add(file_path)
-                        _cycle_replay_notes.append(
-                            f"{os.path.basename(file_path)}: replay confirmed symptom gone "
-                            f"({_replay_result.get('detail')})")
-                    engine.record_change(change)
-                    engine.transition(CodeMindState.IDLE)
-                    break
-
-                # a0aw.8: a test written for a fix that was never kept is an
-                # orphan — never leave a permanently-failing test in the tree.
-                if extra_test_path and file_path not in _cycle_applied_files:
-                    extra_test_path.unlink(missing_ok=True)
+                    # a0aw.8: a test written for a fix that was never kept is an
+                    # orphan — never leave a permanently-failing test in the tree.
+                    if extra_test_path and file_path not in _cycle_applied_files:
+                        extra_test_path.unlink(missing_ok=True)
+                        self._codemind_new_test = None
+            except TaskInterruptedError:
+                # Woken mid-fix (a0aw.14): nothing unproven stays on disk, what
+                # wasn't finished waits, and what was kept before is reported.
+                _woken = True
+                self._codemind_undo_unproven()
+                _at = next((n for n, d in enumerate(detections) if d is self._codemind_current), 0)
+                self._codemind_deferred += [d for d in detections[_at:]
+                                            if all(d is not x for x in self._codemind_deferred)]
+                cycle.errors.append("woken before it finished")
 
             # a0aw.7: tell her issues how it went
             _changes = list(engine._current_cycle.changes) if engine._current_cycle else []
@@ -1742,7 +1815,9 @@ class SleepTaskScheduler:
                 from gaia_common.utils.codemind_detector import requeue_detections
                 back = [d for d in _deferred if any(d is q for q in _queued)]
                 kept = requeue_detections(back) if back else 0
-                cycle.errors.append(f"no mind loaded to propose: {len(_deferred)} detection(s) not tried, "
+                why = ("no mind loaded to propose" if self._codemind_unavailable
+                       else "woken" if _woken else "the cycle's change limit was reached")
+                cycle.errors.append(f"{why}: {len(_deferred)} detection(s) not tried, "
                                     f"{kept} put back in the queue")
                 _outcome = "deferred"
             result = engine.end_cycle(_outcome)
@@ -1794,8 +1869,14 @@ class SleepTaskScheduler:
                 except Exception:
                     logger.warning("CodeMind: manifest write failed (fixes remain in candidates)",
                                    exc_info=True)
+            if _woken:
+                raise TaskInterruptedError("CodeMind cycle woken; unfinished fixes put back")
 
+        except TaskInterruptedError:
+            self._codemind_undo_unproven()
+            raise
         except Exception as e:
+            self._codemind_undo_unproven()
             logger.warning("CodeMind cycle failed: %s", e, exc_info=True)
 
     # ------------------------------------------------------------------
@@ -1881,7 +1962,9 @@ class SleepTaskScheduler:
 
         path = codemind_regression.write_test(root, response, codemind_regression.test_filename(hint))
         rel = str(path.relative_to(root))
+        self._codemind_new_test = path   # removed if she is woken from here on
         result = codemind_tests.run_tests(service, [rel])
+        self._codemind_test_report = str(result.get("output", ""))
         if result.get("ok"):
             logger.info("CodeMind: regression test for %s passed against the UNFIXED original "
                        "(proves nothing); discarding: %s", file_path, rel)
@@ -2158,6 +2241,101 @@ class SleepTaskScheduler:
             logger.debug("CodeMind: attempt not kept", exc_info=True)
             return ""
 
+    def _codemind_undo_unproven(self) -> None:
+        """Put back every file whose patch hasn't passed its checks, and remove
+        its regression test. Until 2026-12-14 a wake between applying a patch
+        and proving it left the patch in the candidate."""
+        for path, original in getattr(self, "_codemind_unproven", {}).items():
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(original)
+                logger.info("CodeMind: %s restored; its patch wasn't proven yet", path)
+            except OSError:
+                logger.error("CodeMind: could not restore %s (backup beside it)", path, exc_info=True)
+        self._codemind_unproven = {}
+        test = getattr(self, "_codemind_new_test", None)
+        if test:
+            Path(test).unlink(missing_ok=True)
+        self._codemind_new_test = None
+
+    @staticmethod
+    def _codemind_rounds(engine, cfg: dict, detection: dict, file_path: str, issue: str,
+                         original: str, shown: str):
+        """The tries at this fix (codemind_rounds), or None when CODEMIND.rounds
+        isn't set (then one plain try, and one more when its tests fail)."""
+        rc = cfg.get("rounds")
+        if not rc or not (cfg.get("patch_mode", True) or shown != original):
+            return None
+        from gaia_common.utils.codemind_rounds import FixRounds
+        symbol = (detection.get("metadata") or {}).get("symbol", "")
+
+        def show(code: str) -> str:
+            if code == original:
+                return shown
+            if len(code) <= 30000:
+                return code
+            from gaia_common.utils.codemind_issues import excerpt
+            return excerpt(code, symbol) or ""
+        return FixRounds(
+            issue, original, show=show, temps=rc.get("temperatures") or [0.6],
+            make_prompt=lambda text, code: engine.build_fix_prompt(
+                file_path=file_path, issue_description=text, file_content=code, patch_mode=True),
+            fuzzy=bool(rc.get("fuzzy_patch", True)), build_on=bool(rc.get("build_on", True)))
+
+    def _codemind_think(self, prompt: str, temperature: float, rc: dict) -> str | None:
+        """Prime's answer after thinking first, the way she practises. Streamed:
+        a wake is seen within a chunk, and the engine's proxy gives up on a
+        silent answer after 300 s. None when Prime can't answer (the detection
+        is then kept for later)."""
+        from gaia_common.utils.codemind_rounds import CLOSE_LINE
+        from gaia_core.models.vllm_remote_model import no_wake
+        pool = self.model_pool.models if self.model_pool is not None else {}
+        model = pool.get("gpu_prime") or pool.get("prime")
+        adapter = rc.get("adapter") or ""
+        budget, room = int(rc.get("thinking_budget", 3072)), int(rc.get("answer_tokens", 2048))
+        if model is not None and hasattr(model, "create_chat_completion_with_adapter"):
+            try:
+                for _ in range(3):
+                    kwargs = dict(
+                        messages=[{"role": "user", "content": prompt}], max_tokens=budget + room,
+                        temperature=temperature, top_p=0.9, stream=True,  # 0.9: the engine's own, as practised
+                        chat_template_kwargs={"enable_thinking": True, "native_thinking": True,
+                                              "thinking_budget": budget, "thinking_close_text": CLOSE_LINE})
+                    text, held = [], True
+                    with no_wake():
+                        chunks = (model.create_chat_completion_with_adapter(adapter_name=adapter, **kwargs)
+                                  if adapter else model.create_chat_completion(**kwargs))
+                        try:
+                            for chunk in chunks:
+                                self.check_interrupted()
+                                choice = (chunk.get("choices") or [{}])[0]
+                                if choice.get("message"):   # the closing chunk repeats the whole answer
+                                    held = not adapter or model.adapter_held(adapter)
+                                    continue
+                                text.append((choice.get("delta") or {}).get("content") or "")
+                        finally:
+                            chunks.close()
+                    if held:
+                        # what follows the thought, when the engine sent both
+                        return "".join(text).rsplit("</think>", 1)[-1].strip()
+                    logger.info("CodeMind: adapter %s was switched off during the answer; asking again", adapter)
+                logger.warning("CodeMind: adapter %s won't stay on", adapter)
+            except TaskInterruptedError:
+                raise
+            except Exception as e:  # noqa: BLE001 - Prime isn't there: keep the work
+                logger.info("CodeMind: Prime couldn't answer (%s)", str(e)[:160])
+        self._codemind_not_answered()
+        return None
+
+    def _codemind_not_answered(self) -> None:
+        """No mind could propose: keep the detection being worked for later (a0aw.11)."""
+        logger.warning("CodeMind: Prime isn't loaded to propose; kept for later")
+        self._codemind_unavailable = True
+        current = getattr(self, "_codemind_current", None)
+        deferred = getattr(self, "_codemind_deferred", None)
+        if current is not None and deferred is not None and all(current is not d for d in deferred):
+            deferred.append(current)
+
     def _codemind_propose(self, prompt: str) -> str | None:
         """A fix proposal from Prime (with the code-architect adapter when it
         exists). Code is Prime's work, never Core's (Azrael, 2026-12-09); she
@@ -2178,12 +2356,7 @@ class SleepTaskScheduler:
                 return self._clean_code_response(content) if content and content.strip() else None
             except Exception as e:  # noqa: BLE001 - Prime isn't there: keep the work
                 logger.info("CodeMind: Prime couldn't propose (%s)", str(e)[:160])
-        logger.warning("CodeMind: Prime isn't loaded to propose; kept for later")
-        self._codemind_unavailable = True
-        current = getattr(self, "_codemind_current", None)
-        deferred = getattr(self, "_codemind_deferred", None)
-        if current is not None and deferred is not None and all(current is not d for d in deferred):
-            deferred.append(current)
+        self._codemind_not_answered()
         return None
 
     @staticmethod

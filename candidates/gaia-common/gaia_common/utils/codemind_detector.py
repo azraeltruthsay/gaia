@@ -133,14 +133,14 @@ MAX_REQUEUES = 5
 
 def requeue_detections(entries: List[Dict[str, Any]], queue_path: str = DETECT_QUEUE_PATH) -> int:
     """Put detections that weren't tried back in the queue (a0aw.11: no mind
-    was loaded to propose). Each carries a count; past MAX_REQUEUES it is
+    was loaded to propose, or the cycle was cut short). Each carries a count; past MAX_REQUEUES it is
     dropped, with a warning. Returns how many went back."""
     back = []
     for e in entries:
         e = dict(e)
         e["requeued"] = int(e.get("requeued") or 0) + 1
         if e["requeued"] > MAX_REQUEUES:
-            logger.warning("Detection dropped after %d tries with no mind loaded: %s",
+            logger.warning("Detection dropped after being put back %d times: %s",
                            MAX_REQUEUES, str(e.get("description", ""))[:120])
             continue
         back.append(e)

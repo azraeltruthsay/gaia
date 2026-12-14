@@ -201,7 +201,8 @@ class CodeMindEngine:
         CodeMindState.DETECT: {CodeMindState.ANALYZE, CodeMindState.IDLE},
         CodeMindState.ANALYZE: {CodeMindState.PROPOSE, CodeMindState.IDLE},
         CodeMindState.PROPOSE: {CodeMindState.VALIDATE, CodeMindState.IDLE},
-        CodeMindState.VALIDATE: {CodeMindState.APPLY, CodeMindState.IDLE},
+        # a0aw.14: a rejected try goes back to PROPOSE with the reason
+        CodeMindState.VALIDATE: {CodeMindState.APPLY, CodeMindState.PROPOSE, CodeMindState.IDLE},
         CodeMindState.APPLY: {CodeMindState.VERIFY, CodeMindState.IDLE},
         # a0aw.2: failed tests send the fix back to PROPOSE
         CodeMindState.VERIFY: {CodeMindState.PROMOTE, CodeMindState.PROPOSE, CodeMindState.IDLE},

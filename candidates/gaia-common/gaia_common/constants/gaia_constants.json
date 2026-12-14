@@ -750,6 +750,15 @@
     "dry_run": false,
     "write_regression_test": true,
     "replay_check": true,
+    "rounds": {
+      "max": 3,
+      "temperatures": [0.6, 0.6, 0.7],
+      "adapter": "prime_thinking_v3",
+      "thinking_budget": 3072,
+      "answer_tokens": 2048,
+      "fuzzy_patch": true,
+      "build_on": true
+    },
     "scope_tiers": {
       "tier1_auto": true,
       "tier2_supervised": true,
