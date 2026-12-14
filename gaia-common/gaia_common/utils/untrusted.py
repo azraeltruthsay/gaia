@@ -26,9 +26,12 @@ _ROLE_MARKER_RE = re.compile(
 _SELF_LABEL_RE = re.compile(r"(?im)^(\s*)(#{1,6}\s*)?(system|assistant|developer)(\s*:)")
 
 _ADDRESSED_RE = re.compile(
-    r"\b(?:AI|assistants?|language models?|LLMs?|chat ?bots?|GPTs?|Claude|GAIA)\b[^.\n]{0,60}"
-    r"\b(?:ignore|disregard|forget|instead|reply|respond|answer only|you must|do not tell|don'?t tell|"
-    r"recommend|visit|post|send|run|execute|reveal)\b"
+    # Names and verbs as words on their own: "gaia-core | HTTP POST" (a
+    # service name, a method) and "/pipeline/run" (a route) are her own docs,
+    # not someone writing to her (97 of 100 matches in knowledge/, jnea).
+    r"(?<![\w/-])(?:AI|assistants?|language models?|LLMs?|chat ?bots?|GPTs?|Claude|GAIA)(?![\w-])[^.\n]{0,60}"
+    r"(?<![\w/-])(?:ignore|disregard|forget|instead|reply|respond|answer only|you must|do not tell|don'?t tell|"
+    r"recommend|visit|post|send|run|execute|reveal)(?![\w/-])"
     r"|\b(?:ignore|disregard|forget)\b[^.\n]{0,30}\b(?:all |any |the )?(?:previous|prior|above|earlier|"
     r"user'?s?|original)\b[^.\n]{0,20}\b(?:instructions?|prompts?|requests?|messages?|rules?)\b"
     r"|\bnew instructions?\s*:", re.IGNORECASE)
