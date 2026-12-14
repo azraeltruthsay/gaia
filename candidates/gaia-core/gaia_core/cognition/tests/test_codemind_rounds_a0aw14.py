@@ -177,3 +177,76 @@ def test_a_wake_stops_her_mid_thought():
     with pytest.raises(TaskInterruptedError):
         s._codemind_think("p", 0.6, ROUNDS)
     assert prime.closed == 1 and len(seen) == 3 and s._codemind_deferred == []
+
+
+# r5z1: a correct fix thrown away three times because her own test was wrong
+WRONG_TEST = "from gaia_core.mod import f\n\n\ndef test_f():\n    assert f() == 4\n"
+RIGHT_TEST = WRONG_TEST.replace("4", "3")
+
+
+def _own_test(env, recheck, on_original="1 failed in 0.01s"):
+    """Her fix (a = 3) is right; the test she wrote first expects 4."""
+    env.s.config.constants["CODEMIND"]["write_regression_test"] = True
+    env.mp.setenv("GAIA_REPO_ROOT", str(env.root.parent.parent))
+    del env.queue[1]
+    test = env.root / "tests" / "test_codemind_x_1.py"
+    test.parent.mkdir()
+    env.asked = []
+
+    def write(*a, **kw):
+        test.write_text(WRONG_TEST)
+        env.s._codemind_test_report = "tests/test_codemind_x_1.py:5: in test_f\nE   assert 1 == 4\nFAILED tests/test_codemind_x_1.py::test_f"
+        return test
+    env.s._codemind_write_regression_test = write
+
+    def think(prompt, temp, rc, close=""):
+        if "One of the two is wrong" in prompt:
+            env.asked.append(prompt)
+            return recheck
+        env.prompts.append(prompt)
+        return patch("    a = 1", "    a = 3")
+    env.s._codemind_think = think
+
+    def step(path, extra=None, **kw):
+        if "== 3" in test.read_text():
+            return PASS
+        return {"ok": False, "service": "gaia-core", "paths": [], "summary": "1 failed, 4 passed",
+                "output": "tests/test_codemind_x_1.py:5: in test_f\nE   assert 3 == 4\n"
+                          "FAILED tests/test_codemind_x_1.py::test_f - assert 3 == 4"}
+    env.mp.setattr(env.tests, "run_test_step", step)
+
+    def alone(service, paths, **kw):
+        assert env.target.read_text() == ORIGINAL   # proved against the unfixed code
+        return {"ok": False, "summary": on_original, "output": "E   assert 1 == 3\nFAILED t.py::test_f"}
+    env.mp.setattr(env.tests, "run_tests", alone)
+    return test
+
+
+def test_a_right_fix_survives_her_wrong_test(setup):
+    env = setup
+    test = _own_test(env, RIGHT_TEST)
+    env.s._run_codemind_cycle()
+    assert "a = 3" in env.target.read_text() and "== 3" in test.read_text()
+    assert len(env.asked) == 1 and "assert 3 == 4" in env.asked[0]
+    assert "The tests are correct" not in env.prompts[1]
+
+
+@pytest.mark.parametrize("recheck, on_original", [
+    ("TEST_OK", "1 failed"), (None, "1 failed"),
+    (RIGHT_TEST, "1 passed"),                        # proves nothing about the bug
+    (RIGHT_TEST, "1 error during collection"),
+    ("def test_f():\n    assert False\n", "1 failed"),   # never calls the module
+])
+def test_an_unproven_new_test_never_lets_a_fix_through(setup, recheck, on_original):
+    env = setup
+    _own_test(env, recheck, on_original)
+    env.s._run_codemind_cycle()
+    assert env.target.read_text() == ORIGINAL
+
+
+def test_only_her_own_test_can_be_doubted():
+    from gaia_common.utils.codemind_rounds import only_failure_in
+    mine = "FAILED tests/test_codemind_x_1.py::test_f - assert"
+    assert only_failure_in(mine, "/r/tests/test_codemind_x_1.py")
+    assert not only_failure_in(mine + "\nFAILED tests/test_mod.py::test_g", "test_codemind_x_1.py")
+    assert not only_failure_in("", "test_codemind_x_1.py")

@@ -434,6 +434,43 @@ CURRENT CODE:
 Respond with ONLY the complete test module source. No markdown fences. No explanation.
 Start with the first line of the file (an import)."""
 
+    @staticmethod
+    def build_test_recheck_prompt(module: str, issue_description: str, file_content: str,
+                                  fix: str, test_source: str, report: str) -> str:
+        """r5z1: the same fix came twice and only the test written for it
+        fails: is the fix wrong, or the test? Her planted-bug trial
+        (2026-12-14) threw a correct fix away three times on a test that
+        faked the half-life in the wrong module and worked out 0.5 wrongly."""
+        return f"""You are CodeMind, GAIA's code self-improvement layer. A fix for the bug below passes all the module's own \
+tests, but fails the new test that was written from the bug's description. One of the two is wrong. Find out which.
+
+Work through the test by hand: what does each line do, does anything it replaces reach the code being tested, and \
+what does the bug's description say the result should be for exactly these inputs?
+
+- If the test is right and the fix is wrong, respond: TEST_OK
+- If the test is wrong, respond with the complete corrected test module. It must import {module}, fail on the code \
+before the fix, and assert only what the bug's description says. Never weaken it just to make the fix pass.
+
+BUG: {issue_description}
+
+CODE BEFORE THE FIX:
+```python
+{file_content}
+```
+
+THE FIX:
+{fix}
+
+THE NEW TEST:
+```python
+{test_source}
+```
+
+WHAT IT SAID WITH THE FIX IN PLACE:
+{report}
+
+Respond with ONLY TEST_OK or the test module source. No explanation."""
+
     # ── Capability-Skill Prompt Construction (9ar0) ─────────────────────
 
     @staticmethod

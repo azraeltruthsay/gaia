@@ -18,6 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -1673,11 +1674,21 @@ class SleepTaskScheduler:
                                 if rounds is not None:
                                     rounds.failed("tests still fail", str(tested.get("summary")),
                                                   str(tested.get("output", "")))
+                                    from gaia_common.utils.codemind_rounds import only_failure_in
+                                    if extra_test_path and only_failure_in(
+                                            str(tested.get("output", "")), str(extra_test_path)):
+                                        rounds.recheck_test = partial(
+                                            self._codemind_recheck_test, engine, file_path, issue,
+                                            prompt_content, extra_test_path, rounds,
+                                            str(tested.get("output", "")), codemind_cfg["rounds"])
                                 if attempt + 1 >= attempts:
                                     engine.transition(CodeMindState.IDLE)
                                 continue
                             logger.info("CodeMind: tests passed for %s: %s", file_path, tested.get("summary"))
-                            _cycle_tested.append(f"{os.path.basename(file_path)}: {tested.get('summary')}")
+                            _cycle_tested.append(
+                                f"{os.path.basename(file_path)}: {tested.get('summary')}"
+                                + (" (its regression test was corrected after the fix was written: check the test too)"
+                                   if rounds is not None and rounds.test_rewritten else ""))
 
                         # ── a0aw.3: replay the offending turn on the candidate —
                         # the module's tests prove the function behaves; this
@@ -1940,6 +1951,7 @@ class SleepTaskScheduler:
         or a test that doesn't reproduce the bug all return None and change
         nothing — VERIFY then runs exactly what it runs today."""
         from gaia_common.utils import codemind_regression, codemind_tests
+        from gaia_common.utils.codemind_rounds import TEST_CLOSE_LINE
 
         repo_root = Path(os.environ.get("GAIA_REPO_ROOT", str(codemind_tests.REPO_ROOT)))
         located = codemind_tests.locate(file_path, repo_root=repo_root)
@@ -1947,10 +1959,13 @@ class SleepTaskScheduler:
             return None
         service, root, module = located
 
-        response = self._codemind_propose(engine.build_regression_test_prompt(
+        prompt = engine.build_regression_test_prompt(
             file_path=file_path, module=module, issue_description=issue,
-            file_content=prompt_content, patch_summary=diff_summary,
-        ))
+            file_content=prompt_content, patch_summary=diff_summary)
+        # r5z1: a wrong test blocks every right fix, so she thinks about it too
+        rc = self.config.constants.get("CODEMIND", {}).get("rounds")
+        response = (self._codemind_think(prompt, 0.6, rc, TEST_CLOSE_LINE) if rc
+                    else self._codemind_propose(prompt))
         if not response or response.strip().startswith("NO_TEST"):
             return None
         response = codemind_regression.extract_test_code(response)   # bqzt: a fence lost the test
@@ -2241,6 +2256,42 @@ class SleepTaskScheduler:
             logger.debug("CodeMind: attempt not kept", exc_info=True)
             return ""
 
+    def _codemind_recheck_test(self, engine, file_path: str, issue: str, shown: str, test_path: Path,
+                               rounds, report: str, rc: dict) -> bool:
+        """She sent the same fix again after it failed only on her own test:
+        ask whether the test is wrong (r5z1). True when it was and a corrected
+        one that still fails on the original is in its place; the fix is then
+        tested again. Anything else leaves the old test as it was."""
+        from gaia_common.utils import codemind_regression, codemind_tests
+        from gaia_common.utils.codemind_rounds import TEST_CLOSE_LINE, failure_lines
+        located = codemind_tests.locate(
+            file_path, repo_root=Path(os.environ.get("GAIA_REPO_ROOT", str(codemind_tests.REPO_ROOT))))
+        if located is None:
+            return False
+        service, root, module = located
+        old = test_path.read_text(encoding="utf-8")
+        answer = self._codemind_think(engine.build_test_recheck_prompt(
+            module, issue, shown, rounds.answer, old, failure_lines(report)), 0.6, rc, TEST_CLOSE_LINE)
+        if not answer or answer.strip().startswith("TEST_OK"):
+            logger.info("CodeMind: her regression test for %s stands", file_path)
+            return False
+        new = codemind_regression.extract_test_code(answer)
+        ok, why = codemind_regression.validate_test_code(new, module)
+        if ok and new.strip() != old.strip():
+            test_path.write_text(new + "\n", encoding="utf-8")
+            result = codemind_tests.run_tests(service, [str(test_path.relative_to(root))])   # the original is on disk
+            ok, why = codemind_regression.reproduces(str(result.get("summary", "")))
+            if ok:
+                logger.info("CodeMind: her regression test for %s was wrong; corrected, and it still fails "
+                            "on the original (%s)", file_path, why)
+                rounds.has_test(new, str(result.get("output", "")))
+                rounds.test_rewritten = True
+                return True
+            test_path.write_text(old, encoding="utf-8")
+        logger.info("CodeMind: the corrected test for %s wasn't usable (%s); the old one stays", file_path,
+                    why if not ok else "it is the same")
+        return False
+
     def _codemind_undo_unproven(self) -> None:
         """Put back every file whose patch hasn't passed its checks, and remove
         its regression test. Until 2026-12-14 a wake between applying a patch
@@ -2282,7 +2333,7 @@ class SleepTaskScheduler:
                 file_path=file_path, issue_description=text, file_content=code, patch_mode=True),
             fuzzy=bool(rc.get("fuzzy_patch", True)), build_on=bool(rc.get("build_on", True)))
 
-    def _codemind_think(self, prompt: str, temperature: float, rc: dict) -> str | None:
+    def _codemind_think(self, prompt: str, temperature: float, rc: dict, close: str = "") -> str | None:
         """Prime's answer after thinking first, the way she practises. Streamed:
         a wake is seen within a chunk, and the engine's proxy gives up on a
         silent answer after 300 s. None when Prime can't answer (the detection
@@ -2300,7 +2351,7 @@ class SleepTaskScheduler:
                         messages=[{"role": "user", "content": prompt}], max_tokens=budget + room,
                         temperature=temperature, top_p=0.9, stream=True,  # 0.9: the engine's own, as practised
                         chat_template_kwargs={"enable_thinking": True, "native_thinking": True,
-                                              "thinking_budget": budget, "thinking_close_text": CLOSE_LINE})
+                                              "thinking_budget": budget, "thinking_close_text": close or CLOSE_LINE})
                     text, held = [], True
                     with no_wake():
                         chunks = (model.create_chat_completion_with_adapter(adapter_name=adapter, **kwargs)

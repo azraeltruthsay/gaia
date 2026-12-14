@@ -17,6 +17,16 @@ from typing import Callable, List, Optional, Sequence
 CLOSE_LINE = "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:"
 
 
+TEST_CLOSE_LINE = "That's my thinking time. Now the complete test module, as Python only:"
+TESTS_RIGHT = "The tests are correct; fix the code, not the tests."
+
+
+def only_failure_in(report: str, test_file: str) -> bool:
+    """Whether every failing test of a pytest report is in this file."""
+    failed = re.findall(r"^(?:FAILED|ERROR) (\S+?)(?:::|\s|$)", report or "", re.M)
+    return bool(failed) and all(f.rsplit("/", 1)[-1] == test_file.rsplit("/", 1)[-1] for f in failed)
+
+
 def failure_lines(out: str) -> str:
     """The lines of a pytest report that say what went wrong."""
     keep = [ln for ln in (out or "").splitlines()
@@ -71,7 +81,7 @@ def _result(outcome: str, why: str) -> str:
     return f"It applied, but the test still fails:\n{why}"
 
 
-def retry_prompt(prompt: str, history: list, same_as: int = 0) -> str:
+def retry_prompt(prompt: str, history: list, same_as: int = 0, tests: str = TESTS_RIGHT) -> str:
     """The next try, as one fresh prompt: the task with the code as before, her
     earlier tries (the last in full, older ones in a line) and the rules again.
     One prompt, not a growing conversation: by round 3 of a conversation she
@@ -91,7 +101,7 @@ def retry_prompt(prompt: str, history: list, same_as: int = 0) -> str:
             + f"{_result(outcome, why or '')}\n\n"
             "The code above is unchanged: no earlier patch was kept. Write a different fix.\n"
             "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n"
-            "- The tests are correct; fix the code, not the tests.\n"
+            f"- {tests}\n"
             "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation.")
 
 
@@ -111,9 +121,15 @@ class FixRounds:
         self.history: list = []
         self.seen: dict = {}
         self.round = 0
+        # Set by the caller when a try failed only on the test she wrote
+        # herself: asked when she then sends the same fix again. True means
+        # that test was wrong and has been replaced, so the fix deserves
+        # another run (r5z1).
+        self.recheck_test: Optional[Callable[[], bool]] = None
         self.answer, self.outcome, self.why = "", "", ""
         self.patched: Optional[str] = None
         self.repeats: List[int] = []
+        self.test_rewritten = False
         self.built_on: List[int] = []
 
     def has_test(self, source: str, failure: str) -> None:
@@ -131,6 +147,12 @@ class FixRounds:
         if self.test_src:
             text += f"\n\nThe failing test:\n{self.test_src}"
         return self.make_prompt(text, self.show(self.base) or "")
+
+    def _tests(self) -> str:
+        if not self.test_src:
+            return TESTS_RIGHT
+        return ("The module's own tests are correct. The new test shown above was written from the "
+                "problem's description, before any fix.")
 
     def _read(self, answer: str) -> None:
         from gaia_common.utils.codemind_patch import apply_patch, parse_patch_blocks
@@ -150,7 +172,7 @@ class FixRounds:
         self.round += 1
         temp = self.temps[min(self.round, len(self.temps)) - 1]
         prompt = self._prompt()
-        answer = ask(retry_prompt(prompt, self.history) if self.history else prompt, temp)
+        answer = ask(retry_prompt(prompt, self.history, tests=self._tests()) if self.history else prompt, temp)
         if answer is None:
             self.outcome, self.why, self.patched = "no mind", "no mind could answer", None
             return None
@@ -158,8 +180,11 @@ class FixRounds:
         same = self.seen.get(change_key(self.answer, self.patched)) if self.outcome != "declined" else None
         if same:
             self.repeats.append(self.round)
+            recheck, self.recheck_test = self.recheck_test, None
+            if recheck is not None and self.patched is not None and recheck():
+                return self.patched
             _, outcome, why = self.history[same - 1]
-            answer = ask(retry_prompt(prompt, [*self.history, (self.answer, outcome, why)], same_as=same), temp)
+            answer = ask(retry_prompt(prompt, [*self.history, (self.answer, outcome, why)], same_as=same, tests=self._tests()), temp)
             if answer is not None:
                 self._read(answer)
         if self.patched is None and self.outcome == "patch didn't apply":
@@ -176,6 +201,7 @@ class FixRounds:
         from it (what is proposed is still checked against the original)."""
         now = failure_lines(report)
         self.outcome, self.why = outcome, (now or why)[:800]
+        self.recheck_test = None
         if (self.build_on and self.patched is not None and now and self.base_failure
                 and self.show(self.patched) and made_progress(self.base_failure, now)):
             self.done.append(first_error(self.base_failure))
