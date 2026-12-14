@@ -130,3 +130,40 @@ def test_a_task_must_be_whole(bp):
         bp.parse_task(WRITE.replace("=== hidden", "=== visible"))
     with pytest.raises(ValueError, match="start and keep"):
         bp.parse_task(CHANGE.replace("=== keep", "=== hidden"))
+
+
+@pytest.fixture
+def pool(tmp_path):
+    for level in (1, 2):
+        (tmp_path / "tasks" / f"level{level}").mkdir(parents=True)
+        for n in range(9):
+            (tmp_path / "tasks" / f"level{level}" / f"t{level}{n}.task").write_text(WRITE)
+    return tmp_path
+
+
+def test_a_draw_is_apart_per_level_and_repeatable(bp, pool):
+    d = bp.draw(pool, "v1", exam=3, practice=4, seed=7)
+    assert not set(d["exam"]) & set(d["practice"])
+    for level in "12":
+        assert sum(i[1] == level for i in d["exam"]) == 3 and sum(i[1] == level for i in d["practice"]) == 4
+    again = bp.draw(pool, "v2", exam=3, practice=4, seed=7)
+    assert again["exam"] == d["exam"] and bp.load_draws(pool)["v1"] == d
+    with pytest.raises(ValueError, match="already"):
+        bp.draw(pool, "v1")
+
+
+def test_no_exam_on_what_was_practised(bp, pool):
+    for seed in range(20):
+        a = bp.draw(pool, f"a{seed}", exam=3, practice=3, seed=seed)
+        b = bp.draw(pool, f"b{seed}", start=f"a{seed}", exam=3, practice=2, seed=seed + 50)
+        assert not set(b["exam"]) & (set(a["practice"]) | set(b["practice"]))
+    assert bp.practised(bp.load_draws(pool), "b0") >= set(bp.load_draws(pool)["a0"]["practice"])
+
+
+def test_a_used_up_pool_is_refused_not_reused(bp, pool):
+    bp.draw(pool, "a", exam=2, practice=7, seed=1)
+    with pytest.raises(ValueError, match="never practised"):
+        bp.draw(pool, "b", start="a", exam=3, practice=1)
+    with pytest.raises(ValueError, match="no draw"):
+        bp.draw(pool, "c", start="unknown")
+    assert bp.draw(pool, "d", exam=3, practice=1)["start"] == "untrained"

@@ -28,6 +28,14 @@ is her own answers that passed.
     --entrypoint python localhost:5000/gaia-core:local \\
     /repo/scripts/build_practice.py run --work /work --think --rounds 3
 
+For a training run, `draw` picks its exam and its practice from the pool at
+random and records them. Weights are never examined on a task they were
+trained on, nor one the weights they came from were (a high score there could
+be memory). The same exam is run before and after the training:
+
+  build_practice.py draw --work DIR --weights v1 [--start untrained]
+  build_practice.py run --work DIR --draw v1 --part exam --think
+
 A task file, DIR/tasks/level<N>/<id>.task, is sections, each opened by a line
 "=== <name>": title, file, spec, visible, hidden, solution, and for level 3
 start (the code as it is) and keep (tests of what it already does, which pass
@@ -39,6 +47,7 @@ import argparse
 import ast
 import json
 import os
+import random
 import re
 import resource
 import subprocess
@@ -265,6 +274,58 @@ def summary(rows: list) -> str:
     return "\n".join(out)
 
 
+# ── exam and practice ─────────────────────────────────────────────────────
+UNTRAINED = "untrained"
+
+
+def load_draws(work: Path) -> dict:
+    """weights name -> the draw they are trained with."""
+    path = work / "draws.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return {d["weights"]: d for d in map(json.loads, filter(None, lines))}
+
+
+def practised(draws: dict, weights: str) -> set:
+    """Every task these weights, or any they came from, practised."""
+    seen: set = set()
+    while weights != UNTRAINED:
+        if weights not in draws:
+            raise ValueError(f"no draw recorded for weights {weights!r}")
+        seen.update(draws[weights]["practice"])
+        weights = draws[weights]["start"]
+    return seen
+
+
+def draw(work: Path, weights: str, start: str = UNTRAINED, exam: int = 10, practice: int = 10,
+         seed: int | None = None) -> dict:
+    """Pick `exam` and `practice` tasks per level for training `weights` from
+    `start`, at random, and record it."""
+    draws = load_draws(work)
+    if weights == UNTRAINED or weights in draws:
+        raise ValueError(f"weights {weights!r} already have a draw")
+    seen = practised(draws, start)
+    seed = random.SystemRandom().randrange(10 ** 9) if seed is None else seed
+    rng = random.Random(seed)
+    out: dict = {"weights": weights, "start": start, "seed": seed, "exam": [], "practice": []}
+    levels: dict = {}
+    for t in load_tasks(work):
+        levels.setdefault(t["level"], []).append(t["id"])
+    for level, ids in sorted(levels.items()):
+        fresh = [i for i in ids if i not in seen]
+        if len(fresh) < exam:
+            raise ValueError(f"level {level}: only {len(fresh)} tasks that {start} never practised; "
+                             f"start from {UNTRAINED} or add tasks")
+        examined = rng.sample(fresh, exam)
+        rest = [i for i in ids if i not in examined]
+        if len(rest) < practice:
+            raise ValueError(f"level {level}: only {len(rest)} tasks left to practise")
+        out["exam"] += sorted(examined)
+        out["practice"] += sorted(rng.sample(rest, practice))
+    with open(work / "draws.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(out) + "\n")
+    return out
+
+
 def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool) -> None:
     import self_repair_practice as practice
     tasks = load_tasks(work, levels, only)
@@ -313,21 +374,38 @@ def check(work: Path, levels: list, only: list) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("draw")
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--weights", required=True, help="name for the weights this run will train")
+    p.add_argument("--start", default=UNTRAINED, help="the weights the training starts from")
+    p.add_argument("--exam", type=int, default=10, help="tasks per level")
+    p.add_argument("--practice", type=int, default=10, help="tasks per level")
+    p.add_argument("--seed", type=int)
     for name in ("check", "run"):
         p = sub.add_parser(name)
         p.add_argument("--work", type=Path, required=True)
         p.add_argument("--levels", default="", help="e.g. 1,2 (default: all)")
         p.add_argument("--only", default="", help="task ids, comma-separated")
         if name == "run":
+            p.add_argument("--draw", help="only the tasks drawn for these weights")
+            p.add_argument("--part", choices=("exam", "practice"), default="exam")
             p.add_argument("--mind", choices=("prime", "core"), default="prime")
             p.add_argument("--rounds", type=int, default=3)
             p.add_argument("--temps", default="0.6,0.6,0.7", help="temperature per round (last repeats)")
             p.add_argument("--think", action="store_true", help="Prime thinks before answering")
     a = ap.parse_args()
+    if a.cmd == "draw":
+        d = draw(a.work, a.weights, a.start, a.exam, a.practice, a.seed)
+        print(f"{d['weights']} from {d['start']}, seed {d['seed']}\nexam: {', '.join(d['exam'])}\n"
+              f"practice: {', '.join(d['practice'])}")
+        return 0
     levels = [int(x) for x in a.levels.split(",") if x]
     only = [x for x in a.only.split(",") if x]
     if a.cmd == "check":
         return check(a.work, levels, only)
+    if a.draw:
+        drawn = load_draws(a.work)[a.draw][a.part]
+        only = [i for i in drawn if not only or i in only]
     run(a.work, a.mind, levels, only, a.rounds, [float(t) for t in a.temps.split(",")], a.think)
     return 0
 
