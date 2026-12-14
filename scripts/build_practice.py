@@ -36,6 +36,9 @@ be memory). The same exam is run before and after the training:
   build_practice.py draw --work DIR --weights v1 [--start untrained]
   build_practice.py run --work DIR --draw v1 --part exam --think
 
+`near --work DIR RESULTS...` shows how close a run's saved answers came: the
+share of each task's tests they pass.
+
 A task file, DIR/tasks/level<N>/<id>.task, is sections, each opened by a line
 "=== <name>": title, file, spec, visible, hidden, solution, and for level 3
 start (the code as it is) and keep (tests of what it already does, which pass
@@ -204,6 +207,10 @@ def read_patch_answer(answer: str, start: str) -> tuple:
     return (code, "") if code is not None else (None, why)
 
 
+def attempt_code(task: dict, answer: str) -> str | None:
+    return (read_patch_answer(answer, task["start"]) if task.get("start") else read_file_answer(answer))[0]
+
+
 def attempt(task: dict, answer: str) -> tuple:
     """(outcome, why, code). Outcomes: built, no usable code, breaks what
     worked, visible tests fail, hidden tests fail."""
@@ -272,6 +279,38 @@ def summary(rows: list) -> str:
         out.append(f"level {level}: built {len(built)} of {len(mine)} ({first} on the first try)"
                    + ("; " + ", ".join(f"{k} {v}" for k, v in sorted(rest.items())) if rest else ""))
     return "\n".join(out)
+
+
+def tests_passed(task: dict, code: str | None) -> int:
+    """How many of a task's visible and hidden tests this code passes; 0 when
+    it breaks what worked."""
+    if code is None or (task.get("keep") and not run_tests(task, code, ("keep",))[0]):
+        return 0
+    n = 0
+    for name in ("visible", "hidden"):   # apart: one that can't be imported doesn't hide the other
+        said = re.findall(r"^(?:.*, )?(\d+) passed\b.* in ", run_tests(task, code, (name,))[1], re.M)
+        n += int(said[-1]) if said else 0
+    return n
+
+
+def near(work: Path, files: list) -> dict:
+    """How close saved answers came: per task, the share of its tests her last
+    try passes. Built or not says nothing about progress while most fail; this
+    does. Costs no mind's time. A feature task also shows what the untouched
+    code passes."""
+    tasks, shares = {t["id"]: t for t in load_tasks(work)}, {}
+    for f in files:
+        for row in map(json.loads, filter(None, Path(f).read_text(encoding="utf-8").splitlines())):
+            task = tasks[row["id"]]
+            total = tests_passed(task, task["solution"])
+            got = [tests_passed(task, attempt_code(task, t["answer"])) for t in row["tries"]]
+            shares.setdefault(task["level"], []).append(got[-1] / total)
+            print(f"L{task['level']} {task['id']}: {' -> '.join(map(str, got))} of {total}"
+                  + (f" (untouched: {tests_passed(task, task['start'])})" if task.get("start") else "")
+                  + (" built" if row["outcome"] == "built" else ""), flush=True)
+    for level, got in sorted(shares.items()):
+        print(f"level {level}: {sum(got) / len(got):.0%} of the tests passed on average, {len(got)} tasks")
+    return shares
 
 
 # ── exam and practice ─────────────────────────────────────────────────────
@@ -381,6 +420,9 @@ def main() -> int:
     p.add_argument("--exam", type=int, default=10, help="tasks per level")
     p.add_argument("--practice", type=int, default=10, help="tasks per level")
     p.add_argument("--seed", type=int)
+    p = sub.add_parser("near")
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("results", type=Path, nargs="+", help="results files of a run")
     for name in ("check", "run"):
         p = sub.add_parser(name)
         p.add_argument("--work", type=Path, required=True)
@@ -398,6 +440,9 @@ def main() -> int:
         d = draw(a.work, a.weights, a.start, a.exam, a.practice, a.seed)
         print(f"{d['weights']} from {d['start']}, seed {d['seed']}\nexam: {', '.join(d['exam'])}\n"
               f"practice: {', '.join(d['practice'])}")
+        return 0
+    if a.cmd == "near":
+        near(a.work, a.results)
         return 0
     levels = [int(x) for x in a.levels.split(",") if x]
     only = [x for x in a.only.split(",") if x]

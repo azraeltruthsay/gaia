@@ -1,5 +1,6 @@
 """The build practice scorer (nr5h), with made-up answers in place of hers."""
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -123,6 +124,19 @@ def test_her_code_gets_no_network(bp):
 def test_an_endless_loop_is_stopped(bp, monkeypatch):
     monkeypatch.setattr(bp, "TEST_TIMEOUT", 4)
     assert bp.attempt(bp.parse_task(WRITE), block("while True:\n    pass"))[0] == "visible tests fail"
+
+
+def test_how_close_an_answer_came(bp, tmp_path, capsys):
+    for text, tid, answers in ((WRITE, "w", ["def add(a, b):\n    return 0", "def add(a, b):\n    return a + b"]),
+                               (CHANGE, "c", ["def add(a, b, c):\n    return a + b + c"])):
+        level = tmp_path / "tasks" / f"level{1 if tid == 'w' else 3}"
+        level.mkdir(parents=True)
+        (level / f"{tid}.task").write_text(text)
+        said = [patch("def add(a, b):\n    return a + b", a) if tid == "c" else block(a) for a in answers]
+        with open(tmp_path / "r.jsonl", "a") as fh:
+            fh.write(json.dumps({"id": tid, "outcome": "x", "tries": [{"answer": a} for a in said]}) + "\n")
+    assert bp.near(tmp_path, [tmp_path / "r.jsonl"]) == {1: [0.5], 3: [0.0]}   # breaking what worked counts nothing
+    assert "L1 w: 0 -> 1 of 2" in capsys.readouterr().out
 
 
 def test_a_task_must_be_whole(bp):
