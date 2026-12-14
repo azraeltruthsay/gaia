@@ -91,6 +91,9 @@ def test_azrael_is_described_when_spoken_of_by_someone_else(tmp_path):
     assert creator_line("discord_dm_596925786208993283", "hi", reg) == ""     # Azrael speaking
     assert creator_line("web_7523de87", "Azrael says hi", reg) == ""          # the mention line has it
     assert creator_line("web_7523de87", "hi", PeopleRegistry(tmp_path / "empty")) == ""
+    # pkrl: a dashboard or drill session's id names no account; the transport does
+    assert creator_line("simon-x", "hi", reg, teller={"id": "", "operator": True}) == ""
+    assert "is not the one speaking now" in creator_line("simon-x", "hi", reg, teller={"id": "discord:222", "operator": False})
 
 
 
