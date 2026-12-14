@@ -18,7 +18,7 @@ from gaia_core.config import Config
 from gaia_common.utils.tokenizer import count_tokens
 from gaia_common.utils.packet_templates import render_gaia_packet_template
 from gaia_common.utils.world_state import format_world_state_snapshot
-from gaia_common.utils.tool_call_parser import tool_answer_messages, tool_result_text
+from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages, tool_result_text
 
 from gaia_core.utils import gaia_rescue_helper
 
@@ -303,7 +303,7 @@ TOOL_FREE_INTENTS = frozenset({"greeting", "farewell", "gratitude", "smalltalk",
 
 # "with them": "this person" was repeated back to the person ("I don't have
 # any prior conversations with this person").
-CONVERSATION_RECALL_LABEL = "Searching your record of earlier conversations"
+CONVERSATION_RECALL_LABEL = "your record of earlier conversations"
 # 8wom.7: the primer's sections for a question about her own past.
 HISTORY_HEADER = ("[Your recorded history for this, as Azrael wrote it from the journals. "
                   "This is everything on record about it; anything not here isn't part of your history:]")
@@ -606,7 +606,7 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
         if _others:
             line = f"{line} {_others}".strip()
         if line:   # a person's session, not her own loops (i4vn)
-            line = f"{line} {creator_line(_sid, _asked, author_id=_author)}".strip()
+            line = f"{line} {creator_line(_sid, _asked, author_id=_author, teller=locals().get('_teller'))}".strip()
         # Last in the system prompt: mid-prompt, with her own failed palace
         # attempt in the history after it, she called palace(store) again (2026-11-12).
         _post = post_line(_asked).strip()
@@ -1555,7 +1555,13 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             # like a tool that already ran. As a grounding block ahead of the
             # full prompt, Core used the recalled exchange ~half the time and
             # once invented a name; result-first is what gjuh.7 measured best.
-            _routed_answer = (CONVERSATION_RECALL_LABEL, _recall_text)
+            # pkrl: as a document she has read, not a tool's result. In the
+            # tool shape Prime often said she'd go and check, and stopped:
+            # "What did we talk about on December 9th?" was answered from the
+            # record 25/40 times against 35/40 in this shape (2026-12-14).
+            logger.info("PromptBuilder: answering from the conversation record (document shape)")
+            return document_answer_messages(
+                getattr(packet.content, 'original_prompt', '') or '', CONVERSATION_RECALL_LABEL, _recall_text)
     if _routed_answer:
         logger.info("PromptBuilder: answering from routed %s result (tool-answer shape)", _routed_answer[0])
         return tool_answer_messages(

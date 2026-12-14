@@ -148,13 +148,15 @@ def _prompt(value):
     return build_from_packet(pkt)
 
 
-def test_recalled_exchanges_are_answered_result_first():
+def test_recalled_exchanges_are_answered_as_a_document_she_read():
     msgs = _prompt({"conversation": True, "source": "knowledge_router:conversation", "results": [
         {"title": "earlier conversation", "snippet": 'On 2026-10-20, they said: "palace wings?" — and you replied: "Six."',
          "url": "", "conversation": True, "retrieved_at": "2026-10-20T10:00:00"}]})
     assert [m["role"] for m in msgs] == ["system", "user"]
     user = msgs[1]["content"]
-    assert user.startswith("Searching your record of earlier conversations returned")
+    # pkrl: in the tool-answer shape Prime said she'd check, and stopped
+    assert user.startswith("You just read your record of earlier conversations.\n\n<document>")
+    assert "What you did: you called" not in user
     assert "said in another conversation" not in user
     assert '- On 2026-10-20, they said: "palace wings?"' in user
     assert "regarding the memory palace" in user

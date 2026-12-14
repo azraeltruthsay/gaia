@@ -476,16 +476,20 @@ def person_for_teller(teller_id: str, registry: Optional["PeopleRegistry"] = Non
 
 
 def creator_line(session_id: str = "", text: str = "", registry: Optional[PeopleRegistry] = None,
-                 author_id: str = "") -> str:
+                 author_id: str = "", teller: Optional[Dict] = None) -> str:
     """Azrael's pronouns, or that there are none on file, when Azrael is neither
     the speaker nor named in the message: the system prompt names Azrael as
-    her creator every turn, and she guessed "He's also friends with Andy" (i4vn)."""
+    her creator every turn, and she guessed "He's also friends with Andy" (i4vn).
+    teller: who the transport says is speaking, as in speaker_line. Without it
+    a dashboard or drill session was told "You are speaking with Azrael" and
+    then "Azrael is not the one speaking now" (pkrl)."""
     try:
         registry = registry or PeopleRegistry()
         found = registry.find_by_name(CREATOR)
         # In a channel the session isn't anyone: the message's author is.
         speaker = (person_for_discord(author_id, registry) if author_id
-                   else registry.for_session(session_id) if session_id else None)
+                   else (registry.for_session(session_id) if session_id else None)
+                   or person_for_speaker(teller, registry))
     except OSError:
         return ""
     if len(found) != 1 or (speaker or {}).get("id") == found[0].get("id") or re.search(rf"\b{CREATOR}\b", text or ""):
