@@ -181,3 +181,13 @@ def test_a_used_up_pool_is_refused_not_reused(bp, pool):
     with pytest.raises(ValueError, match="no draw"):
         bp.draw(pool, "c", start="unknown")
     assert bp.draw(pool, "d", exam=3, practice=1)["start"] == "untrained"
+
+
+def test_a_stream_that_breaks_is_not_her_answer():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import self_repair_practice as practice
+    part = [b'data: {"choices": [{"delta": {"reasoning_content": "hm"}}]}',
+            b'data: {"choices": [{"delta": {"content": "def f("}}]}']
+    assert practice._read_stream(part + [b"data: [DONE]"])["choices"][0]["message"]["content"] == "hm</think>def f("
+    with pytest.raises(ConnectionError, match="ended early"):
+        practice._read_stream(part)

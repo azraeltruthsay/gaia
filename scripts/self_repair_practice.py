@@ -226,13 +226,14 @@ def _read_stream(resp) -> dict:
     """An OpenAI-style event stream, gathered into the shape of a whole reply.
     Thinking that arrives as reasoning_content is put back in front of the
     answer, closed with </think>, the way the whole reply carries it."""
-    thought, answer = [], []
+    thought, answer, done = [], [], False
     for raw in resp:
         line = raw.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
             continue
         chunk = line[5:].strip()
         if chunk == "[DONE]":
+            done = True
             break
         try:
             delta = (json.loads(chunk).get("choices") or [{}])[0].get("delta") or {}
@@ -240,6 +241,11 @@ def _read_stream(resp) -> dict:
             continue
         thought.append(delta.get("reasoning_content") or "")
         answer.append(delta.get("content") or "")
+    if not done:
+        # The engine always ends with [DONE]: without it the connection broke
+        # (2026-12-14: three answers of 0-900 characters, cut mid-line, were
+        # scored as hers). Not her answer, so not scored.
+        raise ConnectionError(f"the stream ended early, after {len(''.join(thought + answer))} characters")
     text = "".join(answer)
     if "".join(thought):
         text = "".join(thought) + "</think>" + text
