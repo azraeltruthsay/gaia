@@ -112,3 +112,63 @@ def write_test(root: Path, content: str, filename: str) -> Path:
     path = tests_dir / filename
     path.write_text(content if content.endswith("\n") else content + "\n", encoding="utf-8")
     return path
+
+
+def imported_definitions(source: str, repo_root: Path, limit: int = 3000) -> str:
+    """The code a module imports from the rest of the code base, as defined
+    there: each name imported from gaia_common or gaia_core, and the
+    module-level names those use (two steps). Empty when there is none.
+
+    Her planted-bug test (2026-12-14) used a made-up fact type and a half-life
+    of its own, because the prompt showed recency.py but not what
+    halflife_seconds() does with an unknown type; it failed a correct fix three
+    times, and she judged it right twice when asked."""
+    try:
+        tree = ast.parse(source or "")
+    except SyntaxError:
+        return ""
+    wanted: dict = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in (
+                "gaia_common", "gaia_core"):
+            wanted.setdefault(node.module, []).extend(a.name for a in node.names if a.name != "*")
+    parts, used = [], 0
+    for module, names in wanted.items():
+        service = "gaia-common" if module.startswith("gaia_common") else "gaia-core"
+        base = Path(repo_root) / "candidates" / service / Path(*module.split("."))
+        path = next((p for p in (base.with_suffix(".py"), base / "__init__.py") if p.is_file()), None)
+        if path is None:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            body = ast.parse(text).body
+        except SyntaxError:
+            continue
+        defined = {}
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defined[node.name] = node
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    if isinstance(t, ast.Name):
+                        defined[t.id] = node
+        keep, step = {n for n in names if n in defined}, set(names) & set(defined)
+        for _ in range(2):
+            step = {x.id for n in step for x in ast.walk(defined[n])
+                    if isinstance(x, ast.Name) and x.id in defined} - keep
+            keep |= step
+        nodes = sorted({id(defined[n]): defined[n] for n in keep}.values(), key=lambda n: n.lineno)
+        chunk = [f"# {module}"]
+        for node in nodes:
+            seg = ast.get_source_segment(text, node) or ""
+            if len(seg) > 1500:
+                seg = seg[:1500].rstrip() + "\n    ..."
+            chunk.append(seg)
+        piece = "\n".join(chunk) + "\n"
+        if used + len(piece) > limit:
+            piece = piece[: max(0, limit - used)].rstrip() + "\n..."
+        parts.append(piece)
+        used += len(piece)
+        if used >= limit:
+            break
+    return "\n".join(parts).strip()

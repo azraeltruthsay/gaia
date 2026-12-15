@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from typing import Any, Dict, Generator, List, Optional
 
 from gaia_core.models.turn_context import turn_ids
@@ -608,6 +608,21 @@ class VLLMRemoteModel:
         Dict[str, Any] would have hidden that real possibility rather
         than fixing it (o9dh/saq3).
         """
+        if kwargs.get("stream"):
+            # A generator's body runs after this returns, so the adapter must
+            # go on when reading starts and off when it ends. Until 2026-12-14
+            # it was put back before the first token.
+            return self._stream_with_adapter(adapter_name, messages, kwargs)
+        with self._adapter_on(adapter_name):
+            return self.create_chat_completion(messages=messages, **kwargs)
+
+    def _stream_with_adapter(self, adapter_name, messages, kwargs):
+        with self._adapter_on(adapter_name), \
+                closing(self.create_chat_completion(messages=messages, **kwargs)) as chunks:
+            yield from chunks
+
+    @contextmanager
+    def _adapter_on(self, adapter_name: str):
         prev = self._active_adapter
         # The engine's adapter is one setting every client shares: what was
         # active there is what gets put back, not what this client last set.
@@ -621,7 +636,7 @@ class VLLMRemoteModel:
                     self._loaded_adapters_remote.add(prev)
         try:
             self.set_active_adapter(adapter_name)
-            return self.create_chat_completion(messages=messages, **kwargs)
+            yield
         finally:
             # Restore previous adapter state. For gaia-managed engine this
             # means re-issuing /adapter/set; for vLLM it's just a name swap.
@@ -631,6 +646,11 @@ class VLLMRemoteModel:
                     self.set_active_adapter(prev)
             else:
                 self._active_adapter = prev
+
+    def adapter_held(self, adapter_name: str) -> bool:
+        """Whether the engine has this adapter on now. True when it can't say."""
+        active = self._engine_active_adapter() if self._detect_engine_kind() == "gaia" else self._active_adapter
+        return active is _UNKNOWN or active == adapter_name
 
     # ── KV Cache Slot API ──────────────────────────────────────────────────
 

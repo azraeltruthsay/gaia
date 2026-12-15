@@ -25,6 +25,12 @@ logger = logging.getLogger("GAIA.CodeMind")
 
 # ── State Machine ────────────────────────────────────────────────────────
 
+
+def _uses_block(uses: str) -> str:
+    """What the code imports from the rest of the code base, as defined there."""
+    return (f"\n\nWHAT IT IMPORTS FROM THE REST OF THE CODE (as defined there):\n```python\n{uses}\n```"
+            if uses else "")
+
 class CodeMindState(str, Enum):
     IDLE = "IDLE"
     DETECT = "DETECT"
@@ -201,7 +207,8 @@ class CodeMindEngine:
         CodeMindState.DETECT: {CodeMindState.ANALYZE, CodeMindState.IDLE},
         CodeMindState.ANALYZE: {CodeMindState.PROPOSE, CodeMindState.IDLE},
         CodeMindState.PROPOSE: {CodeMindState.VALIDATE, CodeMindState.IDLE},
-        CodeMindState.VALIDATE: {CodeMindState.APPLY, CodeMindState.IDLE},
+        # a0aw.14: a rejected try goes back to PROPOSE with the reason
+        CodeMindState.VALIDATE: {CodeMindState.APPLY, CodeMindState.PROPOSE, CodeMindState.IDLE},
         CodeMindState.APPLY: {CodeMindState.VERIFY, CodeMindState.IDLE},
         # a0aw.2: failed tests send the fix back to PROPOSE
         CodeMindState.VERIFY: {CodeMindState.PROMOTE, CodeMindState.PROPOSE, CodeMindState.IDLE},
@@ -385,6 +392,7 @@ Start with the first line of the file."""
         issue_description: str,
         file_content: str,
         patch_summary: str = "",
+        uses: str = "",
     ) -> str:
         """Build the LLM prompt for CodeMind's regression-test step: a
         complete pytest module that reproduces the specific bug just fixed.
@@ -428,10 +436,47 @@ BUG: {issue_description}{patch_line}{quoted_block}
 CURRENT CODE:
 ```python
 {file_content}
-```
+```{_uses_block(uses)}
 
 Respond with ONLY the complete test module source. No markdown fences. No explanation.
 Start with the first line of the file (an import)."""
+
+    @staticmethod
+    def build_test_recheck_prompt(module: str, issue_description: str, file_content: str,
+                                  fix: str, test_source: str, report: str, uses: str = "") -> str:
+        """r5z1: the same fix came twice and only the test written for it
+        fails: is the fix wrong, or the test? Her planted-bug trial
+        (2026-12-14) threw a correct fix away three times on a test that
+        faked the half-life in the wrong module and worked out 0.5 wrongly."""
+        return f"""You are CodeMind, GAIA's code self-improvement layer. A fix for the bug below passes all the module's own \
+tests, but fails the new test that was written from the bug's description. One of the two is wrong. Find out which.
+
+Work through the test by hand: what does each line do, does anything it replaces reach the code being tested, and \
+what does the bug's description say the result should be for exactly these inputs?
+
+- If the test is right and the fix is wrong, respond: TEST_OK
+- If the test is wrong, respond with the complete corrected test module. It must import {module}, fail on the code \
+before the fix, and assert only what the bug's description says. Never weaken it just to make the fix pass.
+
+BUG: {issue_description}
+
+CODE BEFORE THE FIX:
+```python
+{file_content}
+```{_uses_block(uses)}
+
+THE FIX:
+{fix}
+
+THE NEW TEST:
+```python
+{test_source}
+```
+
+WHAT IT SAID WITH THE FIX IN PLACE:
+{report}
+
+Respond with ONLY TEST_OK or the test module source. No explanation."""
 
     # ── Capability-Skill Prompt Construction (9ar0) ─────────────────────
 

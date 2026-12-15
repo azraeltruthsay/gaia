@@ -63,3 +63,21 @@ def test_unreadable_engine_falls_back_to_own_view(monkeypatch):
     m = _model(engine, monkeypatch, own=None)
     m.create_chat_completion_with_adapter("code-architect", [])
     assert engine.active is None  # the old behaviour, only when the engine can't say
+
+
+def test_a_streamed_answer_keeps_the_adapter_to_its_end(monkeypatch):
+    """a0aw.14: it used to be put back before the first token."""
+    engine = Engine(active=None)
+    m = _model(engine, monkeypatch)
+
+    def stream(**kw):
+        for _ in range(3):
+            yield engine.active
+    monkeypatch.setattr(m, "create_chat_completion", stream)
+    chunks = m.create_chat_completion_with_adapter("prime_thinking_v3", [], stream=True)
+    assert engine.active is None            # nothing is switched until it is read
+    assert next(chunks) == "prime_thinking_v3" and m.adapter_held("prime_thinking_v3")
+    chunks.close()                          # stopped early: put back
+    assert engine.active is None
+    assert list(m.create_chat_completion_with_adapter("prime_thinking_v3", [], stream=True)) == ["prime_thinking_v3"] * 3
+    assert engine.active is None
