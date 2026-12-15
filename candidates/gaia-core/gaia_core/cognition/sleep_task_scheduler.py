@@ -1961,7 +1961,8 @@ class SleepTaskScheduler:
 
         prompt = engine.build_regression_test_prompt(
             file_path=file_path, module=module, issue_description=issue,
-            file_content=prompt_content, patch_summary=diff_summary)
+            file_content=prompt_content, patch_summary=diff_summary,
+            uses=self._codemind_uses(file_path, repo_root))
         # r5z1: a wrong test blocks every right fix, so she thinks about it too
         rc = self.config.constants.get("CODEMIND", {}).get("rounds")
         response = (self._codemind_think(prompt, 0.6, rc, TEST_CLOSE_LINE) if rc
@@ -2256,6 +2257,16 @@ class SleepTaskScheduler:
             logger.debug("CodeMind: attempt not kept", exc_info=True)
             return ""
 
+    @staticmethod
+    def _codemind_uses(file_path: str, repo_root: Path) -> str:
+        """What file_path imports from the rest of the code, as defined there
+        (the original is on disk whenever this is asked)."""
+        from gaia_common.utils.codemind_regression import imported_definitions
+        try:
+            return imported_definitions(Path(file_path).read_text(encoding="utf-8"), repo_root)
+        except OSError:
+            return ""
+
     def _codemind_recheck_test(self, engine, file_path: str, issue: str, shown: str, test_path: Path,
                                rounds, report: str, rc: dict) -> bool:
         """She sent the same fix again after it failed only on her own test:
@@ -2271,7 +2282,9 @@ class SleepTaskScheduler:
         service, root, module = located
         old = test_path.read_text(encoding="utf-8")
         answer = self._codemind_think(engine.build_test_recheck_prompt(
-            module, issue, shown, rounds.answer, old, failure_lines(report)), 0.6, rc, TEST_CLOSE_LINE)
+            module, issue, shown, rounds.answer, old, failure_lines(report),
+            uses=self._codemind_uses(file_path, Path(os.environ.get("GAIA_REPO_ROOT", str(codemind_tests.REPO_ROOT))))),
+            0.6, rc, TEST_CLOSE_LINE)
         if not answer or answer.strip().startswith("TEST_OK"):
             logger.info("CodeMind: her regression test for %s stands", file_path)
             return False

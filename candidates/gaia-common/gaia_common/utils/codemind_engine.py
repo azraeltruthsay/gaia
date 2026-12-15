@@ -25,6 +25,12 @@ logger = logging.getLogger("GAIA.CodeMind")
 
 # ── State Machine ────────────────────────────────────────────────────────
 
+
+def _uses_block(uses: str) -> str:
+    """What the code imports from the rest of the code base, as defined there."""
+    return (f"\n\nWHAT IT IMPORTS FROM THE REST OF THE CODE (as defined there):\n```python\n{uses}\n```"
+            if uses else "")
+
 class CodeMindState(str, Enum):
     IDLE = "IDLE"
     DETECT = "DETECT"
@@ -386,6 +392,7 @@ Start with the first line of the file."""
         issue_description: str,
         file_content: str,
         patch_summary: str = "",
+        uses: str = "",
     ) -> str:
         """Build the LLM prompt for CodeMind's regression-test step: a
         complete pytest module that reproduces the specific bug just fixed.
@@ -429,14 +436,14 @@ BUG: {issue_description}{patch_line}{quoted_block}
 CURRENT CODE:
 ```python
 {file_content}
-```
+```{_uses_block(uses)}
 
 Respond with ONLY the complete test module source. No markdown fences. No explanation.
 Start with the first line of the file (an import)."""
 
     @staticmethod
     def build_test_recheck_prompt(module: str, issue_description: str, file_content: str,
-                                  fix: str, test_source: str, report: str) -> str:
+                                  fix: str, test_source: str, report: str, uses: str = "") -> str:
         """r5z1: the same fix came twice and only the test written for it
         fails: is the fix wrong, or the test? Her planted-bug trial
         (2026-12-14) threw a correct fix away three times on a test that
@@ -456,7 +463,7 @@ BUG: {issue_description}
 CODE BEFORE THE FIX:
 ```python
 {file_content}
-```
+```{_uses_block(uses)}
 
 THE FIX:
 {fix}
