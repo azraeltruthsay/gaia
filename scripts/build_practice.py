@@ -237,7 +237,8 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> st
     again = ("The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
              "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
              f"Write the complete {task['file']} again, corrected, in one ```python code block.")
-    return (f"{prompt}\n\n--- Your last try ---\n{answer.strip()[:6000]}\n--- Result ---\n"
+    shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
+    return (f"{prompt}\n\n--- Your last try ---\n{answer.strip()[:shown]}\n--- Result ---\n"
             + (f"It does the same as your try {same_as}, so it fails the same way.\n" if same_as else "")
             + f"{said}:\n{why}\n\nThe tests are correct. {again}")
 
@@ -369,7 +370,8 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     import self_repair_practice as practice
     tasks = load_tasks(work, levels, only)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = work / f"results-{mind}-r{rounds}{'-think' if think else ''}-{stamp}.jsonl"
+    room = os.environ.get("PRACTICE_ANSWER_TOKENS", "2048")
+    path = work / f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}-{stamp}.jsonl"
     rows = []
     for task in tasks:
         practice.CLOSE_LINE = CLOSE_PATCH if task.get("start") else CLOSE_FILE

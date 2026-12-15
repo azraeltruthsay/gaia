@@ -174,13 +174,16 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
     # Thinking needs room: at 4096 she often ran out mid-thought and answered
     # nothing (5 of 8 unapplied patches with thinking, 2026-12-11). Prime has 16k.
     headers, model = {"Content-Type": "application/json"}, mind
-    max_tokens = int(os.environ.get("PRACTICE_THINK_TOKENS", "8192")) if think else 2048
+    # Room for the answer itself. 2048 cut most level-3 answers off unclosed:
+    # she copies the whole file into SEARCH and rewrites it (2026-12-14, 44cn).
+    answer_tokens = int(os.environ.get("PRACTICE_ANSWER_TOKENS", "2048"))
+    max_tokens = int(os.environ.get("PRACTICE_THINK_TOKENS", "8192")) if think else answer_tokens
     # A thought budget (engine 4fdeff1) caps the thought alone, and the
     # answer keeps 2048 tokens after it: a shared max_tokens let a long
     # thought leave no room for the patch.
     budget = int(os.environ.get("PRACTICE_THOUGHT_BUDGET", "0")) if think else 0
     if budget:
-        max_tokens = budget + 2048
+        max_tokens = budget + answer_tokens
     if mind == "groq":  # its free tier allows 1000 output tokens a minute
         headers.update({"Authorization": f"Bearer {GROQ_KEY_FILE.read_text().strip()}",
                         "User-Agent": "gaia-client"})
