@@ -1059,11 +1059,23 @@ def _content_hash(p: Path) -> str:
     return h
 
 
+def _is_test_file(rel: Path) -> bool:
+    """A test, which the running service never loads: in a tests/ folder,
+    test_*.py, *_test.py or conftest.py. Not part of the restart fingerprint
+    (dotq: copying one test into gaia-common/tests restarted gaia-core, -web
+    and -mcp and set off a full Simon Says run, twice on 2026-12-14). The
+    parity check still hashes tests, so a test drift is still reported."""
+    name = rel.name
+    return ("tests" in rel.parts[:-1] or name == "conftest.py"
+            or name.startswith("test_") or name.endswith("_test.py"))
+
+
 def _service_fingerprint(name: str) -> str:
     """One hash over the path and content of every .py file in a service's code
     dir and the shared code it mounts ("" when it has none). rdq1.8: the newest
     mtime deployed on a touch or a checkout that changed nothing, and missed a
-    deleted file or one copied in with an older mtime."""
+    deleted file or one copied in with an older mtime. Tests are left out:
+    see _is_test_file."""
     code_dir = SERVICE_CODE_DIRS.get(name)
     if not code_dir or not code_dir.exists():
         return ""
@@ -1074,7 +1086,7 @@ def _service_fingerprint(name: str) -> str:
         except Exception:
             continue
         for p in files:
-            if "__pycache__" in p.parts:
+            if "__pycache__" in p.parts or _is_test_file(p.relative_to(d)):
                 continue
             try:
                 h.update(f"{p}\0{_content_hash(p)}\n".encode())
