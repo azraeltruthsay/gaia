@@ -192,7 +192,7 @@ def _wake_for_turn(lifecycle_client, orchestrator_url, source: str) -> bool:
     answering. Parked, Core answered on the CPU from its short prompt and nothing
     woke her ("capital of Australia" got "Can you check the weather forecast?",
     2026-11-04). If the wake fails the turn goes on with what is there."""
-    if source not in ("web", "discord") or not lifecycle_client or not orchestrator_url:
+    if source not in ("web", "discord", "cli") or not lifecycle_client or not orchestrator_url:
         return False
     try:
         state = lifecycle_client.get_state_sync(timeout=3.0).state
@@ -1438,7 +1438,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                 yield chunk
         # 2026-11-17 correction transmission: a reply went out in a conversation.
         _tx_session = ((packet_data or {}).get("header") or {}).get("session_id", "")
-        _tx_real = _packet_source(packet_data) in ("web", "discord")
+        _tx_real = _packet_source(packet_data) in ("web", "discord", "cli")
         if _tx_real and _tx_session:
             try:
                 from gaia_core.cognition import transmission as _tx
@@ -1536,6 +1536,15 @@ async def process_packet(packet_data: Dict[str, Any]):
                         # A missed message answered late: already in her history.
                         "catch_up": bool((routing.primary.metadata or {}).get("catch_up")),
                     }
+
+            # k4vi: the gaia CLI speaks as the operator only with a signature
+            # made with the key only his user can read (cli_auth); otherwise
+            # it is someone. Set here, never taken from the packet.
+            if source == "cli":
+                from gaia_core.utils.cli_auth import verify as _cli_verify
+                _primary = packet.header.output_routing.primary if packet.header.output_routing else None
+                metadata["cli_verified"] = _cli_verify(
+                    ((_primary.metadata or {}).get("cli_auth") if _primary else None), session_id, user_input)
 
             # v0.5: Pass audio_payloads through metadata for NeuralRouter (Proposal 11)
             _audio = getattr(getattr(packet, 'content', None), 'audio_payloads', None)

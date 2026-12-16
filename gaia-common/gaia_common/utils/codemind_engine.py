@@ -322,6 +322,7 @@ class CodeMindEngine:
         file_content: str,
         suggestion: str = "",
         patch_mode: bool = False,
+        tools: bool = False,
     ) -> str:
         """Build the LLM prompt for CodeMind's PROPOSE stage.
 
@@ -335,6 +336,27 @@ class CodeMindEngine:
         whole-file mode when the patch fails to parse or apply.
         """
         suggestion_line = f"\nSUGGESTED APPROACH: {suggestion}" if suggestion else ""
+        if tools:
+            # nr5h: she sizes the change and picks the tool (codemind_edit).
+            from gaia_common.utils.codemind_edit import rules
+            folded = "lines folded:" in file_content
+            return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the problem below. When a test fails, make it pass: fix every cause of the failure, not only the first error shown.
+
+RULES:
+- Change only what the fix needs, but fix all of it: if more than one thing makes it fail, fix each
+- If the fix requires changes to multiple files, respond: CANNOT_FIX: requires multi-file change
+- If the error is ambiguous, respond: CANNOT_FIX: <reason>
+
+{rules(folded)}
+FILE: {file_path}
+ERROR: {issue_description}{suggestion_line}
+
+CURRENT CODE:
+```python
+{file_content}
+```
+
+Respond with ONLY the SCOPE and TOOL lines and the edit. No explanation."""
         if patch_mode:
             return f"""You are CodeMind, GAIA's code self-improvement layer. Fix the problem below by emitting a surgical patch. When a test fails, make it pass: fix every cause of the failure, not only the first error shown.
 

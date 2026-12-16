@@ -81,7 +81,8 @@ def _result(outcome: str, why: str) -> str:
     return f"It applied, but the test still fails:\n{why}"
 
 
-def retry_prompt(prompt: str, history: list, same_as: int = 0, tests: str = TESTS_RIGHT) -> str:
+def retry_prompt(prompt: str, history: list, same_as: int = 0, tests: str = TESTS_RIGHT,
+                 tools: bool = False) -> str:
     """The next try, as one fresh prompt: the task with the code as before, her
     earlier tries (the last in full, older ones in a line) and the rules again.
     One prompt, not a growing conversation: by round 3 of a conversation she
@@ -100,9 +101,12 @@ def retry_prompt(prompt: str, history: list, same_as: int = 0, tests: str = TEST
             + (f"It makes the same change as your try {same_as}, so it fails the same way.\n" if same_as else "")
             + f"{_result(outcome, why or '')}\n\n"
             "The code above is unchanged: no earlier patch was kept. Write a different fix.\n"
-            "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n"
-            f"- {tests}\n"
-            "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation.")
+            + ("- Answer with SCOPE, TOOL and the whole edit; a patch copies its SEARCH lines from the code "
+               "above, not from your earlier tries.\n" if tools else
+               "- Copy every SEARCH line exactly from the code above, not from your earlier tries.\n")
+            + f"- {tests}\n"
+            + ("- Reply with SCOPE, TOOL and the edit only: no questions, no options, no explanation." if tools else
+               "- Reply with SEARCH/REPLACE blocks only: no questions, no options, no explanation."))
 
 
 class FixRounds:
@@ -112,7 +116,7 @@ class FixRounds:
 
     def __init__(self, issue: str, original: str, make_prompt: Callable[[str, str], str],
                  show: Callable[[str], Optional[str]], temps: Sequence[float] = (0.6,),
-                 fuzzy: bool = True, build_on: bool = True):
+                 fuzzy: bool = True, build_on: bool = True, tools: bool = False):
         self.issue, self.make_prompt, self.show = issue, make_prompt, show
         self.temps, self.fuzzy, self.build_on = list(temps) or [0.6], fuzzy, build_on
         self.original = self.base = original
@@ -131,6 +135,18 @@ class FixRounds:
         self.repeats: List[int] = []
         self.test_rewritten = False
         self.built_on: List[int] = []
+        # nr5h: she names the scope and picks the tool (codemind_edit); what
+        # she names or writes is kept in focus when a long file is folded.
+        self.tools = tools
+        self.focus: set = set()
+        self.tool, self.notes = "", []
+
+    @property
+    def close_line(self) -> str:
+        if self.tools:
+            from gaia_common.utils.codemind_edit import CLOSE_LINE as EDIT_CLOSE
+            return EDIT_CLOSE
+        return CLOSE_LINE
 
     def has_test(self, source: str, failure: str) -> None:
         """A test that fails on the original, and how: shown to her, and what
@@ -160,6 +176,13 @@ class FixRounds:
         if answer.strip().startswith("CANNOT_FIX"):
             self.outcome, self.why = "declined", answer.strip()[:300]
             return
+        if self.tools:
+            from gaia_common.utils.codemind_edit import read_answer
+            edit = read_answer(answer, self.base, fuzzy=self.fuzzy)
+            self.patched, self.tool, self.notes = edit.code, edit.tool, edit.notes
+            self.focus |= edit.scope.names | set(edit.wrote)
+            self.outcome, self.why = ("", "") if edit.code is not None else ("patch didn't apply", edit.why)
+            return
         blocks, err = parse_patch_blocks(answer)
         if not err:
             self.patched, err = apply_patch(self.base, blocks, fuzzy=self.fuzzy)
@@ -172,7 +195,8 @@ class FixRounds:
         self.round += 1
         temp = self.temps[min(self.round, len(self.temps)) - 1]
         prompt = self._prompt()
-        answer = ask(retry_prompt(prompt, self.history, tests=self._tests()) if self.history else prompt, temp)
+        answer = ask(retry_prompt(prompt, self.history, tests=self._tests(), tools=self.tools)
+                     if self.history else prompt, temp)
         if answer is None:
             self.outcome, self.why, self.patched = "no mind", "no mind could answer", None
             return None
@@ -184,7 +208,8 @@ class FixRounds:
             if recheck is not None and self.patched is not None and recheck():
                 return self.patched
             _, outcome, why = self.history[same - 1]
-            answer = ask(retry_prompt(prompt, [*self.history, (self.answer, outcome, why)], same_as=same, tests=self._tests()), temp)
+            answer = ask(retry_prompt(prompt, [*self.history, (self.answer, outcome, why)], same_as=same,
+                                      tests=self._tests(), tools=self.tools), temp)
             if answer is not None:
                 self._read(answer)
         if self.patched is None and self.outcome == "patch didn't apply":
@@ -201,6 +226,13 @@ class FixRounds:
         from it (what is proposed is still checked against the original)."""
         now = failure_lines(report)
         self.outcome, self.why = outcome, (now or why)[:800]
+        if self.patched is not None and report:
+            # What the failing test runs that her patch changed, as diffs: given
+            # only the failure she sent the same code again (2026-12-15).
+            from gaia_common.utils.codemind_edit import changed_under_test
+            shown = changed_under_test(self.base, self.patched, report, self.test_src, limit=1500)
+            if shown:
+                self.why += "\n\n" + shown
         self.recheck_test = None
         if (self.build_on and self.patched is not None and now and self.base_failure
                 and self.show(self.patched) and made_progress(self.base_failure, now)):
