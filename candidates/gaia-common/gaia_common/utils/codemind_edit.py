@@ -103,15 +103,26 @@ def read_scope(answer: str) -> Scope:
                 part, words = "change", words[1:]
             elif head in ("add", "adds", "new", "added"):
                 part, words = "add", words[1:]
+            # "Balancer methods to support weights" is prose: in a phrase of
+            # several words only the ones that look like code are names.
+            prose = len(words) > 1
             for w in words:
+                code_like = "(" in w or "`" in w
                 w = w.strip("`*()[]:.,")
                 if w.lower() in ("none", "nothing", "-", "the", "a", "method", "function", "methods",
                                  "functions", "class"):
+                    continue
+                if prose and not (code_like or looks_like_code(w)):
                     continue
                 if _NAME.fullmatch(w):
                     w = w[:-2] if w.endswith("()") else w
                     (scope.change if part == "change" else scope.add).append(w)
     return scope
+
+
+def looks_like_code(word: str) -> bool:
+    """A dotted, underscored or capitalised name, not an English word."""
+    return "." in word or "_" in word or any(c.isupper() for c in word)
 
 
 def read_tool(answer: str, source: str) -> str:
@@ -188,8 +199,10 @@ def scope_notes(scope: Scope, source: str) -> List[str]:
     except (SyntaxError, ValueError):
         return []
     have_short = {n.rsplit(".", 1)[-1] for n in have}
+    # A plain lowercase word missing from the file is more likely her prose
+    # than a name; only code-looking names are worth a note.
     notes = [f"{n} is under change but isn't in the file" for n in scope.change
-             if n not in have and n not in have_short]
+             if n not in have and n not in have_short and looks_like_code(n)]
     notes += [f"{n} is under add but is already in the file" for n in scope.add if n in have]
     return notes
 
@@ -462,3 +475,129 @@ def names_in(code: Optional[str]) -> Set[str]:
         return set(units(code or ""))
     except (SyntaxError, ValueError):
         return set()
+
+
+# ── what the failing tests run that she changed ─────────────────────
+
+_FAILED = re.compile(r"^(?:FAILED|ERROR) \S*?::(\w+)", re.M)
+_IN_FN = re.compile(r"^\S+\.py:\d+: in (\w+)", re.M)
+
+
+def _called(test_src: str, tests: Set[str]) -> Set[str]:
+    """Names the failing test functions call, following helpers in the same
+    test module one level (make() in `b = make()`)."""
+    try:
+        tree = ast.parse(test_src or "")
+    except SyntaxError:
+        return set()
+    fns = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def names(fn) -> Set[str]:
+        out = set()
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call):
+                f = node.func
+                out.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
+            elif isinstance(node, ast.Attribute):      # b.statement passed around, not called
+                out.add(node.attr)
+        return out - {""}
+    seen = set()
+    for t in tests:
+        if t in fns:
+            seen |= names(fns[t])
+    for helper in [h for h in seen if h in fns and not h.startswith("test")]:
+        seen |= names(fns[helper])
+    return seen
+
+
+def _returns_value(fn: ast.AST) -> bool:
+    """Whether the function itself (not a function inside it) returns a value."""
+    stack = list(getattr(fn, "body", []))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Return) and node.value is not None:
+            return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _raised(fn: ast.AST) -> Set[str]:
+    out = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Raise) and node.exc is not None:
+            e = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            out.add(e.attr if isinstance(e, ast.Attribute) else getattr(e, "id", ""))
+    return out - {""}
+
+
+def _params(fn: ast.AST) -> List[str]:
+    a = fn.args
+    return [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs]
+
+
+def facts_about(name: str, old: ast.AST, new: ast.AST) -> List[str]:
+    """What a diff can hide: a return, a raise or a parameter that is gone."""
+    out = []
+    if _returns_value(old) and not _returns_value(new):
+        out.append(f"{name}: the original returns a value; yours never returns one, so it gives None")
+    for exc in sorted(_raised(old) - _raised(new)):
+        out.append(f"{name}: the original raises {exc}; yours never does")
+    gone = [p for p in _params(old) if p not in _params(new)]
+    if gone:
+        out.append(f"{name}: yours no longer takes {', '.join(gone)}")
+    return out
+
+
+def changed_under_test(original: str, new: str, report: str, test_src: str,
+                       original_passed: bool = False, limit: int = 2500) -> str:
+    """Facts for her next try: of what the failing tests run, the functions
+    and methods her code changed, the likeliest first (named in the
+    traceback, then raising or naming what the error names), each as a diff
+    from the original, with what a diff can hide said in words. "" when
+    there is nothing to show."""
+    import difflib
+    try:
+        before, after = units(original), units(new)
+    except (SyntaxError, ValueError):
+        return ""
+    report = report or ""
+    tests = set(_FAILED.findall(report))
+    in_trace = set(_IN_FN.findall(report))
+    run = _called(test_src, tests) | in_trace
+    errors = " ".join(ln for ln in report.splitlines() if ln.startswith("E "))
+    error_words = set(re.findall(r"[A-Za-z_]\w+", errors))
+    picked = []
+    for name, node in after.items():
+        old = before.get(name)
+        if old is None or isinstance(node, ast.ClassDef) or ast.dump(old) == ast.dump(node):
+            continue
+        cls, _, short = name.rpartition(".")
+        if short not in run and not (short == "__init__" and cls in run):   # Bank() runs Bank.__init__
+            continue
+        a = ast.get_source_segment(original, old) or ""
+        b = ast.get_source_segment(new, node) or ""
+        rank = (0 if short in in_trace else 1 if (_raised(old) | set(re.findall(r"\w+", a))) & error_words
+                - {"self", "assert", "None", "in", "not"} and short != "__init__" else 2)
+        diff = "\n".join(difflib.unified_diff(a.splitlines(), b.splitlines(), f"{name}, before",
+                                              f"{name}, yours", n=2, lineterm=""))
+        picked.append((rank, len(diff), name, diff, facts_about(name, old, node)))
+    if not picked:
+        return ""
+    picked.sort(key=lambda p: (p[0], p[1]))
+    head = ("The original code passed these tests. Of what they run, your edit changed:"
+            if original_passed else "Of what the failing tests run, your edit changed:")
+    facts = [f for p in picked for f in p[4]]
+    diffs, rest, used = [], [], 0
+    for _, size, name, diff, _f in picked:
+        if used + size <= limit or not diffs:
+            diffs.append(diff if size <= limit else diff[:limit] + "\n... (cut)")
+            used += min(size, limit)
+        else:
+            rest.append(name)
+    text = head + ("\n" + "\n".join(f"- {f}" for f in facts) if facts else "")
+    text += "\n```diff\n" + "\n".join(diffs) + "\n```"
+    if rest:
+        text += f"\nAlso changed, not shown: {', '.join(rest)}."
+    return text

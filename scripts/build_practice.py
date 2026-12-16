@@ -157,7 +157,8 @@ def run_tests(task: dict, code: str, which: tuple) -> tuple:
 def failure(out: str) -> str:
     """What went wrong, in pytest's own words."""
     keep = [ln for ln in out.splitlines()
-            if ln.startswith(("E ", "FAILED", "ERROR", "    ")) or re.match(r"^\S+\.py:\d+:", ln)]
+            if (ln.startswith(("E ", "FAILED", "ERROR", "    ")) or re.match(r"^\S+\.py:\d+:", ln))
+            and "site-packages" not in ln and "Warning" not in ln]   # pytest's own warnings aren't hers
     return "\n".join(keep[-30:])[-2500:] or out[-800:]
 
 
@@ -254,12 +255,23 @@ def attempt(task: dict, answer: str) -> tuple:
     if task.get("keep"):
         ok, out = run_tests(task, code, ("keep",))
         if not ok:
-            return "breaks what worked", failure(out), code
+            return "breaks what worked", failure(out) + changed(task, code, out, "keep", True), code
     ok, out = run_tests(task, code, ("visible",))
     if not ok:
-        return "visible tests fail", failure(out), code
+        return "visible tests fail", failure(out) + changed(task, code, out, "visible", False), code
     ok, out = run_tests(task, code, ("hidden",))
     return ("built", "", code) if ok else ("hidden tests fail", failure(out), code)
+
+
+def changed(task: dict, code: str, out: str, tests: str, original_passed: bool) -> str:
+    """What the failing tests run that her code changed, as diffs: a fact
+    about her answer for the next try (a6144-tools run, 2026-12-15: given
+    only the failing test, she sent the same code back in 5 of 8 tasks)."""
+    if not task.get("start") or os.environ.get("PRACTICE_SHOW_CHANGED", "1") == "0":
+        return ""
+    from gaia_common.utils.codemind_edit import changed_under_test
+    text = changed_under_test(task["start"], code, out, task.get(tests) or "", original_passed)
+    return "\n\n" + text if text else ""
 
 
 def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> str:
@@ -411,7 +423,8 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     stamp = time.strftime("%Y%m%d-%H%M%S")
     room = os.environ.get("PRACTICE_ANSWER_TOKENS", "2048")
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
-                   f"{'-tools' if tools_on() else ''}-{stamp}.jsonl")
+                   f"{'-tools' if tools_on() else ''}"
+                   f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}-{stamp}.jsonl")
     rows = []
     for task in tasks:
         from gaia_common.utils import codemind_edit

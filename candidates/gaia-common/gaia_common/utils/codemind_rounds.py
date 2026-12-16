@@ -226,6 +226,13 @@ class FixRounds:
         from it (what is proposed is still checked against the original)."""
         now = failure_lines(report)
         self.outcome, self.why = outcome, (now or why)[:800]
+        if self.patched is not None and report:
+            # What the failing test runs that her patch changed, as diffs: given
+            # only the failure she sent the same code again (2026-12-15).
+            from gaia_common.utils.codemind_edit import changed_under_test
+            shown = changed_under_test(self.base, self.patched, report, self.test_src, limit=1500)
+            if shown:
+                self.why += "\n\n" + shown
         self.recheck_test = None
         if (self.build_on and self.patched is not None and now and self.base_failure
                 and self.show(self.patched) and made_progress(self.base_failure, now)):
