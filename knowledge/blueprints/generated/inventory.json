@@ -2596,6 +2596,8 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },
