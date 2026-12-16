@@ -107,3 +107,26 @@ def test_an_exam_runs_near_its_likeliest_answers_and_practice_keeps_variety(bp, 
     monkeypatch.setattr(sys, "argv", ["bp", "run", "--work", str(tmp_path), "--draw", "w1", "--temps", "0.5"])
     bp.main()
     assert seen["temps"] == [0.5]
+
+
+def test_auto_temperature_steers_by_what_she_showed(bp):
+    nt = bp.next_temperature
+    assert nt(0.2, "", "visible tests fail", True)[0] == 0.4                     # stuck: more room
+    assert nt(0.2, "", "visible tests fail", False)[0] == 0.3                    # same kind: a little more
+    assert nt(0.4, "visible tests fail", "breaks what worked", False)[0] == 0.25  # worse: less
+    assert nt(0.3, "", "no usable code", False)[0] == 0.15
+    assert nt(0.3, "breaks what worked", "visible tests fail", False)[0] == 0.3  # better: kept
+    assert nt(0.75, "", "visible tests fail", True)[0] == 0.8 and nt(0.1, "", "no usable code", False)[0] == 0.1
+    # hidden failure and built look alike: the steering never sees the hidden tests
+    assert nt(0.2, "visible tests fail", "hidden tests fail", False) == nt(0.2, "visible tests fail", "built", False)
+
+
+def test_auto_in_a_run(bp):
+    bad = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a\n```"
+    temps = []
+
+    def ask(prompt, temperature):
+        temps.append(temperature)
+        return bad
+    row = bp.run_task(bp.parse_task(TASK, "t", 3), ask, 3, [])
+    assert temps == [0.2, 0.3, 0.5] and row["tries"][0]["next_temperature_why"].startswith("the same kind")

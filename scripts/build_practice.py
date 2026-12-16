@@ -380,19 +380,24 @@ def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
     prompt = build_prompt(task)
     row = {"id": task["id"], "level": task["level"], "temps": list(temps), "rounds": [], "tries": []}
     started, history, seen, this = time.time(), [], {}, prompt
+    auto = not temps                  # [] means --temps auto
+    t = AUTO_START
     for rnd in range(1, rounds + 1):
-        answer = ask(this, temps[min(rnd, len(temps)) - 1])
+        if not auto:
+            t = temps[min(rnd, len(temps)) - 1]
+        answer = ask(this, t)
         outcome, why, code = attempt(task, answer)
         # Her passing answers are what she may learn from, so each try keeps
         # the prompt it answered.
-        row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why})
+        row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why,
+                             "temperature": t})
         if task.get("start") and tools_on():   # what she judged the change to be, and the tool she took
             edit = read_tools_answer(answer, task["start"])[2]
             row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)
         row["rounds"].append(outcome)
         if outcome in VISIBLE_PASSED:
             if self_tests_on() and task.get("start") and tools_on():
-                code, row["self_check"] = self_check(task, code, ask, temps[-1])
+                code, row["self_check"] = self_check(task, code, ask, t)
                 outcome, why = judge(task, code)
                 row["rounds"].append(outcome)
             break
@@ -401,6 +406,9 @@ def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
         this = retry_prompt(prompt, task, history, seen.get(key, 0))
         if key in seen:
             row.setdefault("repeats", []).append(rnd)
+        if auto:
+            before = row["rounds"][-2] if len(row["rounds"]) > 1 else ""
+            t, row["tries"][-1]["next_temperature_why"] = next_temperature(t, before, outcome, key in seen)
         seen.setdefault(key, rnd)
     row.update(outcome=row["rounds"][-1], seconds=round(time.time() - started, 1))
     return row
@@ -513,6 +521,26 @@ def draw(work: Path, weights: str, start: str = UNTRAINED, exam: int = 10, pract
 PRACTICE_TEMPS = "0.6,0.6,0.7"
 EXAM_TEMPS = "0.2"
 
+# --temps auto (Azrael, 2026-12-16): start at 0.2 and steer by what her last
+# try showed: stuck, more creativity; chaos, less. Read from her code and the
+# given tests only, never the hidden ones, so it is fair on an exam too.
+AUTO_START, AUTO_LOW, AUTO_HIGH = 0.2, 0.1, 0.8
+_RANK = {"no usable code": 0, "breaks what worked": 1, "visible tests fail": 2,
+         "hidden tests fail": 3, "built": 3}     # hidden and built look alike from what she may see
+
+
+def next_temperature(t: float, before: str, now: str, repeated: bool) -> tuple:
+    """(temperature for the next try, why)."""
+    if repeated:
+        t, why = t + 0.2, "the same code again: more room"
+    elif now == "no usable code" or (before and _RANK[now] < _RANK[before]):
+        t, why = t - 0.15, "less steady than before: less room"
+    elif before and _RANK[now] > _RANK[before]:
+        why = "better than before: kept"
+    else:
+        t, why = t + 0.1, "the same kind of failure: a little more room"
+    return round(min(AUTO_HIGH, max(AUTO_LOW, t)), 2), why
+
 
 def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool,
         label: str = "") -> None:
@@ -523,7 +551,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}-{stamp}.jsonl")
     rows = []
     for task in tasks:
         from gaia_common.utils import codemind_edit
@@ -630,7 +658,8 @@ def main() -> int:
             p.add_argument("--rounds", type=int, default=3)
             p.add_argument("--temps", default=None,
                            help=f"temperature per round, the last repeats (default {PRACTICE_TEMPS}; "
-                                f"{EXAM_TEMPS} for --part exam)")
+                                f"{EXAM_TEMPS} for --part exam), or auto: from {AUTO_START}, steered by "
+                                "what each try showed")
             p.add_argument("--think", action="store_true", help="Prime thinks before answering")
     a = ap.parse_args()
     if a.cmd == "draw":
@@ -649,7 +678,8 @@ def main() -> int:
         drawn = load_draws(a.work)[a.draw][a.part]
         only = [i for i in drawn if not only or i in only]
     temps = a.temps or (EXAM_TEMPS if a.draw and a.part == "exam" else PRACTICE_TEMPS)
-    run(a.work, a.mind, levels, only, a.rounds, [float(t) for t in temps.split(",")], a.think,
+    run(a.work, a.mind, levels, only, a.rounds, [] if temps == "auto" else [float(t) for t in temps.split(",")],
+        a.think,
         label="exam" if a.draw and a.part == "exam" else "")
     return 0
 
