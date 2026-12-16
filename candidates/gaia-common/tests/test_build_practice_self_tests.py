@@ -93,3 +93,17 @@ def test_off_by_default(bp, monkeypatch):
     monkeypatch.delenv("PRACTICE_SELF_TESTS")
     row, asked = play(bp, HALF)
     assert "self_check" not in row and len(asked) == 1
+
+
+def test_an_exam_runs_near_its_likeliest_answers_and_practice_keeps_variety(bp, monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="":
+                        seen.update(temps=temps, label=label))
+    monkeypatch.setattr(bp, "load_draws", lambda work: {"w1": {"exam": ["t"], "practice": ["u"]}})
+    for part, want, label in (("exam", [0.2], "exam"), ("practice", [0.6, 0.6, 0.7], "")):
+        monkeypatch.setattr(sys, "argv", ["bp", "run", "--work", str(tmp_path), "--draw", "w1", "--part", part])
+        bp.main()
+        assert seen == {"temps": want, "label": label}
+    monkeypatch.setattr(sys, "argv", ["bp", "run", "--work", str(tmp_path), "--draw", "w1", "--temps", "0.5"])
+    bp.main()
+    assert seen["temps"] == [0.5]

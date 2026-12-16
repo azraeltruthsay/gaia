@@ -378,7 +378,7 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> st
 def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
     """Her tries at one task. `ask(prompt, temperature)` returns her answer."""
     prompt = build_prompt(task)
-    row = {"id": task["id"], "level": task["level"], "rounds": [], "tries": []}
+    row = {"id": task["id"], "level": task["level"], "temps": list(temps), "rounds": [], "tries": []}
     started, history, seen, this = time.time(), [], {}, prompt
     for rnd in range(1, rounds + 1):
         answer = ask(this, temps[min(rnd, len(temps)) - 1])
@@ -505,7 +505,17 @@ def draw(work: Path, weights: str, start: str = UNTRAINED, exam: int = 10, pract
     return out
 
 
-def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool) -> None:
+# An exam measures the weights, so its answers are close to the most likely
+# ones: at 0.6 one run of 30 couldn't tell two kinds of feedback apart (7
+# better, 7 worse, 16 the same; 44cn part 4, 2026-12-16). Not 0: in thinking
+# mode greedy decoding can loop. Practice keeps its variety, which is how she
+# finds answers to learn from.
+PRACTICE_TEMPS = "0.6,0.6,0.7"
+EXAM_TEMPS = "0.2"
+
+
+def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool,
+        label: str = "") -> None:
     import self_repair_practice as practice
     tasks = load_tasks(work, levels, only)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -513,7 +523,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}-{stamp}.jsonl")
     rows = []
     for task in tasks:
         from gaia_common.utils import codemind_edit
@@ -618,7 +628,9 @@ def main() -> int:
             p.add_argument("--part", choices=("exam", "practice"), default="exam")
             p.add_argument("--mind", choices=("prime", "core"), default="prime")
             p.add_argument("--rounds", type=int, default=3)
-            p.add_argument("--temps", default="0.6,0.6,0.7", help="temperature per round (last repeats)")
+            p.add_argument("--temps", default=None,
+                           help=f"temperature per round, the last repeats (default {PRACTICE_TEMPS}; "
+                                f"{EXAM_TEMPS} for --part exam)")
             p.add_argument("--think", action="store_true", help="Prime thinks before answering")
     a = ap.parse_args()
     if a.cmd == "draw":
@@ -636,7 +648,9 @@ def main() -> int:
     if a.draw:
         drawn = load_draws(a.work)[a.draw][a.part]
         only = [i for i in drawn if not only or i in only]
-    run(a.work, a.mind, levels, only, a.rounds, [float(t) for t in a.temps.split(",")], a.think)
+    temps = a.temps or (EXAM_TEMPS if a.draw and a.part == "exam" else PRACTICE_TEMPS)
+    run(a.work, a.mind, levels, only, a.rounds, [float(t) for t in temps.split(",")], a.think,
+        label="exam" if a.draw and a.part == "exam" else "")
     return 0
 
 
