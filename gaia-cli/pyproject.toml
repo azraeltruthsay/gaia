@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaia-cli"
+dynamic = ["version"]
+description = "gaia: talk to GAIA and look after her"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+gaia = "gaia_cli.main:run"
+
+[tool.setuptools]
+packages = ["gaia_cli"]
+
+[tool.setuptools.dynamic]
+version = {attr = "gaia_cli.__version__"}

@@ -27,6 +27,8 @@
         ./modules/desktop.nix
       ];
     in {
+      packages.${system}.gaia-cli = nixpkgs.legacyPackages.${system}.callPackage ./pkgs/gaia-cli.nix { };
+
       nixosConfigurations = {
         gaia-wsl = nixpkgs.lib.nixosSystem {
           inherit system;

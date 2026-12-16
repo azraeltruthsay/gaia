@@ -1,4 +1,4 @@
-# The working tools: Claude Code, git, the languages GAIA's scripts use, a
+# The working tools: gaia, Claude Code, git, the languages GAIA's scripts use, a
 # browser (on WSL it opens on the Windows desktop through WSLg).
 { config, lib, pkgs, ... }:
 {
@@ -12,6 +12,7 @@
     programs.git.enable = true;
     programs.tmux.enable = true;
     environment.systemPackages = with pkgs; [
+      (callPackage ../pkgs/gaia-cli.nix { })   # gaia, with its man pages and completion
       claude-code
       gh git-lfs
       python3 uv ruff
