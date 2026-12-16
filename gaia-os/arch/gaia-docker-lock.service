@@ -1,0 +1,13 @@
+# Arch's half of the one-Docker-at-a-time lock on the shared Docker drive
+# (GAIA-OS holds the same lock: gaia-os/modules/gaia.nix). Install:
+#   sudo cp gaia-os/arch/gaia-docker-lock.service /etc/systemd/system/
+#   sudo mkdir -p /etc/systemd/system/docker.service.d
+#   sudo cp gaia-os/arch/docker-needs-lock.conf /etc/systemd/system/docker.service.d/
+#   sudo systemctl daemon-reload
+[Unit]
+Description=Hold the lock that says this system owns the Docker drive
+RequiresMountsFor=/mnt/dockerdata
+
+[Service]
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 /mnt/dockerdata/.gaia-docker.lock /usr/bin/sleep infinity
+Restart=no

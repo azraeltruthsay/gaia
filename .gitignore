@@ -241,3 +241,4 @@ scratch/
 
 # Eval worktrees (scripts/self_repair_eval.py)
 .worktrees/
+gaia-os/hosts/hardware-gaia-native.nix
