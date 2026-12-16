@@ -296,6 +296,50 @@ def self_test_prompt(task: dict, code: str) -> str:
             "Respond with ONLY one ```python block.")
 
 
+def given_setup(tests: str) -> str:
+    """The imports and helpers of the given tests, without their tests: her
+    tests used the given tests' Clock without it (44cn part 5)."""
+    try:
+        tree = ast.parse(tests or "")
+    except SyntaxError:
+        return ""
+    keep = [n for n in tree.body if not (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                          and n.name.startswith("test"))]
+    return "\n".join(ast.get_source_segment(tests, n) or "" for n in keep)
+
+
+_BLOCK = re.compile(r"^_{3,} (test_\w+) _{3,}$", re.M)
+
+
+def sort_failures(out: str, file: str) -> tuple:
+    """(failures that reach her code, [(test, error) for tests that don't run]).
+    A test fails on the code when an assertion fails, an expected error
+    isn't raised, or the traceback goes through her file; one that stops
+    on a name it never defined says nothing about the code."""
+    parts = _BLOCK.split(out or "")
+    real, broken = [], []
+    for name, body in zip(parts[1::2], parts[2::2]):
+        body = body.split("\n= ")[0].split("\n=====")[0]
+        errors = [ln for ln in body.splitlines() if ln.startswith("E ")]
+        reaches = (f"{file}:" in body or any("assert" in ln or "DID NOT RAISE" in ln or "AssertionError" in ln
+                                              for ln in errors))
+        if reaches:
+            real.append(f"{name}:\n" + "\n".join(ln for ln in body.strip().splitlines()[-12:]))
+        else:
+            broken.append((name, (errors[-1][1:].strip() if errors else "it doesn't run")[:160]))
+    return "\n\n".join(real)[-2500:], broken
+
+
+def _passing(tests: str, task: dict, code: str) -> list:
+    """The names of her tests that pass on this code."""
+    out = run_tests({**task, "mine": tests}, code, ("mine",))[1]
+    ran = set(re.findall(r"^def (test_\w+)", tests, re.M))
+    bad = set(re.findall(r"^(?:FAILED|ERROR) \S*?::(\w+)", out, re.M)) | set(_BLOCK.findall(out))
+    if not re.search(r"\d+ (passed|failed)", out):      # nothing ran
+        return []
+    return sorted(ran - bad)
+
+
 def fix_prompt(task: dict, code: str, report: str) -> str:
     """The feature prompt with her code as the code, and her own failing tests."""
     return (build_prompt({**task, "start": code})
@@ -320,23 +364,41 @@ def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
     if tests is None:
         record["outcome"] = f"no tests: {why}"
         return code, record
+    tests = given_setup(task.get("visible") or "") + "\n\n\n" + tests
     ok, out = run_tests({**task, "mine": tests}, code, ("mine",))
     said = re.findall(r"(\d+) (passed|failed|error)", out)
     record["counts"] = {k: int(n) for n, k in said}
     if ok:
         record["outcome"] = "her tests pass"
         return code, record
-    if "error" in record["counts"] and "passed" not in record["counts"] and "failed" not in record["counts"]:
-        record["outcome"] = "her tests don't run"
+    real, broken = sort_failures(out, task["file"])
+    record["broken"] = [b[0] for b in broken]
+    if not real:
+        record["outcome"] = "her tests don't reach the code"
         return code, record
-    report = failure(out)
+    report = real + ("\n\nThese of your tests didn't run, so they say nothing about the code: "
+                     + "; ".join(f"{n} ({e})" for n, e in broken) if broken else "")
     prompt = fix_prompt(task, code, report)
     answer = ask(prompt, temperature)
     from gaia_common.utils.codemind_edit import read_answer
-    fixed = read_answer(answer, code).code
+    edit = read_answer(answer, code)
+    fixed = edit.code
     record.update(fix_prompt=prompt, fix_answer=answer)
-    if fixed is None or fixed == code:
-        record["outcome"] = "her tests fail; code unchanged"
+    if fixed is None:
+        record["outcome"] = f"fix unusable ({edit.why[:120]})"
+        return code, record
+    if fixed == code:
+        record["outcome"] = "she left the code as it was"
+        return code, record
+    # Her tests can be wrong (44cn part 5: 2 of 3 tasks). A fix is kept only
+    # when it makes one of her failing tests pass and breaks none that passed:
+    # a change that doesn't move her own tests isn't a fix for them.
+    passed_before = set(_passing(tests, task, code))
+    passed_after = set(_passing(tests, task, fixed))
+    record["her_tests_fixed"] = sorted(passed_after - passed_before)
+    if not passed_after - passed_before or passed_before - passed_after:
+        record["outcome"] = ("fix not kept: it fixes none of her failing tests" if not passed_after - passed_before
+                             else "fix not kept: it breaks her tests that passed")
         return code, record
     outcome, _ = judge(task, fixed)
     if outcome not in VISIBLE_PASSED:           # her fix broke what the given tests check: not kept

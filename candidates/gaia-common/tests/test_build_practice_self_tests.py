@@ -160,3 +160,26 @@ def test_fewer_failing_tests_is_progress(bp):
     assert not bp.progressed(("visible tests fail", one), ("visible tests fail", one))
     assert bp.progressed(("breaks what worked", one), ("visible tests fail", two))
     assert not bp.progressed(("visible tests fail", one), ("no usable code", ""))
+
+
+WRONG_TEST = "```python\nfrom add import add\n\ndef test_wrong():\n    assert add(1, 1, 1) == 4\n```"
+NO_RUN = "```python\ndef test_uses_a_missing_name():\n    assert Thing().add(1, 2) == 3\n```"
+OTHER = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a + b + c + 0\n```"
+
+
+def test_a_change_that_fixes_none_of_her_failing_tests_is_not_kept(bp):
+    row, _ = play(bp, FULL, WRONG_TEST, OTHER)        # right code, a wrong test of hers, a change anyway
+    assert row["self_check"]["outcome"] == "fix not kept: it fixes none of her failing tests"
+    assert row["outcome"] == "built"
+
+
+def test_a_test_that_cannot_run_says_nothing_about_the_code(bp):
+    row, asked = play(bp, HALF, NO_RUN)
+    assert row["self_check"]["outcome"] == "her tests don't reach the code" and len(asked) == 2
+    assert row["self_check"]["broken"] == ["test_uses_a_missing_name"]
+
+
+def test_her_tests_get_the_given_setup_without_the_given_tests(bp):
+    given = "import pytest\nfrom add import add\n\nclass Clock:\n    now = 0\n\ndef test_three():\n    assert 1\n"
+    setup = bp.given_setup(given)
+    assert "class Clock" in setup and "from add import add" in setup and "test_three" not in setup
