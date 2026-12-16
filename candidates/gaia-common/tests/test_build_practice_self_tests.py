@@ -1,0 +1,95 @@
+"""Her own tests for the rest of the spec (2026-12-16), with made-up answers."""
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = next((p / "scripts" / "build_practice.py" for p in Path(__file__).resolve().parents
+               if (p / "scripts" / "build_practice.py").is_file()), None)
+pytestmark = pytest.mark.skipif(SCRIPT is None, reason="scripts/ isn't mounted")
+
+TASK = """=== title
+Add three.
+=== file
+add.py
+=== spec
+add() takes an optional third number. None counts as 0.
+=== start
+def add(a, b):
+    return a + b
+=== keep
+from add import add
+def test_two():
+    assert add(1, 2) == 3
+=== visible
+from add import add
+def test_three():
+    assert add(1, 2, 3) == 6
+=== hidden
+from add import add
+def test_none_SECRET():
+    assert add(None, 2) == 2
+=== solution
+def add(a, b, c=0):
+    return (a or 0) + (b or 0) + (c or 0)
+"""
+HALF = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a + b + c\n```"
+FULL = ("SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n"
+        "    return (a or 0) + (b or 0) + (c or 0)\n```")
+BROKEN = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return 0\n```"
+MY_TESTS = "```python\nfrom add import add\n\ndef test_none_counts_as_zero():\n    assert add(None, 2) == 2\n```"
+MY_PASSING = "```python\nfrom add import add\n\ndef test_third():\n    assert add(1, 1, 1) == 3\n```"
+
+
+@pytest.fixture
+def bp(monkeypatch):
+    monkeypatch.setenv("PRACTICE_TOOLS", "1")
+    monkeypatch.setenv("PRACTICE_SELF_TESTS", "1")
+    spec = importlib.util.spec_from_file_location("build_practice", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["build_practice"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def play(bp, *answers, rounds=3):
+    asked = []
+
+    def ask(prompt, temperature):
+        asked.append(prompt)
+        return answers[len(asked) - 1]
+    return bp.run_task(bp.parse_task(TASK, "t", 3), ask, rounds, [0.6]), asked
+
+
+def test_her_failing_test_brings_one_fix_and_the_hidden_test_is_never_shown(bp):
+    row, asked = play(bp, HALF, MY_TESTS, FULL)
+    assert row["outcome"] == "built" and row["rounds"] == ["hidden tests fail", "built"]
+    assert row["self_check"]["outcome"] == "fixed; her tests pass"
+    assert "SECRET" not in "".join(asked)
+    assert "None counts as 0" in asked[1] and "return a + b + c" in asked[1]        # spec + her code
+    assert "test_none_counts_as_zero" in asked[2] and "return a + b + c" in asked[2]   # her test, her code
+
+
+def test_when_her_tests_pass_nothing_more_is_asked(bp):
+    row, asked = play(bp, HALF, MY_PASSING)
+    assert len(asked) == 2 and row["self_check"]["outcome"] == "her tests pass"
+    assert row["outcome"] == "hidden tests fail"
+
+
+def test_a_fix_that_breaks_the_given_tests_is_not_kept(bp):
+    row, _ = play(bp, HALF, MY_TESTS, BROKEN)
+    assert row["self_check"]["outcome"].startswith("fix not kept")
+    assert row["outcome"] == "hidden tests fail"
+
+
+def test_asked_only_after_the_given_tests_pass(bp):
+    bad = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a\n```"
+    row, asked = play(bp, bad, bad, bad)
+    assert "self_check" not in row and len(asked) == 3
+
+
+def test_off_by_default(bp, monkeypatch):
+    monkeypatch.delenv("PRACTICE_SELF_TESTS")
+    row, asked = play(bp, HALF)
+    assert "self_check" not in row and len(asked) == 1

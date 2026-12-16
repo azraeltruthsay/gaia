@@ -252,15 +252,99 @@ def attempt(task: dict, answer: str) -> tuple:
     code, why = read_answer_for(task, answer)
     if code is None:
         return "no usable code", why, None
+    return judge(task, code) + (code,)
+
+
+def judge(task: dict, code: str) -> tuple:
+    """(outcome, why) for a whole file."""
     if task.get("keep"):
         ok, out = run_tests(task, code, ("keep",))
         if not ok:
-            return "breaks what worked", failure(out) + changed(task, code, out, "keep", True), code
+            return "breaks what worked", failure(out) + changed(task, code, out, "keep", True)
     ok, out = run_tests(task, code, ("visible",))
     if not ok:
-        return "visible tests fail", failure(out) + changed(task, code, out, "visible", False), code
+        return "visible tests fail", failure(out) + changed(task, code, out, "visible", False)
     ok, out = run_tests(task, code, ("hidden",))
-    return ("built", "", code) if ok else ("hidden tests fail", failure(out), code)
+    return ("built", "") if ok else ("hidden tests fail", failure(out))
+
+
+# ── her own tests (2026-12-16) ────────────────────────────────────────────
+# Each hidden test she failed in the a6144-tools runs checked a sentence the
+# spec states outright that the given tests don't check. So when her code
+# passes the given tests, she writes tests for the rest of the spec; they
+# run on her code, and what fails comes back to her once. Her tests are hers;
+# the hidden tests stay unseen, and whether she is asked never depends on
+# them.
+SELF_TEST_CLOSE = "That's my thinking time. Now my tests, as one Python module:"
+VISIBLE_PASSED = ("built", "hidden tests fail")     # both mean: keep and visible pass
+
+
+def self_tests_on() -> bool:
+    return os.environ.get("PRACTICE_SELF_TESTS") == "1"
+
+
+def self_test_prompt(task: dict, code: str) -> str:
+    module = task["file"].removesuffix(".py")
+    return (f"You are CodeMind, GAIA's code self-improvement layer. Your code for the feature below passes "
+            f"the tests you were given. The spec says more than they check.\n\n"
+            f"Feature: {task['title']}\n\n{task['spec']}\n\n"
+            f"YOUR CODE ({task['file']}):\n```python\n{code}```\n\n"
+            f"The tests you were given:\n```python\n{task['visible']}```\n\n"
+            "Write pytest tests for what the spec says that these tests don't check: a test for each such "
+            f"sentence of the spec, named for what it checks. Import from {module} as the tests above do. "
+            "Test what the spec says, not what your code happens to do. "
+            "Respond with ONLY one ```python block.")
+
+
+def fix_prompt(task: dict, code: str, report: str) -> str:
+    """The feature prompt with her code as the code, and her own failing tests."""
+    return (build_prompt({**task, "start": code})
+            + "\n\nThe code above is yours: it passes the given tests. You wrote tests for the rest of the "
+            "spec, and on this code these fail:\n" + report
+            + "\n\nWhere the code misses the spec, fix the code. Where one of your tests is wrong about the "
+            "spec, leave the code as it is for that. Answer with SCOPE, TOOL and the edit.")
+
+
+def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
+    """(code to score, record). One round: her tests, then a fix if they fail."""
+    import self_repair_practice as practice
+    record: dict = {}
+    close, practice.CLOSE_LINE = practice.CLOSE_LINE, SELF_TEST_CLOSE
+    try:
+        prompt = self_test_prompt(task, code)
+        answer = ask(prompt, temperature)
+    finally:
+        practice.CLOSE_LINE = close
+    tests, why = read_file_answer(answer)
+    record.update(prompt=prompt, answer=answer)
+    if tests is None:
+        record["outcome"] = f"no tests: {why}"
+        return code, record
+    ok, out = run_tests({**task, "mine": tests}, code, ("mine",))
+    said = re.findall(r"(\d+) (passed|failed|error)", out)
+    record["counts"] = {k: int(n) for n, k in said}
+    if ok:
+        record["outcome"] = "her tests pass"
+        return code, record
+    if "error" in record["counts"] and "passed" not in record["counts"] and "failed" not in record["counts"]:
+        record["outcome"] = "her tests don't run"
+        return code, record
+    report = failure(out)
+    prompt = fix_prompt(task, code, report)
+    answer = ask(prompt, temperature)
+    from gaia_common.utils.codemind_edit import read_answer
+    fixed = read_answer(answer, code).code
+    record.update(fix_prompt=prompt, fix_answer=answer)
+    if fixed is None or fixed == code:
+        record["outcome"] = "her tests fail; code unchanged"
+        return code, record
+    outcome, _ = judge(task, fixed)
+    if outcome not in VISIBLE_PASSED:           # her fix broke what the given tests check: not kept
+        record["outcome"] = f"fix not kept ({outcome})"
+        return code, record
+    ok2, _ = run_tests({**task, "mine": tests}, fixed, ("mine",))
+    record["outcome"] = "fixed; her tests pass" if ok2 else "fixed; some of her tests still fail"
+    return fixed, record
 
 
 def changed(task: dict, code: str, out: str, tests: str, original_passed: bool) -> str:
@@ -306,7 +390,11 @@ def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
             edit = read_tools_answer(answer, task["start"])[2]
             row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)
         row["rounds"].append(outcome)
-        if outcome in ("built", "hidden tests fail"):
+        if outcome in VISIBLE_PASSED:
+            if self_tests_on() and task.get("start") and tools_on():
+                code, row["self_check"] = self_check(task, code, ask, temps[-1])
+                outcome, why = judge(task, code)
+                row["rounds"].append(outcome)
             break
         key = code if code is not None else " ".join(answer.split())
         history.append((answer, outcome, why))
@@ -323,7 +411,7 @@ def summary(rows: list) -> str:
     for level in sorted({r["level"] for r in rows}):
         mine = [r for r in rows if r["level"] == level]
         built = [r for r in mine if r["outcome"] == "built"]
-        first = sum(r["rounds"] == ["built"] for r in mine)
+        first = sum(r["rounds"][:1] == ["built"] and r["outcome"] == "built" for r in mine)
         rest = {}
         for r in mine:
             if r["outcome"] != "built":
@@ -424,7 +512,8 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     room = os.environ.get("PRACTICE_ANSWER_TOKENS", "2048")
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
-                   f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}-{stamp}.jsonl")
+                   f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
+                   f"{'-self' if self_tests_on() else ''}-{stamp}.jsonl")
     rows = []
     for task in tasks:
         from gaia_common.utils import codemind_edit
