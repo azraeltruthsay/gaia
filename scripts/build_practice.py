@@ -375,14 +375,32 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> st
             + f"{said}:\n{why}\n\nThe tests are correct. {again}")
 
 
-def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
-    """Her tries at one task. `ask(prompt, temperature)` returns her answer."""
+def failing(why: str) -> int:
+    """How many tests a failure report names as failing."""
+    return len(re.findall(r"^(?:FAILED|ERROR) ", why or "", re.M))
+
+
+def progressed(before: tuple, now: tuple) -> bool:
+    """Whether a try got further than the one before: a better outcome, or
+    the same one with fewer of the given tests failing. (outcome, why)."""
+    if _RANK[now[0]] != _RANK[before[0]]:
+        return _RANK[now[0]] > _RANK[before[0]]
+    return now[0] in ("breaks what worked", "visible tests fail") and 0 < failing(now[1]) < failing(before[1])
+
+
+def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
+    """Her tries at one task. `ask(prompt, temperature)` returns her answer.
+    `extra`: up to that many tries past `rounds`, each only while the last
+    try got further than the one before (Azrael, 2026-12-16: some things
+    take more tries, but not every run should take five)."""
     prompt = build_prompt(task)
     row = {"id": task["id"], "level": task["level"], "temps": list(temps), "rounds": [], "tries": []}
     started, history, seen, this = time.time(), [], {}, prompt
     auto = not temps                  # [] means --temps auto
     t = AUTO_START
-    for rnd in range(1, rounds + 1):
+    rnd, allowed = 0, rounds
+    while rnd < allowed:
+        rnd += 1
         if not auto:
             t = temps[min(rnd, len(temps)) - 1]
         answer = ask(this, t)
@@ -406,6 +424,10 @@ def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
         this = retry_prompt(prompt, task, history, seen.get(key, 0))
         if key in seen:
             row.setdefault("repeats", []).append(rnd)
+        if rnd == allowed and allowed < rounds + extra and len(history) > 1 \
+                and progressed(history[-2][1:], history[-1][1:]):
+            allowed += 1
+            row.setdefault("extra_rounds", []).append(rnd + 1)
         if auto:
             before = row["rounds"][-2] if len(row["rounds"]) > 1 else ""
             t, row["tries"][-1]["next_temperature_why"] = next_temperature(t, before, outcome, key in seen)
@@ -424,7 +446,9 @@ def summary(rows: list) -> str:
         for r in mine:
             if r["outcome"] != "built":
                 rest[r["outcome"]] = rest.get(r["outcome"], 0) + 1
-        out.append(f"level {level}: built {len(built)} of {len(mine)} ({first} on the first try)"
+        tries = sorted(len(r["tries"]) for r in built)
+        out.append(f"level {level}: built {len(built)} of {len(mine)} ({first} on the first try"
+                   + (f"; tries to build: {', '.join(map(str, tries))}" if tries else "") + ")"
                    + ("; " + ", ".join(f"{k} {v}" for k, v in sorted(rest.items())) if rest else ""))
     return "\n".join(out)
 
@@ -543,7 +567,7 @@ def next_temperature(t: float, before: str, now: str, repeated: bool) -> tuple:
 
 
 def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool,
-        label: str = "") -> None:
+        label: str = "", extra: int = 0) -> None:
     import self_repair_practice as practice
     tasks = load_tasks(work, levels, only)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -551,14 +575,14 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
     rows = []
     for task in tasks:
         from gaia_common.utils import codemind_edit
         practice.CLOSE_LINE = ((codemind_edit.CLOSE_LINE if tools_on() else CLOSE_PATCH) if task.get("start")
                                else CLOSE_FILE)
         try:
-            row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps)
+            row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps, extra)
         except Exception as e:  # noqa: BLE001 - the engine failed, not her: not scored
             print(f"L{task['level']} {task['id']}: not scored ({type(e).__name__}: {str(e)[:160]})", flush=True)
             continue
@@ -656,6 +680,8 @@ def main() -> int:
             p.add_argument("--part", choices=("exam", "practice"), default="exam")
             p.add_argument("--mind", choices=("prime", "core"), default="prime")
             p.add_argument("--rounds", type=int, default=3)
+            p.add_argument("--extra", type=int, default=0,
+                           help="up to this many more tries, each only while the last try got further")
             p.add_argument("--temps", default=None,
                            help=f"temperature per round, the last repeats (default {PRACTICE_TEMPS}; "
                                 f"{EXAM_TEMPS} for --part exam), or auto: from {AUTO_START}, steered by "
@@ -680,7 +706,7 @@ def main() -> int:
     temps = a.temps or (EXAM_TEMPS if a.draw and a.part == "exam" else PRACTICE_TEMPS)
     run(a.work, a.mind, levels, only, a.rounds, [] if temps == "auto" else [float(t) for t in temps.split(",")],
         a.think,
-        label="exam" if a.draw and a.part == "exam" else "")
+        label="exam" if a.draw and a.part == "exam" else "", extra=a.extra)
     return 0
 
 

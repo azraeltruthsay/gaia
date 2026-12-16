@@ -97,7 +97,7 @@ def test_off_by_default(bp, monkeypatch):
 
 def test_an_exam_runs_near_its_likeliest_answers_and_practice_keeps_variety(bp, monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="":
+    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="", extra=0:
                         seen.update(temps=temps, label=label))
     monkeypatch.setattr(bp, "load_draws", lambda work: {"w1": {"exam": ["t"], "practice": ["u"]}})
     for part, want, label in (("exam", [0.2], "exam"), ("practice", [0.6, 0.6, 0.7], "")):
@@ -130,3 +130,33 @@ def test_auto_in_a_run(bp):
         return bad
     row = bp.run_task(bp.parse_task(TASK, "t", 3), ask, 3, [])
     assert temps == [0.2, 0.3, 0.5] and row["tries"][0]["next_temperature_why"].startswith("the same kind")
+
+
+def test_extra_tries_are_earned_by_progress(bp, monkeypatch):
+    monkeypatch.delenv("PRACTICE_SELF_TESTS")
+    worse = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return 0\n```"   # breaks keep
+    closer = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a + b\n```"  # visible fails
+    asked = []
+    answers = [worse, worse + "\n", closer, FULL]
+
+    def ask(prompt, temperature):
+        asked.append(prompt)
+        return answers[len(asked) - 1]
+    row = bp.run_task(bp.parse_task(TASK, "t", 3), ask, 3, [0.2], extra=2)
+    assert row["outcome"] == "built" and len(row["tries"]) == 4 and row["extra_rounds"] == [4]
+    assert "tries to build: 4" in bp.summary([row])
+
+
+def test_no_extra_try_when_stuck(bp):
+    bad = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b, c=0):\n    return a\n```"
+    row = bp.run_task(bp.parse_task(TASK, "t", 3), lambda p, t: bad, 3, [0.2], extra=3)
+    assert len(row["tries"]) == 3 and "extra_rounds" not in row
+
+
+def test_fewer_failing_tests_is_progress(bp):
+    two = "FAILED test_visible.py::a - x\nFAILED test_visible.py::b - y"
+    one = "FAILED test_visible.py::a - x"
+    assert bp.progressed(("visible tests fail", two), ("visible tests fail", one))
+    assert not bp.progressed(("visible tests fail", one), ("visible tests fail", one))
+    assert bp.progressed(("breaks what worked", one), ("visible tests fail", two))
+    assert not bp.progressed(("visible tests fail", one), ("no usable code", ""))
