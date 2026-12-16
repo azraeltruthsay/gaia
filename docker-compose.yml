@@ -457,6 +457,7 @@ services:
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - groq_api_key
+      - gaia_cli_key       # k4vi: checks that a gaia CLI message is the operator's (cli_auth.py)
       # ccqf: no gaia_mcp_totp_secret. Only gaia-mcp checks Azrael's code; code
       # the doctor deploys into gaia-core can't read the approver's secret.
 
@@ -1288,6 +1289,10 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/discord_bot_token
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
+  gaia_cli_key:
+    # k4vi: the gaia command signs the operator's messages with it; on the host
+    # only his user can read it, and in containers only gaia-core has it.
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_cli_key
   host_bridge_token:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/host_bridge_token
   gaia_mcp_pin_key:

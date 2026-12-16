@@ -19,6 +19,7 @@ services:
 
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
+      - gaia_cli_key       # k4vi: gaia CLI signatures (cli_auth.py)
     volumes:
       - ./candidates/gaia-core:/app:ro   # rdq1: code read-only; runtime data below
       - ./candidates/gaia-core/data:/app/data:rw
@@ -503,6 +504,8 @@ volumes:
 secrets:
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
+  gaia_cli_key:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_cli_key
   # GAIA_Project-96xm: same enrolled secret as production's gaia_mcp_totp_secret
   # (docker-compose.yml) -- one human approver either way, so one secret.
   gaia_mcp_totp_secret:

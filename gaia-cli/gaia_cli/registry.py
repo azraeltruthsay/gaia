@@ -24,6 +24,7 @@ class Arg:
     choices: Sequence[str] = ()
     complete: str = ""                 # "services", "topics", "shells", "commands"
     optional: bool = False             # a positional that may be left out
+    many: bool = False                 # a positional that takes all the remaining words
     type: Callable = str
 
     @property

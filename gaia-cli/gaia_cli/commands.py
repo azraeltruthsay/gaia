@@ -411,10 +411,32 @@ GAIA-OS, never both).
 """)
 
 topic("safety", "What gaia will and won't do", """
-Today every gaia command only looks. Commands that change live state (a gear
-shift, a restart, a rollback) will say what they are about to do and ask
+Every gaia command but chat only looks. Commands that change live state (a
+gear shift, a restart, a rollback) will say what they are about to do and ask
 before doing it, and the ones GAIA's authority tiers guard will still need
 the operator's code.
 
+In a conversation she decides what to do, as she does on the dashboard or in
+Discord. Asking her for something doesn't make it allowed: the actions her
+authority tiers guard need the operator's code whoever asks, and who is asking
+comes from the gaia key, never from what a message says (see gaia help
+identity).
+
 gaia never prints secrets, and never reads the TOTP secret.
+""")
+topic("identity", "How she knows it's you", """
+She never takes a message's word for who wrote it. In the terminal, who you
+are comes from the gaia key: ~/.gaia/secrets/gaia_cli_key on the host,
+readable only by the operator's user, and the same key as a Docker secret
+mounted in gaia-core alone.
+
+gaia signs each message with the key: the time, the conversation and the
+message itself, so a signature can't be moved to another message or sent
+again, and it is good for five minutes. The key itself never leaves your
+machine's disk. gaia-core checks the signature; only then does she hear the
+message as the operator's. Any other terminal message is from someone, and
+she treats it that way.
+
+gaia whoami says which you are. If it says someone on your own account, check
+that the key file exists and that only you can read it (chmod 600).
 """)

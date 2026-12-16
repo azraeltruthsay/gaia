@@ -68,7 +68,7 @@ def test_every_command_is_fully_described():
     for c in ordered():
         assert c.summary and not c.summary.endswith(".") and c.description and c.examples, c.name
         for e, what in c.examples:
-            assert e.startswith("gaia") or e.startswith("source") and what
+            assert ("gaia" in e.split() or e.startswith("source")) and what, e
 
 
 def test_help_lists_every_command_and_topic():

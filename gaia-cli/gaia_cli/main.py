@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import commands  # noqa: F401  - registers the commands
+from . import chat, commands  # noqa: F401  - registers the commands
 from . import docs
 from .probe import Probe
 from .registry import COMMANDS, TOPICS, Command, find, ordered
@@ -39,7 +39,7 @@ def parser_for(c: Command) -> argparse.ArgumentParser:
     p = _Parser(prog=f"gaia {c.name}", add_help=False)
     for a in c.args:
         if a.positional:
-            if a.complete == "commands":     # help takes the words of a command
+            if a.complete == "commands" or a.many:     # help takes the words of a command
                 p.add_argument(a.name, nargs="*")
             else:
                 p.add_argument(a.name, nargs="?" if a.optional else None, choices=list(a.choices) or None,
@@ -75,9 +75,7 @@ def main(argv: Optional[List[str]] = None, ctx: Optional[Context] = None) -> int
     ctx.json = ctx.json or json_out
 
     if not argv:
-        # Talking to her (a bare `gaia`) comes in the next step; until then, the map.
-        print(docs.overview())
-        return 0
+        argv = ["chat"]          # a bare `gaia` is a conversation with her
     if argv[0] == "-h":
         argv[0] = "help"
     if argv[0] == "__complete":

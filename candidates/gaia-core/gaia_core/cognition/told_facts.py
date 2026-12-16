@@ -66,6 +66,8 @@ def speaker(source: str, session_id: str, metadata: Optional[dict]) -> dict:
         where = "in a Discord DM" if meta.get("is_dm") else f"in Discord channel {meta.get('channel_id') or '?'}"
     elif source == "web":
         where = "on the web dashboard"
+    elif source == "cli":
+        where = "in the terminal (gaia)"
     else:
         where = f"via {source}"
     who = {
@@ -81,6 +83,10 @@ def speaker(source: str, session_id: str, metadata: Optional[dict]) -> dict:
         who["operator"] = True
     elif source == "web":
         # The web dashboard is Azrael's (Azrael, 2026-11-30).
+        who["who"] = operator_name
+        who["operator"] = True
+    elif source == "cli" and meta.get("cli_verified") is True:
+        # Signed with the key only his user holds (cli_auth, k4vi).
         who["who"] = operator_name
         who["operator"] = True
     elif who["who"].strip().casefold() == operator_name.casefold():

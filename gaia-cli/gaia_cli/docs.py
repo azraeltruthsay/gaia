@@ -12,8 +12,9 @@ from .out import heading, paint
 from .registry import COMMANDS, TOPICS, Arg, Command, command, ordered
 
 SHELLS = ("bash", "zsh", "fish")
-ABOUT = ("gaia talks to GAIA and looks after her: her state, her logs, her gears, and what to do when "
-         "she's down. Every command has --help, a man page (man gaia-COMMAND) and tab completion.")
+ABOUT = ("gaia talks to GAIA and looks after her. A bare `gaia` opens a conversation with her; the "
+         "commands show her state, her logs, her gears, and what to do when she's down. Every command "
+         "has --help, a man page (man gaia-COMMAND) and tab completion.")
 
 
 # ── text help ──────────────────────────────────────────────────────────
@@ -27,7 +28,8 @@ def usage(c: Command) -> str:
         parts.append(f"[{flag}]" if a.flag else f"[{flag} {a.metavar or a.name.lstrip('-').upper()}]")
     for a in c.args:
         if a.positional:
-            parts.append(f"[{a.name.upper()}]" if a.optional else a.name.upper())
+            name = a.name.upper() + ("..." if a.many else "")
+            parts.append(f"[{name}]" if a.optional else name)
     return " ".join(parts)
 
 
@@ -87,7 +89,7 @@ def command_help(c: Command) -> str:
 def overview() -> str:
     width = max(len(c.name) for c in ordered())
     lines = [heading("gaia") + f" {__version__} — talk to GAIA and look after her", "", _wrap(ABOUT), "",
-             "Usage: gaia [--json] [--no-color] COMMAND [ARGS]", "", "Commands:"]
+             "Usage: gaia [--json] [--no-color] [COMMAND [ARGS]]", "", "Commands:"]
     for c in ordered():
         if c.path[0].startswith("_"):
             continue
@@ -170,7 +172,11 @@ def man_overview() -> str:
             ".TP", ".B \\-\\-no\\-color", "No colour (also when NO_COLOR is set or output isn't a terminal).",
             ".SH ENVIRONMENT", ".TP", ".B GAIA_<SERVICE>_URL",
             "Where to reach a service, e.g. GAIA_ORCHESTRATOR_URL (default http://127.0.0.1:6410).",
-            ".TP", ".B GAIA_USER_TZ", "The timezone times are shown in (default America/Los_Angeles)."]
+            ".TP", ".B GAIA_USER_TZ", "The timezone times are shown in (default America/Los_Angeles).",
+            ".TP", ".B GAIA_CLI_KEY", "Where the gaia key is, if not ~/.gaia/secrets/gaia_cli_key.",
+            ".SH FILES", ".TP", ".I ~/.gaia/secrets/gaia_cli_key",
+            "The key that signs your messages to her; readable only by you. See \\fBgaia\\-identity\\fR(7).",
+            ".TP", ".I ~/.local/state/gaia/history", "What you have typed in conversations, for the arrow keys."]
     if TOPICS:
         out.append(".SH TOPICS")
         for t in sorted(TOPICS.values(), key=lambda t: t.name):

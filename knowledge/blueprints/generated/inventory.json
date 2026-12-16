@@ -4170,6 +4170,7 @@
     }
    ],
    "secrets": [
+    "gaia_cli_key",
     "gaia_service_key",
     "groq_api_key"
    ],
