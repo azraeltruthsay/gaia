@@ -1533,7 +1533,8 @@ class SleepTaskScheduler:
                         self.check_interrupted()
                         if rounds is not None:
                             proposed_content = rounds.propose(
-                                lambda prompt, temp: self._codemind_think(prompt, temp, codemind_cfg["rounds"]))
+                                lambda prompt, temp: self._codemind_think(prompt, temp, codemind_cfg["rounds"],
+                                                                          rounds.close_line))
                             if proposed_content is None and rounds.outcome == "patch didn't apply":
                                 logger.info("CodeMind: try %d of %d for %s didn't apply (%s)",
                                             attempt + 1, attempts, file_path, rounds.why)
@@ -2332,19 +2333,25 @@ class SleepTaskScheduler:
             return None
         from gaia_common.utils.codemind_rounds import FixRounds
         symbol = (detection.get("metadata") or {}).get("symbol", "")
+        tools = bool(rc.get("tools", False))
+        rounds = None
 
         def show(code: str) -> str:
+            if tools:   # nr5h: a long file folded around what she works on (CFR for code)
+                from gaia_common.utils.codemind_edit import code_view
+                return code_view(code, focus={symbol, *(rounds.focus if rounds is not None else ())})[0]
             if code == original:
                 return shown
             if len(code) <= 30000:
                 return code
             from gaia_common.utils.codemind_issues import excerpt
             return excerpt(code, symbol) or ""
-        return FixRounds(
+        rounds = FixRounds(
             issue, original, show=show, temps=rc.get("temperatures") or [0.6],
             make_prompt=lambda text, code: engine.build_fix_prompt(
-                file_path=file_path, issue_description=text, file_content=code, patch_mode=True),
-            fuzzy=bool(rc.get("fuzzy_patch", True)), build_on=bool(rc.get("build_on", True)))
+                file_path=file_path, issue_description=text, file_content=code, patch_mode=True, tools=tools),
+            fuzzy=bool(rc.get("fuzzy_patch", True)), build_on=bool(rc.get("build_on", True)), tools=tools)
+        return rounds
 
     def _codemind_think(self, prompt: str, temperature: float, rc: dict, close: str = "") -> str | None:
         """Prime's answer after thinking first, the way she practises. Streamed:

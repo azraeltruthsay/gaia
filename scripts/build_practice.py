@@ -36,6 +36,11 @@ be memory). The same exam is run before and after the training:
   build_practice.py draw --work DIR --weights v1 [--start untrained]
   build_practice.py run --work DIR --draw v1 --part exam --think
 
+With PRACTICE_TOOLS=1 a level 3 answer first gives its SCOPE (what changes,
+what is new) and picks its TOOL: functions (whole functions put in by name),
+patch (SEARCH/REPLACE) or file (codemind_edit). The results file is marked
+"-tools".
+
 `near --work DIR RESULTS...` shows how close a run's saved answers came: the
 share of each task's tests they pass.
 
@@ -67,6 +72,11 @@ MEMORY_LIMIT = 1024 ** 3
 SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep")
 CLOSE_FILE = "That's my thinking time. Now the whole file, in one python code block:"
 CLOSE_PATCH = "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:"
+
+
+def tools_on() -> bool:
+    """Level 3 answers pick their own tool (codemind_edit)."""
+    return os.environ.get("PRACTICE_TOOLS", "") == "1"
 
 # Her code runs in the tests. It has no business on the network: from inside
 # the container it could reach the engine that is answering her.
@@ -165,6 +175,15 @@ def build_prompt(task: dict) -> str:
         patch = CodeMindEngine.build_fix_prompt(file_path=task["file"], issue_description="@@", patch_mode=True,
                                                 file_content="@@")
         rules = patch[patch.index("- Respond with one or more"):patch.index("- Do NOT rewrite")]
+        if tools_on():
+            from gaia_common.utils import codemind_edit
+            view, folded = codemind_edit.code_view(task["start"])
+            return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
+                    f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{view}```\n\nRULES:\n"
+                    "- The tests show part of the spec; the code must do all of it\n"
+                    "- Standard library only\n\n"
+                    f"{codemind_edit.rules(folded)}\n"
+                    "Respond with ONLY the SCOPE and TOOL lines and the edit. No explanation.")
         return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
                 f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{task['start']}```\n\nRULES:\n"
                 "- The tests show part of the spec; the code must do all of it\n"
@@ -207,14 +226,29 @@ def read_patch_answer(answer: str, start: str) -> tuple:
     return (code, "") if code is not None else (None, why)
 
 
+def read_tools_answer(answer: str, start: str) -> tuple:
+    from gaia_common.utils.codemind_edit import read_answer
+    edit = read_answer(answer, start)
+    return edit.code, edit.why, edit
+
+
+def read_answer_for(task: dict, answer: str) -> tuple:
+    """(code, why not)."""
+    if not task.get("start"):
+        return read_file_answer(answer)
+    if tools_on():
+        return read_tools_answer(answer, task["start"])[:2]
+    return read_patch_answer(answer, task["start"])
+
+
 def attempt_code(task: dict, answer: str) -> str | None:
-    return (read_patch_answer(answer, task["start"]) if task.get("start") else read_file_answer(answer))[0]
+    return read_answer_for(task, answer)[0]
 
 
 def attempt(task: dict, answer: str) -> tuple:
     """(outcome, why, code). Outcomes: built, no usable code, breaks what
     worked, visible tests fail, hidden tests fail."""
-    code, why = (read_patch_answer(answer, task["start"]) if task.get("start") else read_file_answer(answer))
+    code, why = read_answer_for(task, answer)
     if code is None:
         return "no usable code", why, None
     if task.get("keep"):
@@ -234,7 +268,9 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> st
     said = {"no usable code": "It couldn't be used",
             "breaks what worked": "It breaks something the code did before",
             "visible tests fail": "It runs, but the tests fail"}[outcome]
-    again = ("The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
+    again = ("The code above is unchanged: your last try was not kept. Answer again, corrected: SCOPE, TOOL "
+             "and the whole edit." if task.get("start") and tools_on() else
+             "The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
              "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
              f"Write the complete {task['file']} again, corrected, in one ```python code block.")
     shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
@@ -254,6 +290,9 @@ def run_task(task: dict, ask, rounds: int, temps: list) -> dict:
         # Her passing answers are what she may learn from, so each try keeps
         # the prompt it answered.
         row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why})
+        if task.get("start") and tools_on():   # what she judged the change to be, and the tool she took
+            edit = read_tools_answer(answer, task["start"])[2]
+            row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)
         row["rounds"].append(outcome)
         if outcome in ("built", "hidden tests fail"):
             break
@@ -371,10 +410,13 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     tasks = load_tasks(work, levels, only)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     room = os.environ.get("PRACTICE_ANSWER_TOKENS", "2048")
-    path = work / f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}-{stamp}.jsonl"
+    path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
+                   f"{'-tools' if tools_on() else ''}-{stamp}.jsonl")
     rows = []
     for task in tasks:
-        practice.CLOSE_LINE = CLOSE_PATCH if task.get("start") else CLOSE_FILE
+        from gaia_common.utils import codemind_edit
+        practice.CLOSE_LINE = ((codemind_edit.CLOSE_LINE if tools_on() else CLOSE_PATCH) if task.get("start")
+                               else CLOSE_FILE)
         try:
             row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps)
         except Exception as e:  # noqa: BLE001 - the engine failed, not her: not scored
@@ -406,10 +448,49 @@ def check(work: Path, levels: list, only: list) -> int:
         for which in ("visible", "hidden"):
             if run_tests(task, task.get("start") or "", (which,))[0]:
                 problems.append(f"{which} passes before anything is built")
+        if task.get("start") and tools_on():
+            why = functions_carry(task)
+            if why:
+                problems.append(f"the functions tool can't carry the solution: {why}")
         bad += bool(problems)
         print(f"L{task['level']} {task['id']}: {'ok' if not problems else 'PROBLEM: ' + '; '.join(problems)}", flush=True)
     print(f"\n{len(tasks) - bad} of {len(tasks)} tasks ok")
     return 1 if bad or not tasks else 0
+
+
+def functions_carry(task: dict) -> str:
+    """Whether the functions tool can make the solution from the start: every
+    definition of the solution that differs, given as one answer, must pass
+    every test. A check of the tool, not of her."""
+    from gaia_common.utils.codemind_edit import apply_functions
+    sol, start = ast.parse(task["solution"]), ast.parse(task["start"])
+    before = {getattr(n, "name", None) or ast.unparse(n): ast.unparse(n) for n in start.body}
+    parts = []
+    for n in sol.body:
+        if isinstance(n, ast.ClassDef) and n.name in before:
+            old = {getattr(m, "name", None) or ast.unparse(m): ast.unparse(m)
+                   for m in next(c for c in start.body if getattr(c, "name", "") == n.name).body}
+            body = [ast.unparse(m) for m in n.body
+                    if old.get(getattr(m, "name", None) or ast.unparse(m)) != ast.unparse(m)
+                    and not (isinstance(m, ast.Expr) and isinstance(getattr(m, "value", None), ast.Constant))]
+            start_cls = next(c for c in start.body if getattr(c, "name", "") == n.name)
+            line = ast.unparse(ast.ClassDef(n.name, n.bases, n.keywords, [ast.Pass()], n.decorator_list,
+                                            type_params=[])).rsplit("\n", 1)[0]
+            if ast.unparse(start_cls).split(":\n", 1)[0] != ast.unparse(n).split(":\n", 1)[0]:
+                body = body or ["pass"]
+            if body:
+                parts.append(line + "\n" + "\n".join("    " + ln if ln else ln
+                                                    for b in body for ln in b.splitlines()))
+        elif before.get(getattr(n, "name", None) or ast.unparse(n)) != ast.unparse(n):
+            parts.append(ast.unparse(n))
+    code, why, _ = apply_functions(task["start"], "\n\n".join(parts) + "\n")
+    if code is None:
+        return why
+    for which in ("keep", "visible", "hidden"):
+        ok, out = run_tests(task, code, (which,))
+        if not ok:
+            return f"{which} fails:\n{failure(out)}"
+    return ""
 
 
 def main() -> int:

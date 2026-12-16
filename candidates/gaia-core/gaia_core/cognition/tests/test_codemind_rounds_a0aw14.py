@@ -52,7 +52,7 @@ def setup(tmp_path, monkeypatch):
 def answers(env, *texts):
     left = list(texts)
 
-    def think(prompt, temp, rc):
+    def think(prompt, temp, rc, close=""):
         env.prompts.append(prompt)
         return left.pop(0)
     env.s._codemind_think = think
@@ -114,7 +114,7 @@ def test_her_test_comes_before_her_fix_and_a_wake_removes_it(setup):
         return test
     env.s._codemind_write_regression_test = write
 
-    def think(prompt, temp, rc):
+    def think(prompt, temp, rc, close=""):
         env.prompts.append(prompt)
         raise TaskInterruptedError("wake")
     env.s._codemind_think = think
@@ -250,3 +250,40 @@ def test_only_her_own_test_can_be_doubted():
     assert only_failure_in(mine, "/r/tests/test_codemind_x_1.py")
     assert not only_failure_in(mine + "\nFAILED tests/test_mod.py::test_g", "test_codemind_x_1.py")
     assert not only_failure_in("", "test_codemind_x_1.py")
+
+
+def test_with_tools_she_names_the_scope_and_puts_in_a_whole_function(setup):
+    """nr5h: CODEMIND.rounds.tools. A quote that isn't in the file can't sink
+    a fix: she writes the function, and it goes in by name."""
+    env = setup
+    del env.queue[1]
+    env.s.config.constants["CODEMIND"]["rounds"]["tools"] = True
+    closes = []
+    left = ["SCOPE: change f\nTOOL: patch\n" + patch("    a = 9", "    a = 3"),
+            "SCOPE: change f\nTOOL: functions\n```python\ndef f():\n    a = 3\n    return a\n```\n"]
+
+    def think(prompt, temp, rc, close=""):
+        env.prompts.append(prompt)
+        closes.append(close)
+        return left.pop(0)
+    env.s._codemind_think = think
+    env.mp.setattr(env.tests, "run_test_step", lambda path, **kw: PASS)
+    env.s._run_codemind_cycle()
+    assert env.target.read_text() == ORIGINAL.replace("a = 1", "a = 3")
+    assert "SCOPE:" in env.prompts[0] and "- functions:" in env.prompts[0]
+    assert "It didn't apply" in env.prompts[1] and "SCOPE, TOOL" in env.prompts[1]
+    assert closes and all("SCOPE, TOOL" in c for c in closes)
+
+
+def test_with_tools_a_long_file_is_folded_around_her_focus():
+    from gaia_common.utils.codemind_engine import CodeMindEngine
+    src = "".join(f"def f{i}(x):\n" + "".join(f"    x += {j}\n" for j in range(30)) + "    return x\n\n\n"
+                  for i in range(40))
+    rounds = SleepTaskScheduler._codemind_rounds(
+        CodeMindEngine, {"rounds": dict(ROUNDS, tools=True)}, {"metadata": {"symbol": "f7"}},
+        "gaia_core/m.py", "f7 is wrong", src, src)
+    prompt = rounds._prompt()
+    assert "def f7(x):\n    x += 0" in prompt and "lines folded: f8" in prompt and "Parts of the code are folded" in prompt
+    rounds._read("SCOPE: change f7, f12\nTOOL: functions\n```python\ndef f7(x):\n    return 0\n```\n")
+    assert rounds.patched is not None and "def f7(x):\n    return 0\n" in rounds.patched
+    assert "def f12(x):\n    x += 0" in rounds._prompt()   # named in her scope: shown next time
