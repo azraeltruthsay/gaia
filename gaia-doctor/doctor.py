@@ -2508,6 +2508,54 @@ def _check_inference_stall():
         log.info("Inference moving again: stall alarm cleared")
 
 
+# ── Generation speed (y9t1) ──────────────────────────────────────────────
+# Prime decoded at 13.8 tok/s for weeks instead of 41 (7iwd: its static KV was
+# sized for the longest reply), and nothing said so. Each engine keeps its
+# recent generations' decode speeds (/stats/speed); this alarms when the
+# typical speed of the recent GPU generations falls below a floor. Floors are
+# per engine and device, from measured baselines (Prime on the GPU with its
+# thinking adapter: 31-41 tok/s, 2026-12-16).
+SPEED_ENGINES = {"prime": "http://gaia-prime:7777/stats/speed"}
+SPEED_FLOORS = json.loads(os.environ.get("GENERATION_SPEED_FLOORS", '{"prime": {"cuda": 25}}'))
+SPEED_MIN_TOKENS = 256      # short replies are mostly start-up, not decode speed
+SPEED_MIN_SAMPLES = 3
+SPEED_WINDOW_S = 6 * 3600
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def _check_generation_speed(now=None):
+    now = time.time() if now is None else now
+    slow = []
+    for mind, url in SPEED_ENGINES.items():
+        try:
+            with urlopen(url, timeout=5) as resp:
+                recent = (json.loads(resp.read().decode("utf-8")) or {}).get("recent") or []
+        except Exception:
+            continue   # down, or an engine without the record: other checks' business
+        for device, floor in (SPEED_FLOORS.get(mind) or {}).items():
+            rs = [r for r in recent if r.get("device") == device and (r.get("tokens") or 0) >= SPEED_MIN_TOKENS
+                  and now - (r.get("ts") or 0) <= SPEED_WINDOW_S]
+            if len(rs) < SPEED_MIN_SAMPLES:
+                continue
+            med = _median([r.get("tok_s") or 0 for r in rs])
+            if med < floor:
+                last = rs[-1]
+                slow.append(f"{mind} on {device}: {med:.1f} tok/s typical over the last {len(rs)} generations "
+                            f"(floor {floor}); the latest: {last.get('tokens')} tokens at {last.get('tok_s')} tok/s, "
+                            f"prompt {last.get('prompt_tokens')}, adapter {last.get('adapter')}, "
+                            f"static KV {last.get('static_kv')}")
+    if slow and "generation_speed" not in _alarmed_services:
+        raise_alarm("generation_speed", "; ".join(slow) + ". Something in the decode path got slower.")
+    elif not slow and "generation_speed" in _alarmed_services:
+        _alarmed_services.discard("generation_speed")
+        log.info("Generation speed back above its floor: alarm cleared")
+
+
 # ── Generated inventory (rdq1.1) ─────────────────────────────────────────
 # knowledge/blueprints/generated/ is written from the code by
 # scripts/generate_inventory.py. The doctor checks it hourly and says so
@@ -3680,6 +3728,11 @@ def poll_cycle():
         _check_inference_stall()
     except Exception:
         log.debug("Inference stall check failed", exc_info=True)
+
+    try:
+        _check_generation_speed()
+    except Exception:
+        log.debug("Generation speed check failed", exc_info=True)
 
     try:
         _check_inventory()
