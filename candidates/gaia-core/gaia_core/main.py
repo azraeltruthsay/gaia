@@ -1545,6 +1545,8 @@ async def process_packet(packet_data: Dict[str, Any]):
                 _primary = packet.header.output_routing.primary if packet.header.output_routing else None
                 metadata["cli_verified"] = _cli_verify(
                     ((_primary.metadata or {}).get("cli_auth") if _primary else None), session_id, user_input)
+                from gaia_core.utils.cli_auth import note_turn as _cli_note
+                _cli_note(session_id, metadata["cli_verified"])
 
             # v0.5: Pass audio_payloads through metadata for NeuralRouter (Proposal 11)
             _audio = getattr(getattr(packet, 'content', None), 'audio_payloads', None)

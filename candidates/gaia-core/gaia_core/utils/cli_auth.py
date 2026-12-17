@@ -22,7 +22,26 @@ from typing import Dict, Optional
 KEY_PATH = os.environ.get("GAIA_CLI_KEY_PATH", "/run/secrets/gaia_cli_key")
 WINDOW = 300          # seconds a signature is good for, either side of now
 _SEEN: Dict[str, float] = {}
+_TURN: Dict[str, bool] = {}   # session -> whether its latest CLI turn was signed
 _LOCK = threading.Lock()
+
+
+def note_turn(session_id: str, verified: bool) -> None:
+    """Remember whether this session's current CLI turn checked (main.py sets
+    it each turn), so code later in the turn can ask (campaign_scope)."""
+    if not session_id:
+        return
+    with _LOCK:
+        _TURN.pop(session_id, None)
+        _TURN[session_id] = verified is True
+        while len(_TURN) > 500:
+            del _TURN[next(iter(_TURN))]
+
+
+def turn_verified(session_id: str) -> bool:
+    """Whether this session's current turn came signed from the operator's CLI."""
+    with _LOCK:
+        return _TURN.get(session_id or "") is True
 
 
 def message(ts: int, session_id: str, prompt: str) -> bytes:
