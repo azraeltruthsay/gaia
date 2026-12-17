@@ -1,0 +1,96 @@
+"""Questions from Kanka snapshots, by code (6lz7). A made-up world."""
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = next((p / "scripts" / "kanka_questions.py" for p in Path(__file__).resolve().parents
+               if (p / "scripts" / "kanka_questions.py").is_file()), None)
+pytestmark = pytest.mark.skipif(SCRIPT is None, reason="scripts/ isn't mounted")
+
+OLD = """# Kanka Snapshot 2026-01-01
+
+## Characters
+
+### Mira Fenwick
+
+Title: Lady · Type: Baker · Kanka ID: 1 · Private
+
+Location: Oakden · Family: Tull
+
+A baker.
+"""
+NEW = """# Kanka Snapshot 2026-02-01
+
+## Locations
+
+### Oakden
+
+Type: Village · Kanka ID: 2
+
+Parent: Greenvale
+
+### Greenvale
+
+Type: Region · Kanka ID: 3
+
+## Families
+
+### Fenwick
+
+Type: Family · Kanka ID: 5 · Private
+
+## Characters
+
+### Mira Fenwick
+
+Title: Lady · Type: Baker · Kanka ID: 1 · Private
+
+Location: Oakden · Family: Fenwick
+
+A baker. DM SECRET: not really a baker.
+
+### Tobin Crane
+
+Type: Guard · Kanka ID: 4
+
+Location: Oakden
+"""
+
+
+@pytest.fixture
+def kq(tmp_path):
+    spec = importlib.util.spec_from_file_location("kanka_questions", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["kanka_questions"] = mod
+    spec.loader.exec_module(mod)
+    (tmp_path / "Kanka Snapshot 2026-01-01.md").write_text(OLD)
+    (tmp_path / "Kanka Snapshot 2026-02-01.md").write_text(NEW)
+    return mod, tmp_path
+
+
+def test_entries_and_their_lines(kq):
+    mod, d = kq
+    e = mod.parse(NEW)
+    assert e["Mira Fenwick"] == {"kind": "Characters", "private": True, "Title": "Lady", "Type": "Baker", "id": "1",
+                                 "Location": "Oakden", "Family": "Fenwick"}
+    assert e["Oakden"]["Parent"] == "Greenvale" and e["Oakden"]["private"] is False
+
+
+def test_every_kind_with_its_answer(kq):
+    mod, d = kq
+    qs, date, n = mod.build(d, absent=1)
+    assert date == "2026-02-01" and n == 5
+    by = {}
+    for q in qs:
+        by.setdefault(q["kind"], []).append(q)
+    facts = {q["question"]: q["answer"] for q in by["fact"]}
+    assert facts["Where can Tobin Crane be found?"] == "Oakden"
+    assert facts["Where is Oakden?"] == "Greenvale"
+    assert "Which family is Mira Fenwick part of?" not in facts        # the name gives it away
+    assert [(q["answer"], q["via"]) for q in by["two_step"]] == [("Greenvale", "Oakden"), ("Greenvale", "Oakden")]
+    assert by["changed"][0]["was"] == "Tull" and by["changed"][0]["answer"] == "Fenwick"
+    assert by["absent"][0]["answer"] is None
+    assert by["absent"][0]["about"][0] not in ("Mira Fenwick", "Tobin Crane")
+    assert all(q["private"] for q in qs if "Mira Fenwick" in q["about"])
