@@ -117,3 +117,20 @@ def test_accepted_names(kq):
     assert mod.accepted("Court wizard, aspiring", e, {}) == ["Court wizard, aspiring"]
     assert "Oakvale" in mod.accepted("Oakden", e, {"Oakden": ["Oakvale"]})      # the DM's own aliases
     assert mod.accepted(None, e, {}) == []
+
+
+def test_an_alternate_reality_is_not_asked_about(kq):
+    mod, d = kq
+    other = NEW + """
+### Old Game
+
+Type: Campaign archive: alternate reality · Kanka ID: 9
+
+### Gale Hollow
+
+Type: Town · Kanka ID: 10
+
+Another world, not Heimr.
+"""
+    e = mod.parse(other)
+    assert "Old Game" not in e and "Gale Hollow" not in e and "Oakden" in e

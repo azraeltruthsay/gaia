@@ -70,6 +70,9 @@ def parse(text: str) -> dict:
                 e[key] = value.strip()
             elif key == "Tags":
                 e["tags"] = [t.strip() for t in value.split(",") if t.strip()]
+        # An alternate reality is not this world (the DM's ruling): no questions from it.
+        if "alternate reality" in e.get("Type", "").casefold() or "not heimr" in body[:600].casefold():
+            continue
         if "id" in e:
             out[m.group(1).strip()] = e
     return out
