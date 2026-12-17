@@ -100,16 +100,30 @@ ASK = {
 
 
 def given_away(name: str, answer: str) -> bool:
-    """The answer is in the name (Braedus Neraly, family Neraly): no lookup needed."""
-    words = {w.casefold() for w in re.findall(r"[\w']+", name)}
-    return any(w.casefold() in words for w in re.findall(r"[\w']+", answer) if len(w) > 2)
+    """The answer is in the name, or nearly (Braedus Neraly / Neraly, Stoella
+    Thelanay / Thelan, Cato Stoke / Stokk): no lookup needed."""
+    import difflib
+    words = [w.casefold() for w in re.findall(r"[\w']+", name) if len(w) > 2]
+    for a in (w.casefold() for w in re.findall(r"[\w']+", answer) if len(w) > 2):
+        for w in words:
+            if (a == w or w.startswith(a) or a.startswith(w) or (len(a) > 4 and a[:4] == w[:4])
+                    or difflib.SequenceMatcher(None, a, w).ratio() >= 0.75):
+                return True
+    return False
+
+
+def about_a_player(value: str) -> bool:
+    """A line that names who plays a character is about a person at the
+    table, not the world (Title: "Player character (...)")."""
+    return "player character" in value.casefold() or "(" in value
 
 
 def fact_questions(entries: dict) -> list:
     out = []
     for name, e in entries.items():
         for (kind, field), ask in ASK.items():
-            if e["kind"] == kind and e.get(field) and not given_away(name, e[field]):
+            if e["kind"] == kind and e.get(field) and not given_away(name, e[field]) \
+                    and not about_a_player(e[field]):
                 out.append(_q("fact", ask.format(name=name), e[field], [name], e["private"], field=field))
     return out
 
@@ -129,19 +143,33 @@ def two_step_questions(entries: dict) -> list:
     return out
 
 
+SYLLABLES = ("ka", "ren", "tho", "vel", "mir", "dra", "sul", "bek", "ora", "lin", "gar", "is", "um", "zet", "ny")
+
+
+def invented_name(rng: random.Random) -> str:
+    def word():
+        return "".join(rng.choice(SYLLABLES) for _ in range(rng.randint(2, 3))).capitalize()
+    return f"{word()} {word()}"
+
+
 def absent_questions(entries: dict, rng: random.Random, n: int) -> list:
-    """Names that sound like the campaign's and aren't in it."""
+    """Names that aren't in the campaign: half close to its own (a real first
+    name and a real family that don't go together), half made up whole. The
+    answer is that there's no record of them: true even of a person the DM
+    has in mind but hasn't written down."""
     names = [k for k, e in entries.items() if e["kind"] == "Characters"]
     first = [k.split()[0] for k in names if " " in k and k.split()[0] not in ("The", "Lord", "Lady", "Sir", "Elder")]
     last = [k.split()[-1] for k in names if " " in k]
     known = {k.casefold() for k in entries} | {w.casefold() for k in entries for w in k.split()}
     out, tries = [], 0
-    while len(out) < n and tries < 1000 and first and last:
+    while len(out) < n and tries < 2000:
         tries += 1
-        name = f"{rng.choice(first)} {rng.choice(last)}"
-        if name.casefold() in known or any(name in q["about"] for q in out):
+        near = len(out) % 2 == 0 and first and last
+        name = f"{rng.choice(first)} {rng.choice(last)}" if near else invented_name(rng)
+        if (name.casefold() in known or any(w.casefold() in known for w in name.split()) and not near
+                or any(name in q["about"] for q in out)):
             continue
-        out.append(_q("absent", f"Who is {name}?", None, [name], False))
+        out.append(_q("absent", f"Who is {name}?", None, [name], False, near_miss=bool(near)))
     return out
 
 
@@ -173,7 +201,9 @@ def build(folder: Path, seed: int = 0, absent: int = 20) -> tuple:
     rng = random.Random(seed)
     qs = fact_questions(entries) + two_step_questions(entries) + absent_questions(entries, rng, absent)
     if len(history) > 1:
-        qs += changed_questions(history)
+        changed = changed_questions(history)
+        moved = {(q["about"][0], q["field"]) for q in changed}
+        qs = [q for q in qs if not (q["kind"] == "fact" and (q["about"][0], q.get("field")) in moved)] + changed
     for i, q in enumerate(qs, 1):
         q["id"] = f"k{i:04d}"
         q["snapshot"] = date

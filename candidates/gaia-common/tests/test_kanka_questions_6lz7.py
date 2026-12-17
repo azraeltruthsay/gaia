@@ -94,3 +94,13 @@ def test_every_kind_with_its_answer(kq):
     assert by["absent"][0]["answer"] is None
     assert by["absent"][0]["about"][0] not in ("Mira Fenwick", "Tobin Crane")
     assert all(q["private"] for q in qs if "Mira Fenwick" in q["about"])
+
+
+def test_near_giveaways_player_lines_and_two_kinds_of_absent(kq):
+    mod, d = kq
+    assert mod.given_away("Stoella Thelanay", "Thelan") and mod.given_away("Davidius Thelenay", "Thelan")
+    assert mod.given_away("Cato Stoke", "Stokk") and not mod.given_away("Tobin Crane", "Oakden")
+    assert mod.about_a_player("Player character (Someone)") and not mod.about_a_player("Court wizard")
+    qs, _, _ = mod.build(d, absent=4)
+    absent = [q for q in qs if q["kind"] == "absent"]
+    assert {q["near_miss"] for q in absent} == {True, False}
