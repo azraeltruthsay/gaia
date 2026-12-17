@@ -46,7 +46,10 @@ PKGS = ("candidates/gaia-core", "candidates/gaia-common", "candidates/gaia-mcp")
 MAX_SRC_LINES = int(os.environ.get("PRACTICE_MAX_LINES", "40"))  # changed lines in the fixed file
 LARGE_FILE = 30000          # like CodeMind: past this she sees the function only
 TEST_TIMEOUT = 180
-MINDS = {"core": "http://gaia-core:8092", "prime": "http://gaia-prime:7777",
+# PRACTICE_PRIME_URL points a screen at a trial engine (995m.2: Prime on
+# gaia_cpp beside the live one) without touching gaia-prime.
+MINDS = {"core": "http://gaia-core:8092",
+         "prime": os.environ.get("PRACTICE_PRIME_URL", "http://gaia-prime:7777"),
          "groq": "https://api.groq.com/openai"}  # the teacher, as a ceiling for the others
 CLOSE_LINE = os.environ.get("PRACTICE_CLOSE_LINE", _rounds.CLOSE_LINE)
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
