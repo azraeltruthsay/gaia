@@ -170,3 +170,15 @@ def test_before_the_first_fill_only_a_kanka_message_waits(monkeypatch):
     monkeypatch.setattr(cs, "_names_cache", {"at": 0.0, "hashes": frozenset(), "max_words": 1})
     monkeypatch.setattr(cs, "_refresher", None)
     assert cs.campaign_names_in("look up Leshen in the Kanka campaign") == ["Kanka", "Leshen"]
+
+
+def test_a_signed_cli_turn_gets_dm_view_and_an_unsigned_one_loses_it(monkeypatch):
+    """6lz7: a gaia CLI turn signed with the operator's key is his alone (a
+    terminal has no audience); the signature decides, per turn."""
+    from gaia_core.utils import cli_auth
+    _patch(monkeypatch, {})
+    cli_auth.note_turn("cli-test-6lz7", True)
+    assert cs.scope("worldbuild", {}, "cli-test-6lz7")["_dm_view"] is True
+    cli_auth.note_turn("cli-test-6lz7", False)
+    assert cs.scope("worldbuild", {}, "cli-test-6lz7")["_dm_view"] is False
+    assert cs.scope("worldbuild", {}, "cli-never-signed")["_dm_view"] is False

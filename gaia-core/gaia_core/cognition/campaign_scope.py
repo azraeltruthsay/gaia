@@ -4,8 +4,10 @@ Azrael, 2026-11-17: she can read and propose changes to the campaign wiki,
 every change approved with his authenticator code. Most of it is DM-only
 (87 of 90 entries) and players are in the Grotto, so DM-only entries are
 open only in a conversation that is his alone: a Discord DM or a web session
-linked to him (people.py). Never in a channel, even when he is the one
-asking: everyone there reads the reply. Decided here from the turn's
+linked to him (people.py), or a gaia CLI turn signed with his key (cli_auth,
+k4vi: a terminal has no audience, and the signature is the channel's proof,
+not anything the message says; 6lz7). Never in a channel, even when he is the
+one asking: everyone there reads the reply. Decided here from the turn's
 session, never from what the model wrote: any _dm_view in a tool call is
 replaced.
 """
@@ -32,6 +34,9 @@ def dm_view(session_id: str) -> bool:
         from gaia_common.utils.people import PeopleRegistry, is_channel
         if is_channel(session_id):
             return False
+        from gaia_core.utils.cli_auth import turn_verified
+        if turn_verified(session_id):
+            return True
         return is_creator(PeopleRegistry().for_session(session_id))
     except Exception:
         logger.debug("campaign scope: lookup failed; DM view off", exc_info=True)
