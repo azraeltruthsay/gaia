@@ -84,7 +84,7 @@ services:
       - ORCHESTRATOR_STATE_DIR=/shared/orchestrator
       - MODELS_DIR=/models
       # NF4 saved from /models/prime, bit-identical; training keeps the full weights
-      - PRIME_MODEL_PATH=${PRIME_MODEL_PATH:-/models/prime-nf4}
+      - PRIME_MODEL_PATH=${PRIME_MODEL_PATH:-/models/prime-gpu.gguf}
       # Gear 1 (and the listening gear) loads Core onto the GPU from this (frlp):
       # the 12B as Q6_K GGUF on gaia_cpp, with projector + MTP draft (gaia-core
       # env). Rollback: CORE_GPU_MODEL_PATH=/models/core (torch, NF4).
@@ -160,7 +160,7 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
       - PRIME_PORT=7777
-      - PRIME_MODEL_PATH=${PRIME_MODEL_PATH:-/models/prime-nf4}
+      - PRIME_MODEL_PATH=${PRIME_MODEL_PATH:-/models/prime-gpu.gguf}
       - PRIME_DEVICE=cuda
       - PRIME_AUTOLOAD=${PRIME_AUTOLOAD:-0}
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -174,13 +174,14 @@ services:
       - ACTIVATION_STREAM_MAX_MB=1024
       - GAIA_ENGINE_MOE_OFFLOAD=true
       - GAIA_ENGINE_QUANTIZE=${GAIA_ENGINE_QUANTIZE_PRIME:-nf4}
-      # 995m.2: Prime's GPU gear on gaia_cpp when PRIME_MODEL_PATH (here and in
-      # the orchestrator) is a .gguf, e.g. /models/prime-gpu.gguf (Q8_0 from
-      # bf16: text gate 0.73 against NF4's 0.37; 81 tok/s against ~45). q8_0 KV
-      # halves its cache (0.076 MB a token). PRIME_MMPROJ=/models/prime-mmproj.gguf
-      # gives it her vision; empty = text only. Rollback: unset both.
+      # 995m.2 (live 2026-12-17): Prime's GPU gear runs on gaia_cpp, Q8_0 from
+      # bf16 (/models/prime-gpu.gguf; text gate 0.73 against NF4's 0.37; 81 tok/s
+      # against ~45; practice screen: 3 built of 16, 56 s a call against ~5 min).
+      # q8_0 KV halves its cache (0.076 MB a token); the projector gives her vision.
+      # Rollback: PRIME_MODEL_PATH=/models/prime-nf4 (torch NF4) and PRIME_MMPROJ=
+      # (empty), then recreate gaia-prime and gaia-orchestrator.
       - GAIA_CPP_KV_TYPE_GPU=q8_0
-      - GAIA_CPP_MMPROJ=${PRIME_MMPROJ:-}
+      - GAIA_CPP_MMPROJ=${PRIME_MMPROJ-/models/prime-mmproj.gguf}
       # 8, not 16 (2026-12-03, rdq1.7): CPU generation is memory-bandwidth
       # bound; Prime made 10.9 tok/s at 16 and 10.7 at 8, and at 16 it nearly
       # doubled Core's GPU calls in gear 1 (a tool selection 534 -> 976 ms

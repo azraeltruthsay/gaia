@@ -46,13 +46,13 @@ GAIA uses a **two-tier** architecture: a **Gemma 4 Core** and a **Qwen3-8B Prime
 | Tier | Model | Base | Backend | VRAM (GPU) | Role |
 |------|-------|------|---------|------------|------|
 | **Core/Operator** | Gemma4-12B-GAIA-Core-v2 (since 2026-11-08) | google/gemma-4-12B-it | gaia_cpp (llama.cpp b11804): GPU Q6_K + mmproj + MTP, q8_0 KV; CPU Q4_K_M + MTP (Q8_0 kept for rollback) | ~12.5 GB | Triage, intent, tools, vision, audio, chat |
-| **Prime/Sovereign** | Qwen3-VL-8B-GAIA-Prime-v2b (trial since 2026-11-05; v1 kept for rollback) | Qwen3-VL-8B-Instruct: capabilities at half strength, abliterated, identity baked in the weights | GAIA Engine managed (GPU safetensors or CPU GGUF) | ~4.6 GB | Deep reasoning, architecture, code, planning |
+| **Prime/Sovereign** | Qwen3-VL-8B-GAIA-Prime-v2b (trial since 2026-11-05; v1 kept for rollback) | Qwen3-VL-8B-Instruct: capabilities at half strength, abliterated, identity baked in the weights | gaia_cpp: GPU Q8_0 + mmproj, q8_0 KV; CPU Q4_K_M | ~10.5 GB | Deep reasoning, architecture, code, planning |
 | **Groq** | qwen/qwen3.8-27b | — | Groq API | — | Cloud escalation / external fallback |
 | ~~Oracle~~ | ~~gpt-4o-mini~~ | — | — | — | **Retired** — OpenAI no longer used for any task. Groq is the cloud fallback. |
 
 **Routing**: the mind on the GPU generates, and the other observes from the CPU. Since 2026-11-04 she wakes into gear 2 (`RESTING_STATE` in `lifecycle/states.py`, env `GAIA_RESTING_GEAR`): Prime is the default voice until a new Core is found (`2qus`). Gear 1 is still an explicit `POST /consciousness/awake`. The orchestrator manages gear shifts via the consciousness matrix.
 
-**Prime's GPU weights**: the engine loads `/models/prime-nf4`, NF4 saved from `/models/prime` and verified bit-identical (logits and hidden states): 4 s against 40. `/models/prime` keeps the full weights for training and merges. After changing them, save NF4 again or Prime keeps the old mind. Merge adapters with `scripts/merge_lora_full_precision.py`, never the trainer's own merge: inside 4-bit it erased an identity adapter.
+**Prime's GPU weights** (since 2026-12-17, 995m.2): gaia_cpp loads `/models/prime-gpu.gguf` (Q8_0 from bf16) + `/models/prime-mmproj.gguf`; her adapters load as `adapter.gguf` in each adapter directory (`convert_lora_to_gguf.py`). Against the torch NF4 path: closer to the bf16 model (text gate 0.73 vs 0.37, `scripts/text_gate.py`), ~2× the speed, and the practice screen built 3 of 16 at 56 s a call. `/models/prime` keeps the full weights for training and merges. After changing them, rebuild the GGUFs (bf16 → Q8_0, projector, adapters) or Prime keeps the old mind. Rollback: `PRIME_MODEL_PATH=/models/prime-nf4` and `PRIME_MMPROJ=` (empty) for gaia-prime and gaia-orchestrator; NF4 there is still a save from `/models/prime`. Merge adapters with `scripts/merge_lora_full_precision.py`, never the trainer's own merge: inside 4-bit it erased an identity adapter.
 
 **LoRA adapters**: Loaded dynamically via GAIA Engine `POST /adapter/load`. Active adapter set via `POST /adapter/set`.
 
@@ -67,7 +67,7 @@ GAIA's GPU lifecycle is a transmission system. States map to "gears":
 | **P** | PARKED | CPU (GGUF) | Unloaded | ~2.5 GB |
 | **1** | AWAKE | GPU (Q6_K GGUF) | CPU (GGUF) | ~13 GB |
 | **1+** | LISTENING | GPU (Q6_K GGUF) + ASR | CPU (GGUF) | ~15.3 GB |
-| **2** | FOCUSING | CPU (GGUF) | GPU (Buffered) | ~4.6 GB |
+| **2** | FOCUSING | CPU (GGUF) | GPU (gaia_cpp Q8_0) | ~11.2 GB |
 | **S** | SLEEP | CPU (GGUF) | Unloaded | ~2.5 GB |
 | **0** | DEEP_SLEEP | Unloaded | Unloaded | ~2.5 GB |
 | **T** | MEDITATION | Unloaded | Unloaded | Study owns GPU |
