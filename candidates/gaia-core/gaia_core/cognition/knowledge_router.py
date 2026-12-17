@@ -512,8 +512,26 @@ def _query_knowledge_graph(query: str) -> List[GroundingResult]:
     return results
 
 
+def _names_campaign(query: str) -> bool:
+    """Whether the query names an entry of the private campaign (ndnw)."""
+    try:
+        from gaia_core.cognition.campaign_scope import campaign_entries_in
+        return bool(campaign_entries_in(query))
+    except Exception:
+        logger.debug("campaign name check failed", exc_info=True)
+        return False
+
+
 def _query_web(query: str, max_results: int = 2, snippet_chars: int = 250) -> List[GroundingResult]:
-    """Search the web for external knowledge."""
+    """Search the web for external knowledge.
+
+    Never with a campaign name in it (ndnw, 2026-12-16): the campaign is
+    private and mostly DM-only, and questions about it went to a public
+    search engine word for word (a question about one of its places, verbatim). The
+    campaign itself is where those answers are."""
+    if _names_campaign(query):
+        logger.info("Web search skipped: the query names a campaign entry")
+        return []
     results = []
     try:
         from gaia_core.utils import mcp_client
