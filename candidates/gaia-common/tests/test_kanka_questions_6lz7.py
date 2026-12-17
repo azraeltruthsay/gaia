@@ -104,3 +104,16 @@ def test_near_giveaways_player_lines_and_two_kinds_of_absent(kq):
     qs, _, _ = mod.build(d, absent=4)
     absent = [q for q in qs if q["kind"] == "absent"]
     assert {q["near_miss"] for q in absent} == {True, False}
+
+
+def test_accepted_names(kq):
+    mod, d = kq
+    e = mod.parse(NEW.replace("Family: Fenwick", "Family: Fenwicks"))
+    assert set(mod.accepted("Fenwicks", e, {})) >= {"Fenwicks", "Fenwick"}       # plural or singular
+    e["Rook Thelanay"] = {"kind": "Characters", "Family": "Thelan"}
+    assert "Thelanay" in mod.accepted("Thelan", e, {})                          # the name its people use
+    e["Ash the Grey"] = {"kind": "Characters", "Family": "Thelan"}
+    assert "Grey" not in mod.accepted("Thelan", e, {})                          # not every last word
+    assert mod.accepted("Court wizard, aspiring", e, {}) == ["Court wizard, aspiring"]
+    assert "Oakvale" in mod.accepted("Oakden", e, {"Oakden": ["Oakvale"]})      # the DM's own aliases
+    assert mod.accepted(None, e, {}) == []

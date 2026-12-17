@@ -68,6 +68,8 @@ def parse(text: str) -> dict:
                 e["id"] = value.strip()
             elif key in FIELDS and value.strip() not in ("", "-"):
                 e[key] = value.strip()
+            elif key == "Tags":
+                e["tags"] = [t.strip() for t in value.split(",") if t.strip()]
         if "id" in e:
             out[m.group(1).strip()] = e
     return out
@@ -84,6 +86,53 @@ def snapshots(folder: Path) -> list:
 
 def _q(kind, question, answer, about, private, **more):
     return {"kind": kind, "question": question, "answer": answer, "about": about, "private": private, **more}
+
+
+def _forms(word: str) -> set:
+    """A name and its plural or singular (Fiachra, Fiachras)."""
+    w = word.strip()
+    out = {w}
+    if not re.fullmatch(r"[\w']+", w):      # a phrase or a title: no plural of it
+        return out
+    if w.endswith("es"):
+        out.add(w[:-2])
+    if w.endswith("s"):
+        out.add(w[:-1])
+    else:
+        out |= {w + "s", w + "es"}
+    return out
+
+
+def family_names(entries: dict) -> dict:
+    """family -> the surnames its members go by (Thelan: Thelanay): names
+    change over time, and the snapshot shows how its own people use them."""
+    out: dict = defaultdict(set)
+    for name, e in entries.items():
+        fam = e.get("Family")
+        if e["kind"] == "Characters" and fam and " " in name:
+            last = name.split()[-1]
+            if last != fam and _same_name(last, fam):      # Thelanay for Thelan, not "the Immolator"
+                out[fam].add(last)
+    return out
+
+
+def _same_name(a: str, b: str) -> bool:
+    import difflib
+    a, b = a.casefold(), b.casefold()
+    return a[:4] == b[:4] or difflib.SequenceMatcher(None, a, b).ratio() >= 0.7
+
+
+def accepted(answer, entries: dict, aliases: dict) -> list:
+    """Answers that count: the answer, its plural or singular, the surnames
+    a family's members use, and the DM's own aliases (a local file)."""
+    if answer is None:
+        return []
+    names = set(_forms(answer))
+    for n in family_names(entries).get(answer, ()):
+        names |= _forms(n)
+    for n in aliases.get(answer, []):
+        names |= _forms(n)
+    return sorted(names, key=lambda n: (n != answer, n))
 
 
 ASK = {
@@ -193,7 +242,7 @@ def changed_questions(history: list) -> list:
     return out
 
 
-def build(folder: Path, seed: int = 0, absent: int = 20) -> tuple:
+def build(folder: Path, seed: int = 0, absent: int = 20, aliases: dict | None = None) -> tuple:
     history = snapshots(folder)
     if not history:
         raise SystemExit(f"no snapshots in {folder}")
@@ -207,6 +256,10 @@ def build(folder: Path, seed: int = 0, absent: int = 20) -> tuple:
     for i, q in enumerate(qs, 1):
         q["id"] = f"k{i:04d}"
         q["snapshot"] = date
+        q["accept"] = accepted(q["answer"], entries, aliases or {})
+        # Which campaign an entry belongs to: planned chapters (Sunrise in the
+        # Valley hasn't been played) are records, not things that happened.
+        q["tags"] = sorted({t for name in q["about"] for t in entries.get(name, {}).get("tags", [])})
     return qs, date, len(entries)
 
 
@@ -216,8 +269,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--absent", type=int, default=20)
+    ap.add_argument("--aliases", type=Path, help="JSON: answer -> other names that count (kept local)")
     a = ap.parse_args()
-    qs, date, n = build(a.snapshots, a.seed, a.absent)
+    aliases = json.loads(a.aliases.read_text(encoding="utf-8")) if a.aliases and a.aliases.exists() else {}
+    qs, date, n = build(a.snapshots, a.seed, a.absent, aliases)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text("".join(json.dumps(q, ensure_ascii=False) + "\n" for q in qs), encoding="utf-8")
     kinds = defaultdict(int)
