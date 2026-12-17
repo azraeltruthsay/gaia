@@ -565,6 +565,10 @@ class SleepTaskScheduler:
                 return None
         except Exception:
             pass
+        # ybe1: a practice run holds her sleep so its adapter isn't cleared.
+        from gaia_core.cognition.sleep_hold import held
+        if held():
+            return None
         # r2kn: a pending wake signal means the user is (re)engaging — don't
         # start another task just to interrupt it seconds later. execute_task
         # clears the event on start, so without this gate a queued wake could

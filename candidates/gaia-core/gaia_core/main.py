@@ -1159,6 +1159,25 @@ async def generate_session_summary(session_id: str):
     }
 
 
+@app.post("/sleep/hold")
+async def sleep_hold(body: dict | None = None):
+    """Hold her sleep tasks for {"seconds": N} (at most an hour per request;
+    0 releases), e.g. while a practice run holds Prime's adapter (ybe1)."""
+    from gaia_core.cognition.sleep_hold import hold
+    body = body or {}
+    try:
+        seconds = float(body.get("seconds", 0))
+    except (TypeError, ValueError):
+        seconds = 0.0
+    return {"held": hold(seconds, str(body.get("reason") or ""), str(body.get("by") or "api"))}
+
+
+@app.get("/sleep/hold")
+async def sleep_hold_status():
+    from gaia_core.cognition.sleep_hold import held
+    return {"held": held()}
+
+
 @app.post("/api/gear/hold")
 async def gear_hold(request: Request):
     """Hold a park on purpose ({"hold": true, "reason": "..."}): messages don't
