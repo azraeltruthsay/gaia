@@ -183,3 +183,26 @@ def test_her_tests_get_the_given_setup_without_the_given_tests(bp):
     given = "import pytest\nfrom add import add\n\nclass Clock:\n    now = 0\n\ndef test_three():\n    assert 1\n"
     setup = bp.given_setup(given)
     assert "class Clock" in setup and "from add import add" in setup and "test_three" not in setup
+
+
+def test_each_call_keeps_its_thought_and_seconds(bp, monkeypatch):
+    """Her thought is kept beside her answer (44cn): her short thoughts that
+    led to passing code are what she can learn to think from."""
+    import io
+    import json as _json
+    practice = importlib.import_module("self_repair_practice")
+    events = [{"choices": [{"delta": {"reasoning_content": "Read the spec once."}}]},
+              {"choices": [{"delta": {"content": "```python\nx = 1\n```"}}]}]
+    raw = b"".join(b"data: " + _json.dumps(e).encode() + b"\n" for e in events) + b"data: [DONE]\n"
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Resp(raw))
+    answer = practice._ask_once("prime", "write x", 0.2, think=True)
+    assert answer == "```python\nx = 1\n```"
+    assert practice.LAST_CALL["thought"] == "Read the spec once." and practice.LAST_CALL["seconds"] >= 0
+    assert set(bp.last_call("fix_")) == {"fix_thought", "fix_seconds"}

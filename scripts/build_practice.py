@@ -92,6 +92,12 @@ socket.getaddrinfo = _blocked
 
 
 # ── tasks ─────────────────────────────────────────────────────────────────
+def last_call(prefix: str = "") -> dict:
+    """The thought and seconds of the call just made, to keep with its answer."""
+    import self_repair_practice as practice
+    return {prefix + k: v for k, v in practice.LAST_CALL.items()}
+
+
 def parse_task(text: str, task_id: str = "", level: int = 0) -> dict:
     task: dict = {"id": task_id, "level": level}
     name, lines = "", []
@@ -360,7 +366,7 @@ def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
     finally:
         practice.CLOSE_LINE = close
     tests, why = read_file_answer(answer)
-    record.update(prompt=prompt, answer=answer)
+    record.update(prompt=prompt, answer=answer, **last_call())
     if tests is None:
         record["outcome"] = f"no tests: {why}"
         return code, record
@@ -383,7 +389,7 @@ def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
     from gaia_common.utils.codemind_edit import read_answer
     edit = read_answer(answer, code)
     fixed = edit.code
-    record.update(fix_prompt=prompt, fix_answer=answer)
+    record.update(fix_prompt=prompt, fix_answer=answer, **last_call("fix_"))
     if fixed is None:
         record["outcome"] = f"fix unusable ({edit.why[:120]})"
         return code, record
@@ -470,7 +476,7 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
         # Her passing answers are what she may learn from, so each try keeps
         # the prompt it answered.
         row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why,
-                             "temperature": t})
+                             "temperature": t, **last_call()})
         if task.get("start") and tools_on():   # what she judged the change to be, and the tool she took
             edit = read_tools_answer(answer, task["start"])[2]
             row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)

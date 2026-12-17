@@ -165,6 +165,9 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     raise RuntimeError(f"adapter {want} kept being switched off")
 
 
+LAST_CALL: dict = {}   # the last call's thought and seconds (see the end of _ask_once)
+
+
 def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> str:
     """`prompt` is the first message, or the whole conversation so far. With
     `think`, Prime opens a thought first (the engine writes the <think>)."""
@@ -205,6 +208,7 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
     if stream:
         body["stream"] = True
     data = json.dumps(body).encode()
+    started = time.time()
     for _ in range(40):
         try:
             with urlopen(Request(f"{MINDS[mind]}/v1/chat/completions", headers=headers, data=data),
@@ -220,8 +224,14 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
     else:
         raise RuntimeError("rate limited too long")
     text = body.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+    # Her thought is kept beside the answer (44cn, 2026-12-16): her short
+    # thoughts that led to passing code are what she can learn to think from,
+    # and the time says what each call costs.
+    LAST_CALL.clear()
+    LAST_CALL["seconds"] = round(time.time() - started, 1)
     if "</think>" in text:  # the opening tag may be in the prompt, not the answer
-        text = text.rsplit("</think>", 1)[1]
+        thought, text = text.rsplit("</think>", 1)
+        LAST_CALL["thought"] = thought.replace("<think>", "", 1).strip()
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
