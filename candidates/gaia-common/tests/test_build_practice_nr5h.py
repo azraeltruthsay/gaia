@@ -191,3 +191,22 @@ def test_a_stream_that_breaks_is_not_her_answer():
     assert practice._read_stream(part + [b"data: [DONE]"])["choices"][0]["message"]["content"] == "hm</think>def f("
     with pytest.raises(ConnectionError, match="ended early"):
         practice._read_stream(part)
+
+
+def test_a_retry_carries_the_end_of_her_last_thought_when_asked(bp, monkeypatch):
+    task = {"file": "app.py"}
+    history = [("```python\nx = 1\n```", "visible tests fail", "FAILED test_x")]
+    monkeypatch.delenv("PRACTICE_CARRY_THOUGHT", raising=False)
+    assert "Your thinking" not in bp.retry_prompt("Task.", task, history, thought="I think x is 2.")
+    monkeypatch.setenv("PRACTICE_CARRY_THOUGHT", "1")
+    p = bp.retry_prompt("Task.", task, history, thought="I think x is 2.")
+    assert p.index("Your thinking") < p.index("Your last try") and "I think x is 2." in p
+    assert "Your thinking" not in bp.retry_prompt("Task.", task, history, thought="")
+
+
+def test_a_long_thought_keeps_its_end(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_THOUGHT_CHARS", "100")
+    thought = "restating the task\n" * 50 + "the first file keeps its plain name"
+    out = bp.carried(thought)
+    assert out.startswith("(the first part is left out)") and out.endswith("plain name")
+    assert len(out) < 140

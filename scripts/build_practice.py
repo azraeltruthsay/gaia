@@ -426,8 +426,27 @@ def changed(task: dict, code: str, out: str, tests: str, original_passed: bool) 
     return "\n\n" + text if text else ""
 
 
-def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> str:
-    """The next try: the task as before, her last answer and what happened."""
+def carry_thought_on() -> bool:
+    """Show her the end of her own last thought on a retry (Azrael,
+    2026-12-17: keep a thought in her mind past one call). Off by default."""
+    return os.environ.get("PRACTICE_CARRY_THOUGHT", "0") == "1"
+
+
+def carried(thought: str) -> str:
+    """The end of her last thought, where she was working out the details
+    (the start mostly restates the task), at most PRACTICE_THOUGHT_CHARS."""
+    keep = int(os.environ.get("PRACTICE_THOUGHT_CHARS", "8000"))
+    thought = (thought or "").strip()
+    if len(thought) <= keep:
+        return thought
+    cut = thought[-keep:]
+    cut = cut[cut.find("\n") + 1:] if "\n" in cut[:400] else cut
+    return "(the first part is left out)\n" + cut
+
+
+def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thought: str = "") -> str:
+    """The next try: the task as before, her last answer and what happened;
+    with carry_thought_on(), also the end of her thinking on it."""
     answer, outcome, why = history[-1]
     said = {"no usable code": "It couldn't be used",
             "breaks what worked": "It breaks something the code did before",
@@ -438,7 +457,9 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0) -> st
              "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
              f"Write the complete {task['file']} again, corrected, in one ```python code block.")
     shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
-    return (f"{prompt}\n\n--- Your last try ---\n{answer.strip()[:shown]}\n--- Result ---\n"
+    mind = (f"\n\n--- Your thinking on your last try (its end) ---\n{carried(thought)}"
+            if thought and carry_thought_on() else "")
+    return (f"{prompt}{mind}\n\n--- Your last try ---\n{answer.strip()[:shown]}\n--- Result ---\n"
             + (f"It does the same as your try {same_as}, so it fails the same way.\n" if same_as else "")
             + f"{said}:\n{why}\n\nThe tests are correct. {again}")
 
@@ -489,7 +510,7 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
             break
         key = code if code is not None else " ".join(answer.split())
         history.append((answer, outcome, why))
-        this = retry_prompt(prompt, task, history, seen.get(key, 0))
+        this = retry_prompt(prompt, task, history, seen.get(key, 0), row["tries"][-1].get("thought", ""))
         if key in seen:
             row.setdefault("repeats", []).append(rnd)
         if rnd == allowed and allowed < rounds + extra and len(history) > 1 \
