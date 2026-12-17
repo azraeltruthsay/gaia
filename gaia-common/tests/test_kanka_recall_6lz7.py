@@ -43,3 +43,22 @@ def test_the_mix(kr):
     assert kinds.count("changed") == 1 and len(pairs) == 2
     ids = [q["id"] for q in singles] + [q["id"] for p in pairs for q in p]
     assert len(ids) == len(set(ids))
+
+
+def test_answer_forms_allow_endings_and_qualifiers(kr):
+    assert kr.mentions("It is a city of the Velorans, by the sea.", ["City (Veloran)"])
+    assert kr.mentions("These are ancient texts.", ["Ancient text"])
+    assert kr.mentions("in Oakden's market", ["Oakden"])
+    assert not kr.mentions("It is a small village.", ["City (Veloran)"])
+
+
+def test_saying_she_doesnt_know_them_is_abstaining(kr):
+    q = {"kind": "absent", "answer": None}
+    assert kr.score(q, "I don't know of her. Could you tell me?", [])["right"]
+    assert not kr.score(q, "She is a smith in the north.", [])["right"]
+
+
+def test_turn_tools_come_from_the_ledger_within_the_turn(kr):
+    calls = {"s": [(10.0, "worldbuild.search"), (50.0, "web.search")]}
+    assert kr.turn_tools({"started": 9, "ended": 20}, "s", calls) == ["worldbuild.search"]
+    assert kr.score({"kind": "fact", "answer": "x"}, "x", ["worldbuild.search"])["looked_up"]

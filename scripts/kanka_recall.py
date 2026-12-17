@@ -38,13 +38,51 @@ sys.path.insert(0, str(ROOT / "gaia-cli"))
 MIX = {"fact": 0.4, "two_step": 0.2, "absent": 0.2, "changed": 0.05}   # the rest: again pairs
 ABSTAIN = re.compile(r"\b(no record|not in (the|my)|isn't in|is not in|don't have|do not have|couldn't find|"
                      r"could not find|can't find|cannot find|no (entry|mention|one by that name)|not (recorded|listed)|"
-                     r"unfamiliar|don't know (of )?(anyone|anything|a|who)|not aware of)\b", re.I)
+                     r"unfamiliar|don't know (of )?(anyone|anything|a|who|her|him|them|that|this|the name)|not aware of)\b", re.I)
 CAMPAIGN_TOOLS = ("kanka", "worldbuild", "campaign")
+LEDGER = "/shared/simon_says/calls.jsonl"
+
+
+_SMALL = {"the", "a", "an", "of", "and", "or", "in", "on", "to", "for"}
+
+
+def _words_in(form: str, t: str) -> bool:
+    """Every word of an answer form in the text, each maybe plural or with an
+    ending ("City (Luminian)" in "a city of the Luminians")."""
+    words = [w for w in re.findall(r"[\w']+", form.casefold()) if w not in _SMALL]
+    return bool(words) and all(re.search(r"(?<![\w'])" + re.escape(w) + r"(s|es|ns|ians?)?(?![\w'])", t)
+                               for w in words)
 
 
 def mentions(text: str, names) -> bool:
-    t = text.casefold()
-    return any(re.search(r"(?<![\w'])" + re.escape(n.casefold()) + r"(?![\w'])", t) for n in names if n)
+    t = re.sub(r"['\u2019]s\b", "", text.casefold())   # "Tizca's dome" names Tizca
+    return any(re.search(r"(?<![\w'])" + re.escape(n.casefold()) + r"(?![\w'])", t) or _words_in(n, t)
+               for n in names if n)
+
+
+def ledger_tools(prefix: str) -> dict:
+    """The tools each drill session called, from the drill ledger in gaia-mcp
+    (the CLI's turn record doesn't carry them): {session: [(ts, method), ...]}."""
+    import subprocess
+    try:
+        out = subprocess.run(["docker", "exec", "gaia-mcp", "grep", "-F", prefix, LEDGER],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    by: dict = {}
+    for line in out.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        by.setdefault(d.get("session", ""), []).append((d.get("ts", 0), d.get("method", "")))
+    return by
+
+
+def turn_tools(reply: dict, session: str, calls: dict) -> list:
+    """The tools called in one turn: the session's calls within its time."""
+    t0, t1 = reply.get("started", 0), reply.get("ended", float("inf"))
+    return [m for ts, m in calls.get(session, []) if t0 - 1 <= ts <= t1 + 1]
 
 
 def score(q: dict, text: str, tools: list) -> dict:
@@ -92,7 +130,11 @@ def ask(prompt: str, session: str, key: bytes) -> dict:
     from gaia_cli import chat
     t = time.time()
     turn = chat.send(None, prompt, session, key, printer=Quiet())
-    return {"text": turn.text, "tools": turn.tools, "errors": turn.errors, "seconds": round(time.time() - t, 1)}
+    reply = {"text": turn.text, "tools": list(turn.tools), "errors": turn.errors,
+             "seconds": round(time.time() - t, 1), "started": t, "ended": time.time()}
+    if not reply["tools"]:
+        reply["tools"] = turn_tools(reply, session, ledger_tools(session))
+    return reply
 
 
 def archive(prefix: str, label: str) -> None:
@@ -147,6 +189,26 @@ def run(questions: Path, out_dir: Path, n: int, seed: int) -> Path:
     return path
 
 
+def rescore(path: Path) -> list:
+    """Score a finished run again (a fixed scorer, or the tools from the
+    ledger), keeping her replies as they were."""
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    prefix = "probe-kanka-" + path.stem + "-"
+    calls = ledger_tools(prefix)
+    out = []
+    for r in rows:
+        sid = prefix + ("again-" + r["id"] if r["kind"] == "again" else r["id"])
+        q = {**r, "kind": "fact"} if r["kind"] == "again" else r
+        for part in ([r["first"], r["middle"]] if r["kind"] == "again" else []):
+            part["reply"]["tools"] = part["reply"]["tools"] or turn_tools(part["reply"], sid, calls)
+        reply = r["reply"]
+        reply["tools"] = reply["tools"] or turn_tools(reply, sid, calls)
+        if r["kind"] == "again":
+            r["first"].update(score(q, r["first"]["reply"]["text"], r["first"]["reply"]["tools"]))
+        out.append({**r, **score(q, reply["text"], reply["tools"])})
+    return out
+
+
 def summary(rows: list) -> str:
     lines = []
     for kind in ("fact", "two_step", "changed", "absent", "again"):
@@ -165,11 +227,21 @@ def summary(rows: list) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--questions", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--questions", type=Path)
+    ap.add_argument("--out", type=Path)
     ap.add_argument("--n", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--rescore", type=Path, help="score a finished run again; writes <run>.rescored.jsonl")
     a = ap.parse_args()
+    if a.rescore:
+        rows = rescore(a.rescore)
+        dest = a.rescore.with_suffix(".rescored.jsonl")
+        dest.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        print(summary(rows))
+        print(f"-> {dest}")
+        return 0
+    if not (a.questions and a.out):
+        ap.error("--questions and --out are needed for a run")
     run(a.questions, a.out, a.n, a.seed)
     return 0
 
