@@ -55,7 +55,7 @@ def _words_in(form: str, t: str) -> bool:
 
 
 def mentions(text: str, names) -> bool:
-    t = re.sub(r"['\u2019]s\b", "", text.casefold())   # "Tizca's dome" names Tizca
+    t = re.sub(r"['\u2019]s\b", "", text.casefold())   # "Oakden's market" names Oakden
     return any(re.search(r"(?<![\w'])" + re.escape(n.casefold()) + r"(?![\w'])", t) or _words_in(n, t)
                for n in names if n)
 
