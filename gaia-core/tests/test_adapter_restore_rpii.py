@@ -1,7 +1,12 @@
 """rpii: the gaia engine's adapter is one setting shared by every client. A
 one-shot call with an adapter put back gaia-core's own idea of it (usually
 None), so a CodeMind sleep task took another client's adapter away mid-run.
-What the engine had is what gets put back."""
+What the engine had is what gets put back.
+
+995m.3 (2026-12-18): now the request names its adapter and the engine runs
+it on that one beside others' requests; the shared setting is never touched."""
+import threading
+
 from gaia_core.models.vllm_remote_model import VLLMRemoteModel
 
 
@@ -37,32 +42,37 @@ def _model(engine, monkeypatch, own=None):
     m = VLLMRemoteModel.__new__(VLLMRemoteModel)
     m.endpoint, m._session, m._engine_kind = "http://gaia-prime:7777", engine, "gaia"
     m._active_adapter, m._loaded_adapters_remote = own, set()
+    m._request_adapter = threading.local()
     monkeypatch.setattr(m, "_resolve_adapter_path", lambda name: f"/models/{name}")
-    monkeypatch.setattr(m, "create_chat_completion", lambda **kw: {"ok": engine.active})
+    monkeypatch.setattr(m, "create_chat_completion", lambda **kw: {"adapter": _named(m)})
     return m
 
 
-def test_another_clients_adapter_is_put_back(monkeypatch):
+def _named(m):
+    """The adapter field a request built now would carry ("-": none)."""
+    payload = {}
+    m._name_adapter(payload)
+    return payload.get("adapter", "-")
+
+
+def test_another_clients_adapter_is_left_alone(monkeypatch):
     engine = Engine(active="prime_thinking_v3")
     m = _model(engine, monkeypatch, own=None)
     out = m.create_chat_completion_with_adapter("code-architect", [{"role": "user", "content": "x"}])
-    assert out == {"ok": "code-architect"}
-    assert engine.active == "prime_thinking_v3"
-    assert engine.sets == ["code-architect", "prime_thinking_v3"]
+    assert out == {"adapter": "code-architect"}
+    assert engine.active == "prime_thinking_v3" and engine.sets == []
 
 
-def test_base_model_stays_base(monkeypatch):
-    engine = Engine(active=None)
-    m = _model(engine, monkeypatch, own="stale")
+def test_requests_outside_name_no_adapter(monkeypatch):
+    m = _model(Engine(active=None), monkeypatch, own="stale")
     m.create_chat_completion_with_adapter("code-architect", [])
-    assert engine.active is None
+    assert _named(m) == "-"                 # whatever is set: not this call's adapter
 
 
-def test_unreadable_engine_falls_back_to_own_view(monkeypatch):
-    engine = Engine(active="prime_thinking_v3", status_ok=False)
-    m = _model(engine, monkeypatch, own=None)
-    m.create_chat_completion_with_adapter("code-architect", [])
-    assert engine.active is None  # the old behaviour, only when the engine can't say
+def test_an_adapter_that_cant_be_found_asks_for_the_base_model(monkeypatch):
+    m = _model(Engine(active="prime_thinking_v3"), monkeypatch)
+    monkeypatch.setattr(m, "_resolve_adapter_path", lambda name: None)
+    assert m.create_chat_completion_with_adapter("missing", []) == {"adapter": None}
 
 
 def test_a_streamed_answer_keeps_the_adapter_to_its_end(monkeypatch):
@@ -72,12 +82,32 @@ def test_a_streamed_answer_keeps_the_adapter_to_its_end(monkeypatch):
 
     def stream(**kw):
         for _ in range(3):
-            yield engine.active
+            yield _named(m)
     monkeypatch.setattr(m, "create_chat_completion", stream)
     chunks = m.create_chat_completion_with_adapter("prime_thinking_v3", [], stream=True)
-    assert engine.active is None            # nothing is switched until it is read
+    assert _named(m) == "-"                 # nothing is named until it is read
     assert next(chunks) == "prime_thinking_v3" and m.adapter_held("prime_thinking_v3")
-    chunks.close()                          # stopped early: put back
-    assert engine.active is None
+    chunks.close()                          # stopped early: named no longer
+    assert _named(m) == "-"
     assert list(m.create_chat_completion_with_adapter("prime_thinking_v3", [], stream=True)) == ["prime_thinking_v3"] * 3
-    assert engine.active is None
+    assert _named(m) == "-" and engine.sets == []
+
+
+def test_each_thread_names_its_own_adapter(monkeypatch):
+    """Two clients' calls side by side (a sleep task beside a chat turn)."""
+    m = _model(Engine(), monkeypatch)
+    gate, got = threading.Barrier(2), {}
+
+    def call(name):
+        def chat(**kw):
+            gate.wait()                     # both inside their call at once
+            return {"adapter": _named(m)}
+        with m._adapter_on(name):
+            got[name] = chat()
+    threads = [threading.Thread(target=call, args=(n,)) for n in ("code-architect", "prime_thinking_v3")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert got == {"code-architect": {"adapter": "code-architect"},
+                   "prime_thinking_v3": {"adapter": "prime_thinking_v3"}}

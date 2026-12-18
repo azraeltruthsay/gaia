@@ -93,6 +93,9 @@ class VLLMRemoteModel:
         # Skips redundant load calls on subsequent activations of the same
         # adapter within a process lifetime.
         self._loaded_adapters_remote: set = set()
+        # 995m.3: the adapter this thread's requests name ("adapter" in the
+        # payload); the engine runs each on its own, beside others' requests.
+        self._request_adapter = threading.local()
         # Engine kind — probed lazily on first adapter operation. 'gaia' means
         # the managed engine (requires /adapter/load + /adapter/set); 'vllm'
         # means real vLLM (LoRA name in payload model field is sufficient).
@@ -242,6 +245,7 @@ class VLLMRemoteModel:
             "temperature": temperature,
             "top_p": top_p,
         }
+        self._name_adapter(payload)
         if stop:
             payload["stop"] = stop
 
@@ -309,6 +313,7 @@ class VLLMRemoteModel:
             "temperature": temperature,
             "top_p": top_p,
         }
+        self._name_adapter(payload)
 
         payload.update(turn_ids())
 
@@ -525,7 +530,30 @@ class VLLMRemoteModel:
             logger.info("VLLMRemoteModel(gaia): adapter cleared")
             return
 
-        # Ensure loaded server-side (idempotent on our side via the cache)
+        if not self._ensure_loaded(adapter_name):
+            self._active_adapter = None
+            return
+
+        # Activate
+        try:
+            r = self._session.post(
+                f"{self.endpoint}/adapter/set",
+                json={"name": adapter_name},
+                timeout=10,
+            )
+            if r.status_code == 200:
+                self._active_adapter = adapter_name
+                logger.info("VLLMRemoteModel(gaia): active adapter set to %s", adapter_name)
+            else:
+                logger.warning("VLLMRemoteModel(gaia): /adapter/set HTTP %d", r.status_code)
+                self._active_adapter = None
+        except Exception as e:
+            logger.warning("VLLMRemoteModel(gaia): /adapter/set error: %s", e)
+            self._active_adapter = None
+
+    def _ensure_loaded(self, adapter_name: str) -> bool:
+        """The gaia engine has this adapter loaded (POST /adapter/load once per
+        name in this process). False when it can't be found or loaded."""
         if adapter_name not in self._loaded_adapters_remote:
             adapter_path = self._resolve_adapter_path(adapter_name)
             if adapter_path is None:
@@ -538,8 +566,7 @@ class VLLMRemoteModel:
                     "skipping load. Generation will use base model.",
                     adapter_name,
                 )
-                self._active_adapter = None
-                return
+                return False
             try:
                 r = self._session.post(
                     f"{self.endpoint}/adapter/load",
@@ -558,30 +585,12 @@ class VLLMRemoteModel:
                         "VLLMRemoteModel(gaia): /adapter/load failed for '%s': %s",
                         adapter_name, resp,
                     )
-                    # Don't set active — fall through with no adapter
-                    self._active_adapter = None
-                    return
+                    return False
             except Exception as e:
                 logger.warning("VLLMRemoteModel(gaia): /adapter/load error: %s", e)
-                self._active_adapter = None
-                return
+                return False
 
-        # Activate
-        try:
-            r = self._session.post(
-                f"{self.endpoint}/adapter/set",
-                json={"name": adapter_name},
-                timeout=10,
-            )
-            if r.status_code == 200:
-                self._active_adapter = adapter_name
-                logger.info("VLLMRemoteModel(gaia): active adapter set to %s", adapter_name)
-            else:
-                logger.warning("VLLMRemoteModel(gaia): /adapter/set HTTP %d", r.status_code)
-                self._active_adapter = None
-        except Exception as e:
-            logger.warning("VLLMRemoteModel(gaia): /adapter/set error: %s", e)
-            self._active_adapter = None
+        return True
 
     def _engine_active_adapter(self):
         """The adapter the gaia engine has active now (None = base model),
@@ -623,6 +632,23 @@ class VLLMRemoteModel:
 
     @contextmanager
     def _adapter_on(self, adapter_name: str):
+        if self._detect_engine_kind() == "gaia":
+            # 995m.3: the request names its adapter, and the engine runs it on
+            # that one beside other clients' requests; the shared setting is
+            # left alone. (Switching it took CodeMind's adapter away when
+            # another client changed it, 2026-12-17.)
+            name = adapter_name if adapter_name and self._ensure_loaded(adapter_name) else None
+            tl = self.__dict__.setdefault("_request_adapter", threading.local())
+            before = getattr(tl, "name", _UNKNOWN)
+            tl.name = name
+            try:
+                yield
+            finally:
+                if before is _UNKNOWN:
+                    del tl.name
+                else:
+                    tl.name = before
+            return
         prev = self._active_adapter
         # The engine's adapter is one setting every client shares: what was
         # active there is what gets put back, not what this client last set.
@@ -647,8 +673,17 @@ class VLLMRemoteModel:
             else:
                 self._active_adapter = prev
 
+    def _name_adapter(self, payload: dict) -> None:
+        """Inside _adapter_on on a gaia engine: the request names its adapter."""
+        name = getattr(getattr(self, "_request_adapter", None), "name", _UNKNOWN)
+        if name is not _UNKNOWN:
+            payload["adapter"] = name
+
     def adapter_held(self, adapter_name: str) -> bool:
-        """Whether the engine has this adapter on now. True when it can't say."""
+        """Whether the engine has this adapter on now. True when it can't say.
+        A request that names its adapter (995m.3) always has it."""
+        if getattr(getattr(self, "_request_adapter", None), "name", _UNKNOWN) == adapter_name:
+            return True
         active = self._engine_active_adapter() if self._detect_engine_kind() == "gaia" else self._active_adapter
         return active is _UNKNOWN or active == adapter_name
 
