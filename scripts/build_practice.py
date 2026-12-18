@@ -61,6 +61,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -359,12 +360,13 @@ def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
     """(code to score, record). One round: her tests, then a fix if they fail."""
     import self_repair_practice as practice
     record: dict = {}
-    close, practice.CLOSE_LINE = practice.CLOSE_LINE, SELF_TEST_CLOSE
+    close = practice.close_line()
+    practice.set_close_line(SELF_TEST_CLOSE)
     try:
         prompt = self_test_prompt(task, code)
         answer = ask(prompt, temperature)
     finally:
-        practice.CLOSE_LINE = close
+        practice.set_close_line(close)
     tests, why = read_file_answer(answer)
     record.update(prompt=prompt, answer=answer, **last_call())
     if tests is None:
@@ -656,7 +658,7 @@ def next_temperature(t: float, before: str, now: str, repeated: bool) -> tuple:
 
 
 def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: list, think: bool,
-        label: str = "", extra: int = 0) -> None:
+        label: str = "", extra: int = 0, parallel: int = 1) -> None:
     import self_repair_practice as practice
     tasks = load_tasks(work, levels, only)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -665,20 +667,32 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
                    f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
-    rows = []
-    for task in tasks:
+    rows, lock = [], threading.Lock()
+
+    def one(task: dict) -> None:
         from gaia_common.utils import codemind_edit
-        practice.CLOSE_LINE = ((codemind_edit.CLOSE_LINE if tools_on() else CLOSE_PATCH) if task.get("start")
-                               else CLOSE_FILE)
+        practice.set_close_line((codemind_edit.CLOSE_LINE if tools_on() else CLOSE_PATCH) if task.get("start")
+                                else CLOSE_FILE)
         try:
             row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps, extra)
         except Exception as e:  # noqa: BLE001 - the engine failed, not her: not scored
             print(f"L{task['level']} {task['id']}: not scored ({type(e).__name__}: {str(e)[:160]})", flush=True)
-            continue
-        rows.append(row)
-        with open(path, "a", encoding="utf-8") as fh:   # as it goes: a stalled run keeps what it has
-            fh.write(json.dumps(row) + "\n")
-        print(f"L{row['level']} {row['id']}: {' -> '.join(row['rounds'])} ({row['seconds']}s)", flush=True)
+            return
+        with lock:
+            rows.append(row)
+            with open(path, "a", encoding="utf-8") as fh:   # as it goes: a stalled run keeps what it has
+                fh.write(json.dumps(row) + "\n")
+            print(f"L{row['level']} {row['id']}: {' -> '.join(row['rounds'])} ({row['seconds']}s)", flush=True)
+
+    # Tasks side by side (995m.5): the engine decodes them together, each in
+    # its own slot. Each task's calls stay in order; only tasks overlap.
+    if parallel <= 1:
+        for task in tasks:
+            one(task)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            list(pool.map(one, tasks))
     print(f"\n{summary(rows)}\nscored {len(rows)} of {len(tasks)}; {path.name}")
 
 
@@ -776,6 +790,8 @@ def main() -> int:
                                 f"{EXAM_TEMPS} for --part exam), or auto: from {AUTO_START}, steered by "
                                 "what each try showed")
             p.add_argument("--think", action="store_true", help="Prime thinks before answering")
+            p.add_argument("--parallel", type=int, default=int(os.environ.get("PRACTICE_PARALLEL", "1")),
+                           help="tasks at once (the engine's slots; default 1, or PRACTICE_PARALLEL)")
     a = ap.parse_args()
     if a.cmd == "draw":
         d = draw(a.work, a.weights, a.start, a.exam, a.practice, a.seed)
@@ -795,7 +811,7 @@ def main() -> int:
     temps = a.temps or (EXAM_TEMPS if a.draw and a.part == "exam" else PRACTICE_TEMPS)
     run(a.work, a.mind, levels, only, a.rounds, [] if temps == "auto" else [float(t) for t in temps.split(",")],
         a.think,
-        label="exam" if a.draw and a.part == "exam" else "", extra=a.extra)
+        label="exam" if a.draw and a.part == "exam" else "", extra=a.extra, parallel=a.parallel)
     return 0
 
 

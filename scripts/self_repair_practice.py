@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -168,7 +169,53 @@ def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> st
     raise RuntimeError(f"adapter {want} kept being switched off")
 
 
-LAST_CALL: dict = {}   # the last call's thought and seconds (see the end of _ask_once)
+class _PerThread(dict):
+    """A dict per thread: tasks may run side by side (995m.5), and each must
+    read back its own last call, not its neighbour's."""
+    _local = threading.local()
+
+    def _d(self) -> dict:
+        if not hasattr(self._local, "d"):
+            self._local.d = {}
+        return self._local.d
+
+    def clear(self):
+        self._d().clear()
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __contains__(self, k):
+        return k in self._d()
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+    def items(self):
+        return self._d().items()
+
+    def __len__(self):
+        return len(self._d())
+
+    def __iter__(self):
+        return iter(self._d())
+
+
+LAST_CALL = _PerThread()   # the last call's thought and seconds (see the end of _ask_once)
+_close = threading.local()
+
+
+def close_line() -> str:
+    """The line her thought is closed with, for this thread's task."""
+    return getattr(_close, "line", None) or CLOSE_LINE
+
+
+def set_close_line(line: str | None) -> None:
+    """Per thread (995m.5); None goes back to the module's CLOSE_LINE."""
+    _close.line = line
 
 
 def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> str:
@@ -203,7 +250,7 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
             # Said where her thought is cut: the format rule at the end of the
             # prompt fades over 3000 tokens of thinking, and 13 of 21 unapplied
             # answers were a plain code block (runs 10-11). Engine: thinking_close_text.
-            body["chat_template_kwargs"]["thinking_close_text"] = CLOSE_LINE
+            body["chat_template_kwargs"]["thinking_close_text"] = close_line()
     # Stream from a local engine: its non-streaming proxy gives up after 300 s,
     # which long thinking passes (502s, 2026-12-11); a stream only needs tokens
     # to keep coming.

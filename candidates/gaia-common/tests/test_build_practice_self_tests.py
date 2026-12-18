@@ -97,7 +97,7 @@ def test_off_by_default(bp, monkeypatch):
 
 def test_an_exam_runs_near_its_likeliest_answers_and_practice_keeps_variety(bp, monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="", extra=0:
+    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="", extra=0, parallel=1:
                         seen.update(temps=temps, label=label))
     monkeypatch.setattr(bp, "load_draws", lambda work: {"w1": {"exam": ["t"], "practice": ["u"]}})
     for part, want, label in (("exam", [0.2], "exam"), ("practice", [0.6, 0.6, 0.7], "")):
