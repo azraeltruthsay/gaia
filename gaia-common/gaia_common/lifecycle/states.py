@@ -305,8 +305,9 @@ GEAR_INFO: Dict[LifecycleState, dict] = {
         "description": "Prime on GPU (gaia_cpp, Q8_0). Deep reasoning.",
         # 995m.2 (2026-12-17): Q8_0 on gaia_cpp, 16k context, q8_0 KV, with
         # the projector: 10.5 GB reported by the engine, 11.2 of 16.3 GB on the
-        # whole card. Was 4600 for torch NF4.
-        "vram_estimate_mb": 11200,
+        # whole card. Was 4600 for torch NF4. Three slots (995m.1, +1.24 GB
+        # each at 16K): 13.7.
+        "vram_estimate_mb": 13700,
     },
     LifecycleState.MEDITATION: {
         "gear": "T", "name": "Training",

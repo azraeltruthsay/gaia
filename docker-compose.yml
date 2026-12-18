@@ -182,6 +182,11 @@ services:
       # (empty), then recreate gaia-prime and gaia-orchestrator.
       - GAIA_CPP_KV_TYPE_GPU=q8_0
       - GAIA_CPP_MMPROJ=${PRIME_MMPROJ-/models/prime-mmproj.gguf}
+      # 995m.1: on the GPU Prime decodes up to 3 requests together (80 tok/s
+      # alone; 139/187 in total at 2/3, 69/62 each). Each slot keeps the full
+      # 16K context: +1.24 GB a slot. The CPU copy (gear 1) stays at one.
+      # Rollback: GAIA_CPP_SLOTS_GPU=1 (or remove), recreate gaia-prime.
+      - GAIA_CPP_SLOTS_GPU=${PRIME_SLOTS_GPU:-3}
       # 8, not 16 (2026-12-03, rdq1.7): CPU generation is memory-bandwidth
       # bound; Prime made 10.9 tok/s at 16 and 10.7 at 8, and at 16 it nearly
       # doubled Core's GPU calls in gear 1 (a tool selection 534 -> 976 ms

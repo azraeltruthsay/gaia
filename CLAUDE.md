@@ -67,7 +67,7 @@ GAIA's GPU lifecycle is a transmission system. States map to "gears":
 | **P** | PARKED | CPU (GGUF) | Unloaded | ~2.5 GB |
 | **1** | AWAKE | GPU (Q6_K GGUF) | CPU (GGUF) | ~13 GB |
 | **1+** | LISTENING | GPU (Q6_K GGUF) + ASR | CPU (GGUF) | ~15.3 GB |
-| **2** | FOCUSING | CPU (GGUF) | GPU (gaia_cpp Q8_0) | ~11.2 GB |
+| **2** | FOCUSING | CPU (GGUF) | GPU (gaia_cpp Q8_0, 3 slots) | ~13.7 GB |
 | **S** | SLEEP | CPU (GGUF) | Unloaded | ~2.5 GB |
 | **0** | DEEP_SLEEP | Unloaded | Unloaded | ~2.5 GB |
 | **T** | MEDITATION | Unloaded | Unloaded | Study owns GPU |
