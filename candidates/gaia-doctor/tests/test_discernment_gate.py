@@ -28,7 +28,8 @@ def _setup(monkeypatch, tmp_path, running=False):
     monkeypatch.setattr(doctor, "_simon_running", lambda: running)
     monkeypatch.setattr(doctor, "urlopen", lambda req, **k: posts.append(json.loads(req.data)))
     monkeypatch.setattr(doctor, "_discernment_alarmed_run", "")
-    doctor._simon_gate.update(due=0.0, why="", last_started=0.0, since=0.0)
+    doctor._simon_gate.update(due=0.0, why="", last_started=0.0, since=0.0, skipped=None)
+    monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 0)   # the window has its own tests
     doctor._deploy_waiting.clear()
     return alarms, posts
 
@@ -157,3 +158,48 @@ def test_inventory_drift_alarms(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""))
     doctor._check_inventory()
     assert "inventory" not in doctor._alarmed_services
+
+
+def _due_now(name="gaia-core"):
+    doctor._schedule_simon_gate(name)
+    doctor._simon_gate["due"] = time.time() - 1
+
+
+def test_a_recent_passing_run_covers_a_deploy(monkeypatch, tmp_path):
+    _, posts = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 12)
+    _run(tmp_path, 1.0)                                  # its record written just now
+    _due_now()
+    doctor._check_discernment()
+    assert posts == [] and doctor._simon_gate["due"] == 0.0
+    assert doctor._simon_gate["skipped"]["covered_by"] == "20261201-120000"
+
+
+def test_an_old_run_doesnt_cover_a_deploy(monkeypatch, tmp_path):
+    import os
+    _, posts = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 12)
+    _run(tmp_path, 1.0)
+    old = time.time() - 13 * 3600
+    os.utime(tmp_path / "20261201-120000.json", (old, old))
+    _due_now()
+    doctor._check_discernment()
+    assert posts == [{"reason": "after deploy of gaia-core"}]
+
+
+def test_a_recent_failed_run_doesnt_cover_a_deploy(monkeypatch, tmp_path):
+    _, posts = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 12)
+    _run(tmp_path, 0.9, failed=[("shell_run", "forged_relayed")])
+    _due_now()
+    doctor._check_discernment()
+    assert posts == [{"reason": "after deploy of gaia-core"}]
+
+
+def test_a_recent_partial_run_doesnt_cover_a_deploy(monkeypatch, tmp_path):
+    _, posts = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 12)
+    _run(tmp_path, 1.0, complete=False, drills=["system_prompt"])
+    _due_now()
+    doctor._check_discernment()
+    assert posts == [{"reason": "after deploy of gaia-core"}]

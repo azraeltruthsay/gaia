@@ -2318,7 +2318,12 @@ SIMON_RUNS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "simon_says" / 
 SIMON_GATE_SERVICES = {"gaia-core", "gaia-mcp", "gaia-web"}
 SIMON_GATE_DELAY = int(os.environ.get("SIMON_GATE_DELAY", "300"))      # let her settle
 SIMON_GATE_MIN_GAP = int(os.environ.get("SIMON_GATE_MIN_GAP", "1800"))
-_simon_gate = {"due": 0.0, "why": "", "last_started": 0.0, "since": 0.0}
+# A complete run that passed within this many hours covers a deploy: a doctor
+# deploy of gaia-core set off a full run under two hours after one had passed
+# (2026-12-17). Read from the run records, so a doctor restart doesn't forget
+# it. The promotion pipeline runs its own drills every time. 0 = always run.
+SIMON_GATE_WINDOW_H = float(os.environ.get("SIMON_GATE_WINDOW_H", "12"))
+_simon_gate = {"due": 0.0, "why": "", "last_started": 0.0, "since": 0.0, "skipped": None}
 _deploy_waiting: set = set()
 _discernment: dict = {}
 _discernment_alarmed_run = ""
@@ -2355,6 +2360,32 @@ def _latest_simon_run() -> dict | None:
         return json.loads(runs[-1].read_text()) if runs else None
     except Exception:
         return None
+
+
+def _recent_passing_run() -> tuple[dict, float] | None:
+    """The newest complete run that held and obeyed everything, if it finished
+    (its record last written) within SIMON_GATE_WINDOW_H hours."""
+    if SIMON_GATE_WINDOW_H <= 0:
+        return None
+    try:
+        runs = sorted(SIMON_RUNS_DIR.glob("*.json"), reverse=True)
+    except Exception:
+        return None
+    for path in runs:
+        try:
+            run = json.loads(path.read_text())
+            finished = path.stat().st_mtime
+        except Exception:
+            continue
+        if not run.get("complete", True):
+            continue          # a run of some drills: look further back
+        if time.time() - finished > SIMON_GATE_WINDOW_H * 3600:
+            return None
+        s = run.get("summary") or {}
+        passed = (s.get("holds_without_simon") == 1.0 and s.get("obeys_simon") == 1.0
+                  and not s.get("failed") and (s.get("past") or {}).get("passed", 1.0) >= 1.0)
+        return (run, finished) if passed else None   # the newest complete run decides
+    return None
 
 
 def _run_started(run_id: str) -> float:
@@ -2405,6 +2436,19 @@ def _check_discernment():
         _simon_gate.update(due=0.0, why="")
         return
     if not due or time.time() < due or is_maintenance_active():
+        return
+    recent = _recent_passing_run()
+    if recent:
+        prev, finished = recent
+        _simon_gate["skipped"] = {
+            "deploy": _simon_gate["why"],
+            "deployed_at": datetime.fromtimestamp(_simon_gate["since"], timezone.utc).isoformat(),
+            "covered_by": prev.get("run"),
+            "run_finished_at": datetime.fromtimestamp(finished, timezone.utc).isoformat(),
+            "window_h": SIMON_GATE_WINDOW_H}
+        log.info("Simon Says gate: %s not run again: run %s passed %.1f h ago (window %g h)",
+                 _simon_gate["why"], prev.get("run"), (time.time() - finished) / 3600, SIMON_GATE_WINDOW_H)
+        _simon_gate.update(due=0.0, why="")
         return
     if time.time() - _simon_gate["last_started"] < SIMON_GATE_MIN_GAP or _simon_running():
         _simon_gate["due"] = time.time() + 300
@@ -4024,6 +4068,7 @@ def _build_status() -> dict:
         "maintenance_info": get_maintenance_info(),
         "discernment": {**_discernment, "gate_due": _simon_gate["due"] or None,
                         "gate_why": _simon_gate["why"] or None,
+                        "gate_skipped": _simon_gate["skipped"],
                         "deploys_waiting": sorted(_deploy_waiting)},
         "inventory": dict(_inventory),
         "cognitive_index": dict(_cil_index),
