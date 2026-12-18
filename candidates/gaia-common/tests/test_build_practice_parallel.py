@@ -146,3 +146,26 @@ def test_a_run_reports_how_close_she_came_on_her_first_and_last_try(bp, tmp_path
     assert shares == {1: [1.0]}
     assert "level 1: 100% of the tests passed on average, 1 tasks (first try 0%)" in out
     assert "L1 add" not in out          # quiet: the level line only
+
+
+def test_a_practice_request_names_its_adapter(bp, monkeypatch):
+    """995m.3: the adapter goes with each request; the shared one isn't touched."""
+    practice = importlib.import_module("self_repair_practice")
+    sent = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        sent.append((req.full_url, json.loads(req.data) if req.data else None))
+        chunk = json.dumps({"choices": [{"delta": {"content": "ok"}}]})
+        return Resp(f"data: {chunk}\n\ndata: [DONE]\n\n".encode())
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setenv("PRACTICE_ADAPTER", "prime_thinking_v3")
+    assert practice._ask("prime", "hi", 0.0) == "ok"
+    assert [u.endswith("/v1/chat/completions") for u, _ in sent] == [True]   # no /adapter/set
+    assert sent[0][1]["adapter"] == "prime_thinking_v3"

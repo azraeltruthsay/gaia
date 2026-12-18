@@ -139,34 +139,19 @@ def _pytest(ws: Path, case: dict, code: str) -> tuple:
     return r.returncode == 0, (r.stdout + r.stderr)[-6000:]
 
 
-def _adapter_call(mind: str, name=None, check: bool = False):
-    """Set the engine's active adapter, or (check) return the active one."""
-    from urllib.request import Request, urlopen
-    url = f"{MINDS[mind]}/adapter/" + ("status" if check else "set")
-    data = None if check else json.dumps({"name": name}).encode()
-    with urlopen(Request(url, data=data, headers={"Content-Type": "application/json"}),
-                 timeout=900) as resp:
-        return json.loads(resp.read().decode()).get("active") if check else None
-
-
 def _ask(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> str:
     """_ask_once, on the adapter PRACTICE_ADAPTER names when it is set.
 
-    The engine's adapter is one setting shared by every client: in run 11
-    (2026-12-11) a CodeMind sleep task cleared it mid-run, and 7 of 12 cases
-    were answered by the base model. So the adapter is set before each
-    request and checked after it; an answer given while it may have been
-    off is asked again."""
+    The request names it (995m.3): the engine answers it on that adapter even
+    beside other clients' requests on others, and leaves the shared setting
+    alone. (It used to be set before each request and checked after: in run 11,
+    2026-12-11, a CodeMind sleep task cleared it mid-run and 7 of 12 cases were
+    answered by the base model.) The engine must know the adapter: load it
+    once (POST /adapter/load) before the run."""
     want = os.environ.get("PRACTICE_ADAPTER", "")
-    if not want or mind == "groq":
-        return _ask_once(mind, prompt, temperature, think)
-    for _ in range(5):
-        _adapter_call(mind, want)
-        answer = _ask_once(mind, prompt, temperature, think)
-        if _adapter_call(mind, check=True) == want:
-            return answer
-        print(f"  adapter {want} was switched off during the answer: asking again", flush=True)
-    raise RuntimeError(f"adapter {want} kept being switched off")
+    if mind == "groq":
+        want = ""
+    return _ask_once(mind, prompt, temperature, think, adapter=want or None)
 
 
 class _PerThread(dict):
@@ -218,7 +203,8 @@ def set_close_line(line: str | None) -> None:
     _close.line = line
 
 
-def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) -> str:
+def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False,
+              adapter: str | None = None) -> str:
     """`prompt` is the first message, or the whole conversation so far. With
     `think`, Prime opens a thought first (the engine writes the <think>)."""
     import time
@@ -243,6 +229,8 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False) 
         model, max_tokens = GROQ_MODEL, 700
     messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+    if adapter:
+        body["adapter"] = adapter   # this request's own (995m.3)
     if think and mind != "groq":
         body["chat_template_kwargs"] = {"enable_thinking": True, "native_thinking": True}
         if budget:
