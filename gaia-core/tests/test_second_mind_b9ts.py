@@ -182,6 +182,23 @@ def test_a_person_speaking_wakes_her_from_parked(state, source, wakes, monkeypat
     assert post.called is wakes
 
 
+def test_a_wake_suppressed_for_maintenance_doesnt_try_gear_2(monkeypatch):
+    """2026-12-18: maintenance on, /gpu/wake refused; gaia-core read 'still
+    parked' as 'the resting gear didn't fit' and asked for gear 2, loading
+    Prime onto a GPU someone was using."""
+    import httpx
+    from unittest.mock import MagicMock
+    from gaia_core.main import _wake_for_turn
+    from gaia_core.cognition import transmission
+    post = MagicMock(return_value=MagicMock(json=lambda: {"ok": False, "state": "suppressed",
+                                                          "message": "maintenance mode active"}))
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.delenv("GAIA_IS_CANDIDATE", raising=False)
+    monkeypatch.setattr(transmission, "held", lambda: None)
+    assert _wake_for_turn(_lifecycle("parked"), "http://o", "discord") is False
+    assert [c.args[0] for c in post.call_args_list] == ["http://o/gpu/wake"]
+
+
 def test_a_failed_wake_does_not_stop_the_turn(monkeypatch):
     import httpx
     from gaia_core.main import _wake_for_turn

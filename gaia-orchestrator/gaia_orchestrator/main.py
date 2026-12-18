@@ -1660,37 +1660,61 @@ class ConsciousnessRequest(BaseModel):
         return v
 
 
+def _maintenance_refusal(what: str, force: bool = False):
+    """A 409 while maintenance mode is on: someone is using the GPU (Azrael,
+    2026-12-18). /gpu/wake and /lifecycle/transition already refused, but
+    these shifts didn't, and gaia-core fell back to /consciousness/focusing
+    when its wake was refused: a Discord message loaded Prime anyway.
+    force=1 is for an operator who means it."""
+    from gaia_common.utils.maintenance import is_maintenance_active
+    if force or not is_maintenance_active():
+        return None
+    logger.info("%s suppressed: maintenance mode active", what)
+    return JSONResponse(status_code=409, content={"ok": False, "error": "maintenance mode active",
+                                                  "state": "suppressed"})
+
+
 @app.post("/consciousness/set")
-async def consciousness_set(request: ConsciousnessRequest):
+async def consciousness_set(request: ConsciousnessRequest, force: bool = False):
     """Set a tier's target consciousness level."""
     if _consciousness_matrix is None:
         raise HTTPException(status_code=501, detail="Consciousness matrix not initialized")
     from .consciousness_matrix import ConsciousnessLevel
     level = ConsciousnessLevel(request.level)
+    if level == ConsciousnessLevel.CONSCIOUS:   # onto the GPU
+        refused = _maintenance_refusal(f"{request.tier} to the GPU", force)
+        if refused:
+            return refused
     return await _consciousness_matrix.set_target(request.tier, level)
 
 
 @app.post("/consciousness/awake")
-async def consciousness_awake():
+async def consciousness_awake(force: bool = False):
     """Set AWAKE configuration via lifecycle clutch protocol.
 
     Flow: lifecycle declares AWAKE → clutch drains → consciousness loads tiers → clutch releases.
     """
     if _consciousness_matrix is None:
         raise HTTPException(status_code=501, detail="Consciousness matrix not initialized")
+    refused = _maintenance_refusal("AWAKE shift", force)
+    if refused:
+        return refused
     # Fire-and-forget — transitions go through lifecycle → execute_shift (can take minutes)
     asyncio.create_task(_consciousness_matrix.awake())
     return {"ok": True, "message": "AWAKE transition started (via lifecycle clutch)"}
 
 
 @app.post("/consciousness/focusing")
-async def consciousness_focusing():
+async def consciousness_focusing(force: bool = False):
     """Set FOCUSING configuration via lifecycle clutch protocol.
 
     Flow: clutch drains Core+Nano → unloads → VRAM clear → loads Prime → clutch releases.
     """
     if _consciousness_matrix is None:
         raise HTTPException(status_code=501, detail="Consciousness matrix not initialized")
+    refused = _maintenance_refusal("FOCUSING shift", force)
+    if refused:
+        return refused
     asyncio.create_task(_consciousness_matrix.focusing())
     return {"ok": True, "message": "FOCUSING transition started (via lifecycle clutch)"}
 

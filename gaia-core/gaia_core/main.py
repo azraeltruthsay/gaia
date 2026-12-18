@@ -208,7 +208,14 @@ def _wake_for_turn(lifecycle_client, orchestrator_url, source: str) -> bool:
         logger.info("Main: parked and spoken to; waking first")
         if os.getenv("GAIA_IS_CANDIDATE"):  # A candidate never drives the production gearbox (GAIA_IS_CANDIDATE).
             return False
-        ok = bool(httpx.post(f"{orchestrator_url}/gpu/wake", json={}, timeout=120).json().get("ok"))
+        woke = httpx.post(f"{orchestrator_url}/gpu/wake", json={}, timeout=120).json()
+        if woke.get("state") == "suppressed":
+            # maintenance mode: someone is using the GPU. Not a gear that
+            # didn't fit: don't try gear 2 instead (it loaded Prime anyway,
+            # 2026-12-18). She answers from the CPU.
+            logger.info("Main: wake suppressed (%s); answering from the CPU", woke.get("message") or "maintenance")
+            return False
+        ok = bool(woke.get("ok"))
         state = lifecycle_client.get_state_sync(timeout=3.0).state
         if getattr(state, "value", str(state)).lower() == "parked":
             # the resting gear didn't fit (gear 1 needs ~12.8 GB); gear 2 does
