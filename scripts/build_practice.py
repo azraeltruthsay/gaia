@@ -190,8 +190,11 @@ def build_prompt(task: dict) -> str:
                     f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{view}```\n\nRULES:\n"
                     "- The tests show part of the spec; the code must do all of it\n"
                     "- Standard library only\n\n"
-                    f"{codemind_edit.rules(folded)}\n"
-                    "Respond with ONLY the SCOPE and TOOL lines and the edit. No explanation.")
+                    f"{codemind_edit.rules(folded)}"
+                    + ("- After the edit you may write a line NOTES: and, below it, what you worked out that "
+                       "your next try should know\n" if notes_on() else "")
+                    + "\nRespond with ONLY the SCOPE and TOOL lines and the edit"
+                    + (", then your NOTES" if notes_on() else "") + ". No explanation.")
         return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
                 f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{task['start']}```\n\nRULES:\n"
                 "- The tests show part of the spec; the code must do all of it\n"
@@ -241,12 +244,36 @@ def read_tools_answer(answer: str, start: str) -> tuple:
 
 
 def read_answer_for(task: dict, answer: str) -> tuple:
-    """(code, why not)."""
+    """(code, why not). Her notes, when she writes them, aren't code."""
+    if notes_on():
+        answer = her_notes(answer)[0]
     if not task.get("start"):
         return read_file_answer(answer)
     if tools_on():
         return read_tools_answer(answer, task["start"])[:2]
     return read_patch_answer(answer, task["start"])
+
+
+# ── her notes (dw0q step 1, 2026-12-18) ───────────────────────────────────
+# Working notes she writes after her edit and reads on her next try: what she
+# worked out, in her own words. Off by default; screened against the carried
+# thought (qpjo). Code is never taken for notes: only a NOTES: line after her
+# last code block starts them.
+CLOSE_NOTES = "That's my thinking time. Now my answer: SCOPE, TOOL, the edit, then my NOTES:"
+_NOTES = re.compile(r"^[ \t]*NOTES:[ \t]*", re.M)
+
+
+def notes_on() -> bool:
+    return os.environ.get("PRACTICE_NOTES", "0") == "1"
+
+
+def her_notes(answer: str) -> tuple:
+    """(the answer without its notes, her notes or "")."""
+    fence = max(answer.rfind("```"), answer.rfind(">>>>>>> REPLACE"))   # the end of her last code
+    for m in _NOTES.finditer(answer):
+        if m.start() > fence:
+            return answer[:m.start()].rstrip(), answer[m.end():].strip()
+    return answer, ""
 
 
 def attempt_code(task: dict, answer: str) -> str | None:
@@ -450,6 +477,7 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thoug
     """The next try: the task as before, her last answer and what happened;
     with carry_thought_on(), also the end of her thinking on it."""
     answer, outcome, why = history[-1]
+    answer, notes = her_notes(answer) if notes_on() else (answer, "")
     said = {"no usable code": "It couldn't be used",
             "breaks what worked": "It breaks something the code did before",
             "visible tests fail": "It runs, but the tests fail"}[outcome]
@@ -461,6 +489,8 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thoug
     shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
     mind = (f"\n\n--- Your thinking on your last try (its end) ---\n{carried(thought)}"
             if thought and carry_thought_on() else "")
+    if notes:
+        mind += f"\n\n--- Your notes from your last try ---\n{notes[:shown]}"
     return (f"{prompt}{mind}\n\n--- Your last try ---\n{answer.strip()[:shown]}\n--- Result ---\n"
             + (f"It does the same as your try {same_as}, so it fails the same way.\n" if same_as else "")
             + f"{said}:\n{why}\n\nThe tests are correct. {again}")
@@ -500,8 +530,10 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
         # the prompt it answered.
         row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why,
                              "temperature": t, **last_call()})
+        if notes_on():
+            row["tries"][-1]["her_notes"] = her_notes(answer)[1]
         if task.get("start") and tools_on():   # what she judged the change to be, and the tool she took
-            edit = read_tools_answer(answer, task["start"])[2]
+            edit = read_tools_answer(her_notes(answer)[0] if notes_on() else answer, task["start"])[2]
             row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)
         row["rounds"].append(outcome)
         if outcome in VISIBLE_PASSED:
@@ -676,8 +708,8 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
 
     def one(task: dict) -> None:
         from gaia_common.utils import codemind_edit
-        practice.set_close_line((codemind_edit.CLOSE_LINE if tools_on() else CLOSE_PATCH) if task.get("start")
-                                else CLOSE_FILE)
+        practice.set_close_line(((CLOSE_NOTES if notes_on() else codemind_edit.CLOSE_LINE) if tools_on()
+                                 else CLOSE_PATCH) if task.get("start") else CLOSE_FILE)
         try:
             row = run_task(task, lambda p, t: practice._ask(mind, p, t, think), rounds, temps, extra)
         except Exception as e:  # noqa: BLE001 - the engine failed, not her: not scored
