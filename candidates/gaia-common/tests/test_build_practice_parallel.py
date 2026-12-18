@@ -129,3 +129,20 @@ def test_a_parallel_run_scores_every_task_once_two_at_a_time(bp, monkeypatch, tm
     rows = [json.loads(line) for f in tmp_path.glob("results-*.jsonl") for line in f.read_text().splitlines()]
     assert sorted(r["id"] for r in rows) == ["a", "b", "c"]
     assert most[0] == 2
+
+
+def test_a_run_reports_how_close_she_came_on_her_first_and_last_try(bp, tmp_path, capsys):
+    """Built or not hides progress: a run also prints the share of the tests
+    her first and her last try passed (2026-12-18)."""
+    (tmp_path / "tasks" / "level1").mkdir(parents=True)
+    (tmp_path / "tasks" / "level1" / "add.task").write_text(TASK, encoding="utf-8")
+    unchanged = "SCOPE: change add\nTOOL: functions\n```python\ndef add(a, b):\n    return a + b\n```"
+    row = {"id": "add", "level": 1, "outcome": "built", "rounds": ["visible tests fail", "built"],
+           "tries": [{"answer": unchanged}, {"answer": FULL}]}
+    results = tmp_path / "results.jsonl"
+    results.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    shares = bp.near(tmp_path, [results], quiet=True)
+    out = capsys.readouterr().out
+    assert shares == {1: [1.0]}
+    assert "level 1: 100% of the tests passed on average, 1 tasks (first try 0%)" in out
+    assert "L1 add" not in out          # quiet: the level line only

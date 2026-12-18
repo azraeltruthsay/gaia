@@ -556,23 +556,28 @@ def tests_passed(task: dict, code: str | None) -> int:
     return n
 
 
-def near(work: Path, files: list) -> dict:
+def near(work: Path, files: list, quiet: bool = False) -> dict:
     """How close saved answers came: per task, the share of its tests her last
     try passes. Built or not says nothing about progress while most fail; this
     does. Costs no mind's time. A feature task also shows what the untouched
     code passes."""
-    tasks, shares = {t["id"]: t for t in load_tasks(work)}, {}
+    tasks, shares, firsts = {t["id"]: t for t in load_tasks(work)}, {}, {}
     for f in files:
         for row in map(json.loads, filter(None, Path(f).read_text(encoding="utf-8").splitlines())):
             task = tasks[row["id"]]
             total = tests_passed(task, task["solution"])
             got = [tests_passed(task, attempt_code(task, t["answer"])) for t in row["tries"]]
             shares.setdefault(task["level"], []).append(got[-1] / total)
+            firsts.setdefault(task["level"], []).append(got[0] / total)
+            if quiet:
+                continue
             print(f"L{task['level']} {task['id']}: {' -> '.join(map(str, got))} of {total}"
                   + (f" (untouched: {tests_passed(task, task['start'])})" if task.get("start") else "")
                   + (" built" if row["outcome"] == "built" else ""), flush=True)
     for level, got in sorted(shares.items()):
-        print(f"level {level}: {sum(got) / len(got):.0%} of the tests passed on average, {len(got)} tasks")
+        first = firsts[level]
+        print(f"level {level}: {sum(got) / len(got):.0%} of the tests passed on average, {len(got)} tasks"
+              f" (first try {sum(first) / len(first):.0%})", flush=True)
     return shares
 
 
@@ -694,6 +699,8 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
         with ThreadPoolExecutor(max_workers=parallel) as pool:
             list(pool.map(one, tasks))
     print(f"\n{summary(rows)}\nscored {len(rows)} of {len(tasks)}; {path.name}")
+    if rows:   # graded too: built or not hides how close she came (2026-12-18)
+        near(work, [path], quiet=True)
 
 
 def check(work: Path, levels: list, only: list) -> int:
