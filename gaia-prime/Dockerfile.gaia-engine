@@ -29,8 +29,12 @@ RUN ln -s /usr/local/cuda/lib64/stubs/libcuda.so /usr/lib/x86_64-linux-gnu/libcu
     && ln -s /usr/lib/x86_64-linux-gnu/libcuda.so.1 /usr/lib/x86_64-linux-gnu/libcuda.so \
     && ldconfig
 
+# HF_UI_VERSION: llama-server's web UI assets for this tag. A shallow clone
+# reads as build "b1", which has none, and the "latest" fallback no longer
+# matches b11804's file list (the build failed, 2026-12-17).
 RUN git clone --depth 1 --branch ${LLAMA_CPP_TAG} https://github.com/ggml-org/llama.cpp.git \
     && cd llama.cpp \
+    && export HF_UI_VERSION=${LLAMA_CPP_TAG} \
     && cmake -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DGGML_CUDA=ON \
