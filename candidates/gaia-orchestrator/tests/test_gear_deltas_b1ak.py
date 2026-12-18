@@ -112,10 +112,12 @@ class _Matrix:
 def test_a_real_wake_records_what_it_added(machine):
     # The recorder sat in the wrong method at first and never ran (2026-11-24).
     from gaia_common.lifecycle.states import TransitionTrigger
-    m = machine(2200)
+    # 1500 MB of others: gear 2 with three Prime slots needs 13700 (995m.1),
+    # and 2200 + 13700 no longer fits the 16.3 GB card.
+    m = machine(1500)
     m.VRAM_SETTLE_MAX_S = 0
     m._tier_endpoints = {}
-    m._consciousness_matrix = _Matrix(m._gpu_manager, 14400)
+    m._consciousness_matrix = _Matrix(m._gpu_manager, 13700)
 
     async def nothing(*a, **k):
         return None
