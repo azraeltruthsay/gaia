@@ -665,6 +665,54 @@ def draw(work: Path, weights: str, start: str = UNTRAINED, exam: int = 10, pract
     return out
 
 
+# ── lessons (ltsu) ────────────────────────────────────────────────────────
+# Training material is only her own passing practice answers (Azrael,
+# 2026-12-14/16): from tasks in a draw's practice part (so they count as
+# practised and are never examined), the try that built, re-checked against
+# every test here, and only where she closed her thought herself. A thought
+# cut at its budget ends with a close line the harness wrote, not her words.
+CLOSE_LINES = (CLOSE_FILE, CLOSE_PATCH, CLOSE_NOTES)
+
+
+def harness_closed(thought: str) -> bool:
+    from gaia_common.utils.codemind_edit import CLOSE_LINE
+    end = (thought or "").rstrip()[-200:]
+    return any(line in end for line in CLOSE_LINES + (CLOSE_LINE,))
+
+
+def lessons(work: Path, weights: str, results: list) -> tuple:
+    """(lesson rows for train_core_thinking.py, counts of what was left out)."""
+    practice = set(load_draws(work)[weights]["practice"])
+    tasks = {t["id"]: t for t in load_tasks(work)}
+    rows, left = [], {"not in the practice part": 0, "not built": 0, "fails a test here": 0,
+                      "thought cut at its budget": 0, "no thought": 0}
+    for path in results:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            if row["id"] not in practice:
+                left["not in the practice part"] += 1
+                continue
+            last = row["tries"][-1]
+            if row["outcome"] != "built" or last["outcome"] != "built":
+                left["not built"] += 1
+                continue
+            task = tasks[row["id"]]
+            code = attempt_code(task, last["answer"])
+            if code is None or not run_tests(task, code, ("keep", "visible", "hidden"))[0]:
+                left["fails a test here"] += 1
+                continue
+            thought = (last.get("thought") or "").strip()
+            if not thought:
+                left["no thought"] += 1
+            elif harness_closed(thought):
+                left["thought cut at its budget"] += 1
+            else:
+                rows.append({"messages": [{"role": "user", "content": last["prompt"]}], "thought": thought,
+                             "answer": last["answer"].strip(), "closed": True, "task": row["id"],
+                             "level": row["level"], "round": last["round"], "source": Path(path).name})
+    return rows, left
+
+
 # An exam measures the weights, so its answers are close to the most likely
 # ones: at 0.6 one run of 30 couldn't tell two kinds of feedback apart (7
 # better, 7 worse, 16 the same; 44cn part 4, 2026-12-16). Not 0: in thinking
@@ -809,6 +857,11 @@ def main() -> int:
     p.add_argument("--exam", type=int, default=10, help="tasks per level")
     p.add_argument("--practice", type=int, default=10, help="tasks per level")
     p.add_argument("--seed", type=int)
+    p = sub.add_parser("lessons", help="her passing practice answers, as training rows")
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--draw", required=True, help="the weights these lessons train (their draw's practice part)")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("results", type=Path, nargs="+")
     p = sub.add_parser("near")
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("results", type=Path, nargs="+", help="results files of a run")
@@ -836,6 +889,12 @@ def main() -> int:
         d = draw(a.work, a.weights, a.start, a.exam, a.practice, a.seed)
         print(f"{d['weights']} from {d['start']}, seed {d['seed']}\nexam: {', '.join(d['exam'])}\n"
               f"practice: {', '.join(d['practice'])}")
+        return 0
+    if a.cmd == "lessons":
+        rows, left = lessons(a.work, a.draw, a.results)
+        a.out.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        print(f"{len(rows)} lessons to {a.out}; left out: "
+              + ", ".join(f"{k} {v}" for k, v in left.items() if v))
         return 0
     if a.cmd == "near":
         near(a.work, a.results)
