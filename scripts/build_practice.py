@@ -256,15 +256,15 @@ def read_answer_for(task: dict, answer: str) -> tuple:
 
 # ── her notes (dw0q step 1, 2026-12-18) ───────────────────────────────────
 # Working notes she writes after her edit and reads on her next try: what she
-# worked out, in her own words. Off by default; screened against the carried
-# thought (qpjo). Code is never taken for notes: only a NOTES: line after her
-# last code block starts them.
+# worked out, in her own words. On by default since 2026-12-19 (995m.7: best of
+# three arms against the baseline and the carried thought; PRACTICE_NOTES=0 off).
+# Code is never taken for notes: only a NOTES: line after her last code starts them.
 CLOSE_NOTES = "That's my thinking time. Now my answer: SCOPE, TOOL, the edit, then my NOTES:"
 _NOTES = re.compile(r"^[ \t]*NOTES:[ \t]*", re.M)
 
 
 def notes_on() -> bool:
-    return os.environ.get("PRACTICE_NOTES", "0") == "1"
+    return os.environ.get("PRACTICE_NOTES", "1") == "1"
 
 
 def her_notes(answer: str) -> tuple:
