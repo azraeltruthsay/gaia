@@ -375,7 +375,15 @@ def _passing(tests: str, task: dict, code: str) -> list:
 
 
 def fix_prompt(task: dict, code: str, report: str) -> str:
-    """The feature prompt with her code as the code, and her own failing tests."""
+    """The feature prompt with her code as the code, and her own failing tests.
+    A task that writes a whole file (levels 1-2) asks for the whole file again."""
+    if not task.get("start"):
+        return (build_prompt(task) + f"\n\nYOUR CODE ({task['file']}):\n```python\n{code}```\n\n"
+                "It passes the given tests. You wrote tests for the rest of the spec, and on this code these "
+                "fail:\n" + report
+                + "\n\nWhere the code misses the spec, fix the code. Where one of your tests is wrong about the "
+                f"spec, leave the code as it is for that. Write the complete {task['file']} again, in one "
+                "```python code block.")
     return (build_prompt({**task, "start": code})
             + "\n\nThe code above is yours: it passes the given tests. You wrote tests for the rest of the "
             "spec, and on this code these fail:\n" + report
@@ -415,12 +423,15 @@ def self_check(task: dict, code: str, ask, temperature: float) -> tuple:
                      + "; ".join(f"{n} ({e})" for n, e in broken) if broken else "")
     prompt = fix_prompt(task, code, report)
     answer = ask(prompt, temperature)
-    from gaia_common.utils.codemind_edit import read_answer
-    edit = read_answer(answer, code)
-    fixed = edit.code
+    if task.get("start"):
+        from gaia_common.utils.codemind_edit import read_answer
+        edit = read_answer(answer, code)
+        fixed, unusable = edit.code, edit.why
+    else:
+        fixed, unusable = read_file_answer(answer)
     record.update(fix_prompt=prompt, fix_answer=answer, **last_call("fix_"))
     if fixed is None:
-        record["outcome"] = f"fix unusable ({edit.why[:120]})"
+        record["outcome"] = f"fix unusable ({(unusable or '')[:120]})"
         return code, record
     if fixed == code:
         record["outcome"] = "she left the code as it was"
@@ -537,7 +548,7 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
             row["tries"][-1].update(tool=edit.tool, scope=edit.scope.said, wrote=edit.wrote, notes=edit.notes)
         row["rounds"].append(outcome)
         if outcome in VISIBLE_PASSED:
-            if self_tests_on() and task.get("start") and tools_on():
+            if self_tests_on() and (tools_on() or not task.get("start")):   # not on bare patches
                 code, row["self_check"] = self_check(task, code, ask, t)
                 outcome, why = judge(task, code)
                 row["rounds"].append(outcome)
