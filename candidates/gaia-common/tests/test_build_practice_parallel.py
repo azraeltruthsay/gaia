@@ -169,3 +169,28 @@ def test_a_practice_request_names_its_adapter(bp, monkeypatch):
     assert practice._ask("prime", "hi", 0.0) == "ok"
     assert [u.endswith("/v1/chat/completions") for u, _ in sent] == [True]   # no /adapter/set
     assert sent[0][1]["adapter"] == "prime_thinking_v3"
+
+
+def test_a_busy_engine_is_waited_for_not_scored(bp, monkeypatch):
+    """2026-12-19: a 503 with retry_after_ms failed a whole run at once."""
+    from urllib.error import HTTPError
+    practice = importlib.import_module("self_repair_practice")
+    calls, slept = [], []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        calls.append(1)
+        if len(calls) < 3:
+            raise HTTPError(req.full_url, 503, "busy", {}, io.BytesIO(b'{"retry_after_ms": 2000}'))
+        chunk = json.dumps({"choices": [{"delta": {"content": "ok"}}]})
+        return Resp(f"data: {chunk}\n\ndata: [DONE]\n\n".encode())
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("time.sleep", slept.append)
+    assert practice._ask_once("prime", "hi") == "ok"
+    assert len(calls) == 3 and slept == [2.0, 2.0]

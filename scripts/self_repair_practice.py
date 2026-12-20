@@ -254,6 +254,15 @@ def _ask_once(mind: str, prompt, temperature: float = 0.1, think: bool = False,
                 body = _read_stream(resp) if stream else json.loads(resp.read().decode())
             break
         except HTTPError as e:
+            if e.code == 503:   # the engine busy for now (draining, a stall): it says when to try again
+                try:
+                    wait = float(json.loads(e.read().decode() or "{}").get("retry_after_ms") or 5000) / 1000
+                except ValueError:
+                    wait = 5.0
+                wait = min(max(wait, 1.0), 30.0)
+                print(f"  503: waiting {wait:.0f}s", flush=True)
+                time.sleep(wait)
+                continue
             if e.code != 429:
                 raise
             wait = float(e.headers.get("retry-after") or 30)
