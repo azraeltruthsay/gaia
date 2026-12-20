@@ -242,3 +242,11 @@ def test_a_whole_file_task_gets_her_tests_and_one_whole_file_fix(bp):
     assert "SECRET" not in "".join(asked)
     assert "test_none_counts_as_zero" in asked[2] and "Write the complete add.py again" in asked[2]
     assert "SCOPE" not in asked[2]
+
+
+def test_blind_tests_are_written_without_her_code(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_SELF_TESTS_BLIND", "1")
+    row, asked = play(bp, HALF, MY_TESTS, FULL)
+    assert "return a + b + c" not in asked[1] and "None counts as 0" in asked[1]
+    assert "return a + b + c" in asked[2]                        # the fix still works on her code
+    assert row["outcome"] == "built"

@@ -317,12 +317,18 @@ def self_tests_on() -> bool:
     return os.environ.get("PRACTICE_SELF_TESTS") == "1"
 
 
+def self_tests_blind() -> bool:
+    """Her tests written from the spec alone, without her code (2026-12-19:
+    seeing it, 36% of her tests repeated her code's misreading of the spec)."""
+    return os.environ.get("PRACTICE_SELF_TESTS_BLIND") == "1"
+
+
 def self_test_prompt(task: dict, code: str) -> str:
     module = task["file"].removesuffix(".py")
+    shown = "" if self_tests_blind() else f"YOUR CODE ({task['file']}):\n```python\n{code}```\n\n"
     return (f"You are CodeMind, GAIA's code self-improvement layer. Your code for the feature below passes "
             f"the tests you were given. The spec says more than they check.\n\n"
-            f"Feature: {task['title']}\n\n{task['spec']}\n\n"
-            f"YOUR CODE ({task['file']}):\n```python\n{code}```\n\n"
+            f"Feature: {task['title']}\n\n{task['spec']}\n\n{shown}"
             f"The tests you were given:\n```python\n{task['visible']}```\n\n"
             "Write pytest tests for what the spec says that these tests don't check: a test for each such "
             f"sentence of the spec, named for what it checks. Import from {module} as the tests above do. "
