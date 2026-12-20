@@ -161,6 +161,103 @@ def run_tests(task: dict, code: str, which: tuple) -> tuple:
         return r.returncode == 0, (r.stdout + r.stderr).replace(tmp + "/", "")[-8000:]
 
 
+# ── what her code did (2026-12-20) ────────────────────────────────────────
+# 49 of 77 failed baseline answers failed tests she could see, often on a rule
+# she had stated right (a slip, a branch that never runs). A fact about her
+# code, not a rule for her: the first failing test she can see is run again
+# under a tracer, and her retry shows the lines of her file it ran with the
+# values they set. Never for hidden tests.
+_TRACER = r'''
+import importlib, inspect, linecache, reprlib, sys, tempfile
+from pathlib import Path
+FILE, MOD, TEST, HEAD, TAIL = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+r = reprlib.Repr(); r.maxstring = 48; r.maxother = 48; r.maxlist = r.maxtuple = r.maxset = r.maxdict = 6; r.maxlevel = 3
+fn = getattr(importlib.import_module(MOD), TEST)
+args = {}
+for name in inspect.signature(fn).parameters:
+    if name != "tmp_path":
+        sys.exit(0)
+    args[name] = Path(tempfile.mkdtemp())
+steps, seen, count = [], {}, [0]
+def note(text):
+    count[0] += 1
+    steps.append(text)
+    if len(steps) > HEAD + TAIL:
+        del steps[HEAD]
+def tracer(frame, event, arg):
+    if not frame.f_code.co_filename.endswith("/" + FILE):
+        return None
+    key = id(frame)
+    if event in ("line", "return"):
+        now = {k: v for k, v in frame.f_locals.items() if not k.startswith("__")}
+        old = seen.get(key)
+        changed = [k for k in now if old is None or k not in old or old[k] is not now[k]] if old is not None else []
+        for k in changed:
+            try:
+                note(f"        {k} = {r.repr(now[k])}")
+            except Exception:
+                note(f"        {k} = <can't be shown>")
+        seen[key] = dict(now)
+    if event == "call":
+        seen[key] = {k: v for k, v in frame.f_locals.items() if not k.startswith("__")}
+        note(f"  -> {frame.f_code.co_name}(" + ", ".join(f"{k}={r.repr(v)}" for k, v in seen[key].items()) + ")")
+    elif event == "line":
+        text = linecache.getline(frame.f_code.co_filename, frame.f_lineno).rstrip()
+        if not (text.rstrip().endswith(",") or text.strip()[:1] in ")]}"):    # inside a call or a literal
+            note(f"  {frame.f_lineno:4d}| {text}")
+    elif event == "return":
+        note(f"  <- {frame.f_code.co_name} returns {r.repr(arg)}")
+        seen.pop(key, None)
+    elif event == "exception":
+        note(f"  !! {arg[0].__name__}: {r.repr(str(arg[1]))}")
+    return tracer
+sys.settrace(tracer)
+try:
+    fn(**args)
+except BaseException:
+    pass
+finally:
+    sys.settrace(None)
+cut = count[0] - len(steps)
+if cut > 0:
+    steps.insert(HEAD, f"  ... {cut} steps left out ...")
+print("\n".join(steps))
+'''
+
+
+def trace_on() -> bool:
+    return os.environ.get("PRACTICE_TRACE") == "1"
+
+
+def trace(task: dict, code: str, section: str, out: str) -> str:
+    """What her code did in the first failing `section` test ("visible" or
+    "keep" only), as text for her next try; "" when it can't be shown."""
+    if section not in ("visible", "keep"):
+        return ""
+    m = re.search(rf"^(?:FAILED|ERROR) test_{section}\.py::(test_\w+)", out or "", re.M)
+    if not m:
+        return ""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / task["file"]).write_text(code, encoding="utf-8")
+        (root / f"test_{section}.py").write_text(task[section], encoding="utf-8")
+        (root / "conftest.py").write_text(_NO_NETWORK, encoding="utf-8")
+        (root / "trace_run.py").write_text("import conftest\n" + _TRACER, encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": tmp, "HOME": tmp, "TMPDIR": tmp,
+               "PYTHONDONTWRITEBYTECODE": "1", "TZ": "UTC", "LANG": "C.UTF-8"}
+        try:
+            r = subprocess.run([sys.executable, "trace_run.py", task["file"], f"test_{section}", m.group(1),
+                                "25", "70"], cwd=tmp, env=env, capture_output=True, text=True,
+                               timeout=TEST_TIMEOUT, preexec_fn=_limits)
+        except subprocess.TimeoutExpired:
+            return ""
+        steps = r.stdout.strip()
+    if not steps:
+        return ""
+    return (f"\n\nWhat your code did in {m.group(1)} (the lines of {task['file']} it ran, with the values "
+            f"they set):\n{steps[-4000:]}")
+
+
 def failure(out: str) -> str:
     """What went wrong, in pytest's own words."""
     keep = [ln for ln in out.splitlines()
@@ -294,10 +391,12 @@ def judge(task: dict, code: str) -> tuple:
     if task.get("keep"):
         ok, out = run_tests(task, code, ("keep",))
         if not ok:
-            return "breaks what worked", failure(out) + changed(task, code, out, "keep", True)
+            return "breaks what worked", (failure(out) + changed(task, code, out, "keep", True)
+                                          + (trace(task, code, "keep", out) if trace_on() else ""))
     ok, out = run_tests(task, code, ("visible",))
     if not ok:
-        return "visible tests fail", failure(out) + changed(task, code, out, "visible", False)
+        return "visible tests fail", (failure(out) + changed(task, code, out, "visible", False)
+                                      + (trace(task, code, "visible", out) if trace_on() else ""))
     ok, out = run_tests(task, code, ("hidden",))
     return ("built", "") if ok else ("hidden tests fail", failure(out))
 
