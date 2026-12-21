@@ -1849,6 +1849,16 @@
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
      ]
     },
+    "CODEMIND_KNOWLEDGE_DIR": {
+     "candidate": null,
+     "code": [
+      "'/knowledge'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
+     ]
+    },
     "CORE_AUDIO_NATIVE": {
      "candidate": null,
      "code": [
