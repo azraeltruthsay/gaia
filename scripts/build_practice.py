@@ -314,11 +314,38 @@ def lookup_on() -> bool:
     pasted. =docs: the code files are pasted as before and only the documents
     (blueprints, founding documents) are listed to read (2026-12-21: with
     nothing pasted she read on 6 of 30 tasks and built 1)."""
-    return os.environ.get("PRACTICE_LOOKUP") in ("1", "docs")
+    return os.environ.get("PRACTICE_LOOKUP") in ("1", "docs", "named")
 
 
 def docs_only() -> bool:
-    return os.environ.get("PRACTICE_LOOKUP") == "docs"
+    """Code pasted, documents apart: =docs and =named."""
+    return os.environ.get("PRACTICE_LOOKUP") in ("docs", "named")
+
+
+# PRACTICE_LOOKUP=named (2026-12-21, Azrael: fetch them for her, and keep
+# working on the habit): with the documents only listed she read none in 30
+# tries, though her thinking named the file the spec pointed at ("the exact
+# rules aren't provided here") and guessed. So the documents the spec names are
+# pasted with the code, the way CodeMind would fetch them; the rest stay listed.
+def named_on() -> bool:
+    return os.environ.get("PRACTICE_LOOKUP") == "named"
+
+
+def unread_on() -> bool:
+    """PRACTICE_UNREAD=1: the habit side. The list says which documents the
+    spec names and that their text isn't in the prompt, and a retry says which
+    of them she hasn't read on this task. Facts about the prompt and her try."""
+    return os.environ.get("PRACTICE_UNREAD") == "1"
+
+
+def named_docs(task: dict) -> list:
+    """The library documents the spec names, by path or by file name (from
+    the spec as written, before the prompt adds documents to it)."""
+    if "named" in task:
+        return task["named"]
+    spec = task.get("spec", "")
+    return [p for p in sorted(task.get("library", {})) if p in spec or re.search(
+        r"(?<![\w/.-])" + re.escape(p.rsplit("/", 1)[-1]) + r"(?![\w-])", spec)]
 
 
 def task_library(task: dict):
@@ -337,7 +364,8 @@ def _or_read(task: dict) -> str:
     """With her library on, reading is one of the answers the format allows:
     the screen of 2026-12-20 had her skip it because the last line allowed
     only code ("the instructions say to respond with only the code block")."""
-    return " Or, to read first: only CFR lines." if task.get("context") and lookup_on() else ""
+    listed = not named_on() or set(task.get("library", {})) - set(named_docs(task))
+    return " Or, to read first: only CFR lines." if task.get("context") and lookup_on() and listed else ""
 
 
 def build_prompt(task: dict) -> str:
@@ -351,8 +379,17 @@ def build_prompt(task: dict) -> str:
         task = {**task, "spec": task["spec"] + "\nGAIA files your code uses (read only; the tests use them as "
                 "they are):\n\n" + "\n".join(f"{rel}:\n```python\n{text}```" if rel.endswith(".py") else
                                                f"{rel}:\n```\n{text}```" for rel, text in task["context"].items())}
-        if lookup_on() and task.get("library"):     # =docs: the documents are listed besides
-            task = {**task, "spec": task["spec"] + "\n" + task_library(task).catalog("not shown here")}
+        named = named_docs(task)
+        task = {**task, "named": named}
+        if named_on() and named:     # =named: the documents the spec names, fetched for her
+            task = {**task, "spec": task["spec"] + "\nGAIA documents the spec names:\n\n" + "\n".join(
+                f"{p}:\n```\n{task['library'][p]}```" for p in named)}
+        rest = {p: t for p, t in task.get("library", {}).items() if not (named_on() and p in named)}
+        if lookup_on() and rest:     # =docs (=named: the others) are listed besides
+            from gaia_common.utils.codemind_library import Library
+            marks = {p: "the spec names it; its text isn't in this prompt" for p in named if p in rest} \
+                if unread_on() else None
+            task = {**task, "spec": task["spec"] + "\n" + Library(rest).catalog("not shown here", marks)}
     if task.get("start"):
         ask = (f"New feature: {task['title']}\n\n{task['spec']}\n"
                "What the code does today must keep working. These tests pass now and must still pass:\n"
@@ -768,7 +805,8 @@ def carried(thought: str) -> str:
     return "(the first part is left out)\n" + cut
 
 
-def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thought: str = "") -> str:
+def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thought: str = "",
+                 read: list | None = None) -> str:
     """The next try: the task as before, her last answer and what happened;
     with carry_thought_on(), also the end of her thinking on it."""
     answer, outcome, why = history[-1]
@@ -783,6 +821,10 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thoug
              "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
              f"Write the complete {task['file']} again, corrected, in one ```python code block.")
     again += _or_read(task)
+    unread = [p for p in named_docs(task) if not (named_on() or any(r[1] == p for r in read or []))]
+    if unread_on() and lookup_on() and unread:
+        again = (f"The spec names {', '.join(unread)}; you haven't read "
+                 f"{'it' if len(unread) == 1 else 'them'} on this task. ") + again
     shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
     mind = (f"\n\n--- Your thinking on your last try (its end) ---\n{carried(thought)}"
             if thought and carry_thought_on() else "")
@@ -832,7 +874,7 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
             calls.append({"prompt": this, "answer": answer, "asked": [list(w) for w in want], **last_call()})
             read += [w for w in want if w not in read]
             current = prompt + reading(task, read, LOOKUP_CALLS - len(calls))
-            this = current if not history else retry_prompt(current, task, history, *retry_args)
+            this = current if not history else retry_prompt(current, task, history, *retry_args, read=read)
             answer = ask(this, t)
         outcome, why, code = attempt(task, answer)
         # Her passing answers are what she may learn from, so each try keeps
@@ -856,7 +898,8 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
         key = code if code is not None else " ".join(answer.split())
         history.append((answer, outcome, why))
         retry_args = (seen.get(key, 0), row["tries"][-1].get("thought", ""))
-        this = retry_prompt(prompt + (reading(task, read, 1) if read else ""), task, history, *retry_args)
+        this = retry_prompt(prompt + (reading(task, read, 1) if read else ""), task, history, *retry_args,
+                            read=read)
         if key in seen:
             row.setdefault("repeats", []).append(rnd)
         if rnd == allowed and allowed < rounds + extra and len(history) > 1 \
@@ -1063,7 +1106,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{('-docs' if docs_only() else '-lookup') if lookup_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{('-named' if named_on() else '-docs' if docs_only() else '-lookup') if lookup_on() else ''}{'-unread' if unread_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
     rows, lock = [], threading.Lock()
 
     def one(task: dict) -> None:

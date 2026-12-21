@@ -126,12 +126,14 @@ class Library:
         self.docs = dict(sorted(docs.items()))
         self._sections = {p: sections(p, t) for p, t in self.docs.items()}
 
-    def catalog(self, note: str = "") -> str:
-        """The list of documents and how to read them."""
+    def catalog(self, note: str = "", marks: dict | None = None) -> str:
+        """The list of documents and how to read them. marks: {path: a fact
+        about that document}, said on its row."""
         rows = []
         for p, t in self.docs.items():
             n = len(self._sections[p])
-            rows.append(f"- {p} ({n} section{'s' if n != 1 else ''}): {describe(p, t)}\n")
+            mark = f"{(marks or {})[p]}; " if p in (marks or {}) else ""
+            rows.append(f"- {p} ({mark}{n} section{'s' if n != 1 else ''}): {describe(p, t)}\n")
         example = next(iter(self.docs))
         return ("GAIA documents you can read with your CFR tools" + (f" ({note})" if note else "") + ":\n"
                 + "".join(rows)

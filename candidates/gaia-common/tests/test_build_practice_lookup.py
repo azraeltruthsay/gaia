@@ -171,3 +171,50 @@ def test_requests_and_reads(lib):
     assert "there is no such document" in library.read("cfr_focus", "z.md", 0)
     assert library.read("cfr_focus", "b.py", None).startswith("cfr_focus b.py 0 (the whole document):\n```python\n")
     assert "give a section from 0 to 0" in library.read("cfr_focus", "a.md", 5)
+
+
+NAMED = TASK.replace("FACTOR.\n", "FACTOR, as docs/CONVENTIONS.md says.\n") + '''=== library docs/OTHER.md
+# Something else
+Not named.
+'''
+
+
+def test_named_mode_pastes_the_documents_the_spec_names(bp, monkeypatch):
+    # 2026-12-21: listed only, she read none in 30 tries; CodeMind fetches them
+    monkeypatch.setenv("PRACTICE_LOOKUP", "named")
+    task = bp.parse_task(NAMED, "t", 4)
+    assert bp.named_docs(task) == ["docs/CONVENTIONS.md"]
+    prompt = bp.build_prompt(task)
+    assert "FACTOR = 2" in prompt and "GAIA documents the spec names:" in prompt
+    assert "Settings come from gaia.settings." in prompt and "Not named." not in prompt
+    assert "- docs/OTHER.md (1 section)" in prompt and "- docs/CONVENTIONS.md (" not in prompt
+    assert prompt.endswith("Or, to read first: only CFR lines.")
+
+
+def test_named_mode_with_nothing_else_to_read(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_LOOKUP", "named")
+    prompt = bp.build_prompt(bp.parse_task(NAMED.split("=== library docs/OTHER.md")[0], "t", 4))
+    assert "Settings come from gaia.settings." in prompt and "cfr_focus" not in prompt
+    assert "CFR lines" not in prompt
+
+
+def test_names_match_by_file_name_too(bp):
+    task = bp.parse_task(NAMED.replace("docs/CONVENTIONS.md says", "CONVENTIONS.md says"), "t", 4)
+    assert bp.named_docs(task) == ["docs/CONVENTIONS.md"]
+    assert bp.named_docs(bp.parse_task(TASK, "t", 4)) == []
+
+
+def test_unread_facts_in_the_list_and_on_a_retry(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_LOOKUP", "docs")
+    monkeypatch.setenv("PRACTICE_UNREAD", "1")
+    task = bp.parse_task(NAMED, "t", 4)
+    prompt = bp.build_prompt(task)
+    assert "- docs/CONVENTIONS.md (the spec names it; its text isn't in this prompt; 1 section)" in prompt
+    assert "- docs/OTHER.md (1 section)" in prompt
+    fail = [("x = 1", "visible tests fail", "FAILED t")]
+    assert "The spec names docs/CONVENTIONS.md; you haven't read it on this task." in bp.retry_prompt("P", task, fail)
+    read = [("cfr_focus", "docs/CONVENTIONS.md", 0)]
+    assert "haven't read" not in bp.retry_prompt("P", task, fail, read=read)
+    monkeypatch.delenv("PRACTICE_UNREAD")
+    assert "haven't read" not in bp.retry_prompt("P", task, fail)
+    assert "the spec names it" not in bp.build_prompt(task)
