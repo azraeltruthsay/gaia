@@ -53,12 +53,14 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import json
 import os
 import random
 import re
 import resource
 import subprocess
+import symtable
 import sys
 import tempfile
 import threading
@@ -412,17 +414,101 @@ def attempt(task: dict, answer: str) -> tuple:
     return judge(task, code) + (code,)
 
 
+# ── names her code never defines (2026-12-20) ──────────────────────────────
+# In the level 4 baseline 4 of 23 unbuilt tasks used a name from a GAIA file
+# she was shown (get_config, SkipTask, ...) without importing it; one showed
+# only in a hidden test, which ends the task unseen. Which names her code uses
+# without defining or importing them is a fact about her code, found without
+# running any test, so she is told it whether or not the tests she sees pass.
+NAMES_UNDEFINED = "uses undefined names"
+_MODULE_NAMES = set(dir(builtins)) | {"__file__", "__builtins__", "__path__"}
+
+
+def names_on() -> bool:
+    return os.environ.get("PRACTICE_NAMES") == "1"
+
+
+def undefined_names(code: str) -> list:
+    """[(name, first line)] of the names the code reads as module globals but
+    never binds there (by assignment, def, class, import, or `global` in a
+    function) and that aren't builtins. [] when it can't be parsed or has a
+    star import (then nothing can be said)."""
+    try:
+        tree, top = ast.parse(code), symtable.symtable(code, "her.py", "exec")
+    except (SyntaxError, ValueError):
+        return []
+    if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree)):
+        return []
+    bound = {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
+    read: dict = {}                                  # name -> the lines of the scopes that read it as a global
+
+    def walk(table) -> None:
+        for s in table.get_symbols():
+            if table is top:
+                if s.is_referenced():
+                    read.setdefault(s.get_name(), set()).add(0)
+            # is_global() alone misreads every local of a function named "top" (Python
+            # 3.11's symtable takes that name for the module), so a local or a
+            # parameter never counts
+            elif s.is_declared_global() or (s.is_global() and not s.is_local() and not s.is_parameter()):
+                if s.is_declared_global() and s.is_assigned():
+                    bound.add(s.get_name())
+                if s.is_referenced():
+                    read.setdefault(s.get_name(), set()).add(table.get_lineno())
+        for child in table.get_children():
+            walk(child)
+    walk(top)
+    missing = set(read) - bound - _MODULE_NAMES
+    scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
+              ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+    def uses(node, name, skip_scopes: bool) -> list:
+        out, todo = [], list(ast.iter_child_nodes(node))
+        while todo:
+            n = todo.pop()
+            if isinstance(n, ast.Name) and n.id == name:
+                out.append(n.lineno)
+            if not (skip_scopes and isinstance(n, scopes)):
+                todo.extend(ast.iter_child_nodes(n))
+        return out
+
+    found = []
+    for name in missing:
+        lines = []
+        for at in read[name]:          # the line where it is used in a scope that doesn't define it
+            if at == 0:
+                lines += uses(tree, name, True)
+            else:
+                for n in ast.walk(tree):
+                    if isinstance(n, scopes) and n.lineno == at:
+                        lines += uses(n, name, False)
+        found.append((name, min(lines) if lines else 0))
+    return sorted(found, key=lambda x: (x[1], x[0]))
+
+
+def names_fact(code: str) -> str:
+    """The sentence she is shown, or "" when every name is defined."""
+    names = undefined_names(code)
+    if not names:
+        return ""
+    return ("Your code uses names it never defines or imports: "
+            + ", ".join(f"{n} (line {line})" for n, line in names) + ".")
+
+
 def judge(task: dict, code: str) -> tuple:
     """(outcome, why) for a whole file."""
+    names = "\n\n" + names_fact(code) if names_on() and names_fact(code) else ""
     if task.get("keep"):
         ok, out = run_tests(task, code, ("keep",))
         if not ok:
             return "breaks what worked", (failure(out) + changed(task, code, out, "keep", True)
-                                          + (trace(task, code, "keep", out) if trace_on() else ""))
+                                          + (trace(task, code, "keep", out) if trace_on() else "") + names)
     ok, out = run_tests(task, code, ("visible",))
     if not ok:
         return "visible tests fail", (failure(out) + changed(task, code, out, "visible", False)
-                                      + (trace(task, code, "visible", out) if trace_on() else ""))
+                                      + (trace(task, code, "visible", out) if trace_on() else "") + names)
+    if names:       # decided by her code alone, before any hidden test runs
+        return NAMES_UNDEFINED, names.strip()
     ok, out = run_tests(task, code, ("hidden",))
     return ("built", "") if ok else ("hidden tests fail", failure(out))
 
@@ -622,7 +708,8 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thoug
     answer, notes = her_notes(answer) if notes_on() else (answer, "")
     said = {"no usable code": "It couldn't be used",
             "breaks what worked": "It breaks something the code did before",
-            "visible tests fail": "It runs, but the tests fail"}[outcome]
+            "visible tests fail": "It runs, but the tests fail",
+            NAMES_UNDEFINED: "It passes the tests you were given, but"}[outcome]
     again = ("The code above is unchanged: your last try was not kept. Answer again, corrected: SCOPE, TOOL "
              "and the whole edit." if task.get("start") and tools_on() else
              "The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
@@ -867,7 +954,7 @@ EXAM_TEMPS = "0.2"
 # try showed: stuck, more creativity; chaos, less. Read from her code and the
 # given tests only, never the hidden ones, so it is fair on an exam too.
 AUTO_START, AUTO_LOW, AUTO_HIGH = 0.2, 0.1, 0.8
-_RANK = {"no usable code": 0, "breaks what worked": 1, "visible tests fail": 2,
+_RANK = {"no usable code": 0, "breaks what worked": 1, "visible tests fail": 2, NAMES_UNDEFINED: 2.5,
          "hidden tests fail": 3, "built": 3}     # hidden and built look alike from what she may see
 
 
@@ -893,7 +980,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
     rows, lock = [], threading.Lock()
 
     def one(task: dict) -> None:
