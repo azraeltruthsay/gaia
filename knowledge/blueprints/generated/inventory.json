@@ -4364,6 +4364,26 @@
       "candidates/gaia-doctor/cognitive_test_battery.py"
      ]
     },
+    "BLUEPRINT_GATE": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "BLUEPRINT_GATE_RETRY": {
+     "candidate": null,
+     "code": [
+      "'300'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "CFR_LIBRARY_CONTAINER": {
      "candidate": null,
      "code": [
