@@ -323,6 +323,7 @@ class CodeMindEngine:
         suggestion: str = "",
         patch_mode: bool = False,
         tools: bool = False,
+        documents: str = "",
     ) -> str:
         """Build the LLM prompt for CodeMind's PROPOSE stage.
 
@@ -336,6 +337,8 @@ class CodeMindEngine:
         whole-file mode when the patch fails to parse or apply.
         """
         suggestion_line = f"\nSUGGESTED APPROACH: {suggestion}" if suggestion else ""
+        # nr5h.1.1: sections of her library about this code (codemind_docs), before the code
+        suggestion_line += f"\n\n{documents.rstrip()}" if documents else ""
         if tools:
             # nr5h: she sizes the change and picks the tool (codemind_edit).
             from gaia_common.utils.codemind_edit import rules
