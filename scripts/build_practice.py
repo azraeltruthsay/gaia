@@ -70,7 +70,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent),
 
 TEST_TIMEOUT = 30
 MEMORY_LIMIT = 1024 ** 3
-SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep")
+SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep", "context")
 CLOSE_FILE = "That's my thinking time. Now the whole file, in one python code block:"
 CLOSE_PATCH = "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:"
 
@@ -101,15 +101,19 @@ def last_call(prefix: str = "") -> dict:
 
 def parse_task(text: str, task_id: str = "", level: int = 0) -> dict:
     task: dict = {"id": task_id, "level": level}
-    name, lines = "", []
+    name, path, lines = "", None, []
     for line in [*text.splitlines(), "=== "]:
-        m = re.match(r"^=== ?(\w*)\s*$", line)
+        m = re.match(r"^=== ?(\w*)(?: +(\S+))?\s*$", line)
         if not m:
             lines.append(line)
             continue
-        if name:
+        if name == "context":
+            task.setdefault("context", {})[path] = "\n".join(lines).strip("\n") + "\n"
+        elif name:
             task[name] = "\n".join(lines).strip("\n") + "\n"
-        name, lines = m.group(1), []
+        name, path, lines = m.group(1), m.group(2), []
+        if name == "context" and not path:
+            raise ValueError(f"{task_id}: a context section names its file: === context gaia/config.py")
         if name and name not in SECTIONS:
             raise ValueError(f"{task_id}: unknown section {name!r}")
     for key in ("title", "file"):
@@ -133,6 +137,19 @@ def load_tasks(work: Path, levels: list | None = None, only: list | None = None)
 
 
 # ── running tests ─────────────────────────────────────────────────────────
+def write_tree(root: Path, task: dict, code: str) -> None:
+    """Her file and the task's read-only GAIA files (level 4), with an empty
+    __init__.py in every package folder that doesn't have one."""
+    files = {**task.get("context", {}), task["file"]: code}
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    for rel in files:
+        for folder in Path(rel).parents:
+            if str(folder) != "." and not (root / folder / "__init__.py").exists():
+                (root / folder / "__init__.py").write_text("", encoding="utf-8")
+
 def _limits() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (TEST_TIMEOUT, TEST_TIMEOUT))
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
@@ -143,7 +160,7 @@ def run_tests(task: dict, code: str, which: tuple) -> tuple:
     """(passed, output) for the named test sections with `code` as the file."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / task["file"]).write_text(code, encoding="utf-8")
+        write_tree(root, task, code)
         (root / "conftest.py").write_text(_NO_NETWORK, encoding="utf-8")
         files = []
         for name in which:
@@ -239,7 +256,7 @@ def trace(task: dict, code: str, section: str, out: str) -> str:
         return ""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / task["file"]).write_text(code, encoding="utf-8")
+        write_tree(root, task, code)
         (root / f"test_{section}.py").write_text(task[section], encoding="utf-8")
         (root / "conftest.py").write_text(_NO_NETWORK, encoding="utf-8")
         (root / "trace_run.py").write_text("import conftest\n" + _TRACER, encoding="utf-8")
@@ -267,10 +284,19 @@ def failure(out: str) -> str:
 
 
 # ── her turn ──────────────────────────────────────────────────────────────
+def _libs(task: dict) -> str:
+    return ("- Standard library and the GAIA files shown\n\n" if task.get("context")
+            else "- Standard library only\n\n")
+
+
 def build_prompt(task: dict) -> str:
     """The task as she sees it: the spec, the code when there is some, the
     visible tests, and how to answer."""
     from gaia_common.utils.codemind_engine import CodeMindEngine
+    if task.get("context"):     # level 4: the GAIA files her code connects to
+        task = {**task, "spec": task["spec"] + "\nGAIA files your code uses (read only; the tests use them as "
+                "they are):\n\n" + "\n".join(f"{rel}:\n```python\n{text}```" if rel.endswith(".py") else
+                                               f"{rel}:\n```\n{text}```" for rel, text in task["context"].items())}
     if task.get("start"):
         ask = (f"New feature: {task['title']}\n\n{task['spec']}\n"
                "What the code does today must keep working. These tests pass now and must still pass:\n"
@@ -286,7 +312,7 @@ def build_prompt(task: dict) -> str:
             return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
                     f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{view}```\n\nRULES:\n"
                     "- The tests show part of the spec; the code must do all of it\n"
-                    "- Standard library only\n\n"
+                    f"{_libs(task)}"
                     f"{codemind_edit.rules(folded)}"
                     + ("- After the edit you may write a line NOTES: and, below it, what you worked out that "
                        "your next try should know\n" if notes_on() else "")
@@ -296,13 +322,13 @@ def build_prompt(task: dict) -> str:
                 f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{task['start']}```\n\nRULES:\n"
                 "- The tests show part of the spec; the code must do all of it\n"
                 f"{rules}"
-                "- Standard library only\n\n"
+                f"{_libs(task)}"
                 "Respond with ONLY the SEARCH/REPLACE block(s). No markdown fences around them. No explanation.")
     return (f"You are CodeMind, GAIA's code self-improvement layer. Write {task['file']}.\n\n"
             f"{task['title']}\n\n{task['spec']}\n"
             f"These tests will import it:\n```python\n{task['visible']}```\n\nRULES:\n"
             "- The tests show part of the spec; the code must do all of it\n"
-            "- Python 3.11, standard library only\n\n"
+            f"- Python 3.11, {'standard library and the GAIA files shown' if task.get('context') else 'standard library only'}\n\n"
             f"Respond with ONLY the complete {task['file']}, in one ```python code block. No explanation.")
 
 
@@ -423,7 +449,7 @@ def self_tests_blind() -> bool:
 
 
 def self_test_prompt(task: dict, code: str) -> str:
-    module = task["file"].removesuffix(".py")
+    module = task["file"].removesuffix(".py").replace("/", ".")
     shown = "" if self_tests_blind() else f"YOUR CODE ({task['file']}):\n```python\n{code}```\n\n"
     return (f"You are CodeMind, GAIA's code self-improvement layer. Your code for the feature below passes "
             f"the tests you were given. The spec says more than they check.\n\n"
