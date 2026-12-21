@@ -21,7 +21,9 @@ import re
 
 SECTION_CHARS = 6000          # a document longer than this is read in sections
 VERBS = ("cfr_status", "cfr_focus")
-_LINE = re.compile(r"^[ \t]*(cfr_status|cfr_focus)[ \t]*:?[ \t]+(\S+)(?:[ \t]+(\d+))?[ \t]*$", re.M)
+# a trailing " - what it does" or "# ..." is allowed: she copies the format lines whole (2026-12-20)
+_LINE = re.compile(r"^[ \t]*(cfr_status|cfr_focus)[ \t]*:?[ \t]+(\S+)(?:[ \t]+(\d+))?[ \t]*(?:[-#].*)?$", re.M)
+_ANSWER = re.compile(r"```|^\s*(?:SCOPE|TOOL):|^<<<<<<< SEARCH", re.M)
 _CALL = re.compile(r"(cfr_status|cfr_focus)\s*\(([^)]*)\)")
 _ARG = re.compile(r"(doc_id|section_index)\s*=\s*(?:[\"']([^\"']*)[\"']|(\d+))")
 
@@ -140,12 +142,13 @@ class Library:
                 "You then get what you asked for and the task again.\n")
 
     def requests(self, answer: str, limit: int = 6) -> list | None:
-        """[(verb, document, section or None)] she asked for, or None when the
-        answer is not a reading answer (it holds code or an edit, or asks for
-        nothing). Takes `cfr_focus doc 0` lines and her tool-call form
-        cfr_focus(doc_id="doc", section_index=0)."""
-        if "```" in answer or re.search(r"^\s*(SCOPE|TOOL):|^<<<<<<< SEARCH", answer, re.M):
-            return None
+        """[(verb, document, section or None)] she asked for before any code
+        or edit, or None when she asked for nothing. Takes `cfr_focus doc 0`
+        lines and her tool-call form cfr_focus(doc_id="doc", section_index=0).
+        CFR lines followed by code are a request to read first (2026-12-20:
+        she asked to read, then went on to answer in the same reply)."""
+        head = _ANSWER.search(answer)
+        answer = answer[:head.start()] if head else answer
         found = []
         for m in _LINE.finditer(answer):
             found.append((m.start(), m.group(1), m.group(2), int(m.group(3)) if m.group(3) else None))

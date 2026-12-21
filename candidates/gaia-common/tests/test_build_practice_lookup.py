@@ -139,6 +139,16 @@ def test_a_page_is_cut_where_sections_fit(lib):
         "First line of the first paragraph."
 
 
+def test_requests_as_she_writes_them(lib):
+    library = lib.Library({"gaia/settings.py": '"""Settings."""\nFACTOR = 2\n'})
+    copied = ("cfr_status gaia/settings.py - its sections, one line each\n"
+              "cfr_focus gaia/settings.py 0  - that section in full, with the other sections' topics\n")
+    assert library.requests(copied) == [("cfr_status", "gaia/settings.py", None), ("cfr_focus", "gaia/settings.py", 0)]
+    then_code = "cfr_focus gaia/settings.py 0\n\nSCOPE: change f\nTOOL: functions\n```python\nx = 1\n```\n"
+    assert library.requests(then_code) == [("cfr_focus", "gaia/settings.py", 0)]
+    assert library.requests("```python\nx = 1  # see cfr_focus gaia/settings.py 0\n```\ncfr_focus gaia/settings.py 0\n") is None
+
+
 def test_requests_and_reads(lib):
     library = lib.Library({"a.md": "# A\nshort\n", "b.py": '"""B."""\nX = 1\n'})
     assert library.requests("```python\ncfr_focus a.md 0\n```") is None
