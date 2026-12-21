@@ -479,6 +479,13 @@
   {
    "exists": true,
    "from": "gaia-doctor",
+   "path": "/stats/speed",
+   "to": "gaia-prime",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
    "path": "/pipeline/run",
    "to": "gaia-study",
    "where": "candidates/gaia-doctor/doctor.py"
@@ -2140,6 +2147,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
+     ]
+    },
+    "GAIA_CLI_KEY_PATH": {
+     "candidate": null,
+     "code": [
+      "'/run/secrets/gaia_cli_key'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/utils/cli_auth.py"
      ]
     },
     "GAIA_CONFIDENCE_THRESHOLD": {
@@ -4689,6 +4706,16 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "GENERATION_SPEED_FLOORS": {
+     "candidate": null,
+     "code": [
+      "'{\"prime\": {\"cuda\": 25}}'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "GPU_CONTAINERS": {
      "candidate": null,
      "code": [
@@ -4916,6 +4943,16 @@
      "candidate": null,
      "code": [
       "'1800'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SIMON_GATE_WINDOW_H": {
+     "candidate": null,
+     "code": [
+      "'12'"
      ],
      "compose": null,
      "where": [
@@ -6271,7 +6308,7 @@
       "cfg.model_path('prime', 'merged') or '/models/prime'",
       "cfg['gpu_models'].get('prime', '/models/prime')"
      ],
-     "compose": "/models/prime-nf4",
+     "compose": "/models/prime-gpu.gguf",
      "where": [
       "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py",
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py",
@@ -7078,7 +7115,7 @@
      "code": [
       "None"
      ],
-     "compose": null,
+     "compose": "q8_0",
      "where": [
       "gaia-engine/gaia_engine/cpp/backend.py"
      ]
@@ -7088,7 +7125,7 @@
      "code": [
       "''"
      ],
-     "compose": null,
+     "compose": "/models/prime-mmproj.gguf",
      "where": [
       "gaia-engine/gaia_engine/cpp/backend.py"
      ]
@@ -7131,6 +7168,26 @@
      "compose": null,
      "where": [
       "gaia-engine/gaia_engine/cpp/process.py"
+     ]
+    },
+    "GAIA_CPP_SLOTS": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
+    "GAIA_CPP_SLOTS_GPU": {
+     "candidate": null,
+     "code": [
+      "None"
+     ],
+     "compose": "3",
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
      ]
     },
     "GAIA_CPP_SNAPSHOT_MIN_TOKENS": {
@@ -7392,6 +7449,20 @@
      "path": "/polygraph/enable",
      "router": "",
      "where": "gaia-engine/gaia_engine/core.py"
+    },
+    {
+     "handler": "do_GET",
+     "method": "GET",
+     "path": "/stats/speed",
+     "router": "",
+     "where": "gaia-engine/gaia_engine/core.py"
+    },
+    {
+     "handler": "do_GET",
+     "method": "GET",
+     "path": "/stats/speed",
+     "router": "",
+     "where": "gaia-engine/gaia_engine/manager.py"
     },
     {
      "handler": "do_GET",
