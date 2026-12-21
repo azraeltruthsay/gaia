@@ -67,6 +67,14 @@ def test_the_prompt_lists_and_does_not_paste(bp):
     assert "GAIA code files listed" in prompt and "SECRET" not in prompt
 
 
+def test_the_answer_format_allows_reading(bp):
+    # 2026-12-20: with only code allowed on the last line she skipped reading
+    task = bp.parse_task(TASK, "t", 4)
+    assert bp.build_prompt(task).endswith("No explanation. Or, to read first: only CFR lines.")
+    retry = bp.retry_prompt("P", task, [("x = 1", "visible tests fail", "FAILED t")])
+    assert retry.endswith("in one ```python code block. Or, to read first: only CFR lines.")
+
+
 def test_reading_first_does_not_use_a_try(bp):
     task = bp.parse_task(TASK, "t", 4)
     asked = []
@@ -106,6 +114,7 @@ def test_off_by_default_pastes_as_before(bp, monkeypatch):
     monkeypatch.delenv("PRACTICE_LOOKUP")
     prompt = bp.build_prompt(bp.parse_task(TASK, "t", 4))
     assert "FACTOR = 2" in prompt and "cfr_focus" not in prompt and "CONVENTIONS" not in prompt
+    assert "CFR lines" not in prompt
 
 
 def test_sections_rejoin_exactly(lib):

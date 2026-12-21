@@ -325,6 +325,13 @@ def reading(task: dict, read: list, left: int) -> str:
             + ("" if left else "\n(No more reading on this try: answer the task.)"))
 
 
+def _or_read(task: dict) -> str:
+    """With her library on, reading is one of the answers the format allows:
+    the screen of 2026-12-20 had her skip it because the last line allowed
+    only code ("the instructions say to respond with only the code block")."""
+    return " Or, to read first: only CFR lines." if task.get("context") and lookup_on() else ""
+
+
 def build_prompt(task: dict) -> str:
     """The task as she sees it: the spec, the code when there is some, the
     visible tests, and how to answer."""
@@ -356,19 +363,21 @@ def build_prompt(task: dict) -> str:
                     + ("- After the edit you may write a line NOTES: and, below it, what you worked out that "
                        "your next try should know\n" if notes_on() else "")
                     + "\nRespond with ONLY the SCOPE and TOOL lines and the edit"
-                    + (", then your NOTES" if notes_on() else "") + ". No explanation.")
+                    + (", then your NOTES" if notes_on() else "") + f". No explanation.{_or_read(task)}")
         return (f"You are CodeMind, GAIA's code self-improvement layer. Add the feature below to {task['file']}.\n\n"
                 f"{ask}\n\nCURRENT CODE ({task['file']}):\n```python\n{task['start']}```\n\nRULES:\n"
                 "- The tests show part of the spec; the code must do all of it\n"
                 f"{rules}"
                 f"{_libs(task)}"
-                "Respond with ONLY the SEARCH/REPLACE block(s). No markdown fences around them. No explanation.")
+                "Respond with ONLY the SEARCH/REPLACE block(s). No markdown fences around them. No explanation."
+                f"{_or_read(task)}")
     return (f"You are CodeMind, GAIA's code self-improvement layer. Write {task['file']}.\n\n"
             f"{task['title']}\n\n{task['spec']}\n"
             f"These tests will import it:\n```python\n{task['visible']}```\n\nRULES:\n"
             "- The tests show part of the spec; the code must do all of it\n"
             f"- Python 3.11, {_allowed(task)}\n\n"
-            f"Respond with ONLY the complete {task['file']}, in one ```python code block. No explanation.")
+            f"Respond with ONLY the complete {task['file']}, in one ```python code block. No explanation."
+            f"{_or_read(task)}")
 
 
 _FENCE = re.compile(r"^```[a-zA-Z]*[ \t]*\n(.*?)^```[ \t]*$", re.S | re.M)
@@ -763,6 +772,7 @@ def retry_prompt(prompt: str, task: dict, history: list, same_as: int = 0, thoug
              "The code above is unchanged: your last patch was not kept. Write the whole patch again, corrected. "
              "Reply with SEARCH/REPLACE blocks only." if task.get("start") else
              f"Write the complete {task['file']} again, corrected, in one ```python code block.")
+    again += _or_read(task)
     shown = int(os.environ.get("PRACTICE_SHOWN_CHARS", "6000"))
     mind = (f"\n\n--- Your thinking on your last try (its end) ---\n{carried(thought)}"
             if thought and carry_thought_on() else "")
