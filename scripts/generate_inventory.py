@@ -542,6 +542,59 @@ def findings(inv: dict) -> str:
     return "\n".join(L)
 
 
+# ── References in the written blueprints (o8py) ──────────────────────────
+# She reads her blueprints and founding documents before she changes code
+# (nr5h.1), so a file or module they name that no longer exists misleads her.
+REF_DOCS = ("knowledge/blueprints/*.md", "knowledge/system_reference/core_documents/*.md")
+REF_SKIP_DIRS = SKIP_DIRS | {"archive", "node_modules"}
+_REF = re.compile(r"`([A-Za-z0-9_.\-/]+\.(?:py|md|json|yaml|yml|sh|toml)|gaia_[a-z_]+(?:\.[A-Za-z_0-9]+)+)`")
+
+
+def repo_files() -> tuple[set, set]:
+    files: set = set()
+    for d, ds, fs in os.walk(ROOT):
+        ds[:] = sorted(x for x in ds if x not in REF_SKIP_DIRS and (x == ".claude" or not x.startswith(".")))
+        files.update(str((Path(d) / f).relative_to(ROOT)) for f in fs)
+    dirs = {str(Path(f).parent) for f in files}
+    return files, {p for d in dirs for p in [d, *map(str, Path(d).parents)] if p != "."}
+
+
+def references() -> dict:
+    """{doc: [references to files or modules that don't exist]}."""
+    files, dirs = repo_files()
+    ends = {"/".join(f.split("/")[i:]) for f in files for i in range(f.count("/") + 1)}   # every path suffix
+
+    def exists(ref: str) -> bool:
+        r = ref.strip("/")
+        if r.startswith("gaia_") and not r.endswith((".py", ".md", ".json", ".yaml", ".yml", ".sh", ".toml")):
+            parts = r.split(".")       # a module, maybe with a name in it: gaia_common.utils.x.func
+            least = 1 if len(parts) == 2 else 2      # package.Name, or package.module[.name]
+            return any(f"{'/'.join(parts[:n])}{tail}" in ends for n in range(len(parts), least - 1, -1)
+                       for tail in (".py", "/__init__.py")) or "/".join(parts) in dirs
+        return r in ends
+    out: dict = {}
+    for pattern in REF_DOCS:
+        for doc in sorted(ROOT.glob(pattern)):
+            missing = sorted({m.group(1) for m in _REF.finditer(doc.read_text(errors="ignore"))
+                              if not m.group(1).startswith("/") and not exists(m.group(1))})
+            if missing:
+                out[rel(str(doc))] = missing
+    return out
+
+
+def render_references(refs: dict) -> str:
+    L = ["# References that lead nowhere", "", HEADER, "",
+         "Files and modules named in the blueprints and founding documents that don't exist in the repo.", ""]
+    n = sum(len(v) for v in refs.values())
+    L += [f"## {n} in {len(refs)} documents", ""]
+    for doc, missing in refs.items():
+        L += [f"- {doc}: " + ", ".join(f"`{m}`" for m in missing)]
+    if not refs:
+        L.append("None.")
+    L.append("")
+    return "\n".join(L)
+
+
 def render(inv: dict) -> dict[str, str]:
     files = {f"{n}.md": render_service(n, d, inv["calls"]) for n, d in inv["services"].items()}
     files["FINDINGS.md"] = findings(inv)
@@ -552,8 +605,10 @@ def render(inv: dict) -> dict[str, str]:
         idx.append(f"| [{n}]({n}.md) | {len(d['routes'])} | {sum(c['from'] == n for c in inv['calls'])} | "
                    f"{sum(c['to'] == n for c in inv['calls'])} | {', '.join(d['code']) or '-'} |")
     idx += ["", f"Tools: {len(inv['tools'])} actions (see AUTHORITY_TIERS.md). "
-            f"Sleep tasks: {', '.join(inv['sleep_tasks'])}.", "", "[Findings](FINDINGS.md)", ""]
+            f"Sleep tasks: {', '.join(inv['sleep_tasks'])}.", "", "[Findings](FINDINGS.md) · "
+            "[References that lead nowhere](REFERENCES.md)", ""]
     files["README.md"] = "\n".join(idx)
+    files["REFERENCES.md"] = render_references(references())
     return files
 
 

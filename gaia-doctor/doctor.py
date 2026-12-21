@@ -949,6 +949,26 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
                 _manifest_archive(path)
                 return
 
+        # o8py: the blueprints must still describe the code before it runs.
+        gate_ok, gate_reason, gate_res = _blueprint_gate()
+        if not gate_ok:
+            log.error("SELF-DEPLOY %s: BLUEPRINT GATE FAILED (%s) — rolling back before restart", mid, gate_reason)
+            record_drift_alert("self_deploy_blueprint_gate", mid, gate_reason)
+            try:
+                _orch_json("/deploy/rollback",
+                           payload={"sha": pre_sha, "services": manifest["services"], "scope": "production"},
+                           timeout=180)
+            except Exception as e:
+                log.critical("Self-deploy %s: ROLLBACK FAILED (%s) — manual intervention required", mid, e)
+                record_drift_alert("self_deploy_rollback_failed", mid, str(e))
+            _manifest_write(path, manifest, status="rolled_back",
+                            result={"reason": f"blueprint gate: {gate_reason}",
+                                    "blueprint_gate": {k: gate_res.get(k) for k in ("blocked", "new_other")},
+                                    "health_ok": None, "rollback_sha": pre_sha,
+                                    "completed_at": _utcnow_iso()})
+            _manifest_archive(path)
+            return
+
         containers = [_SELF_DEPLOY_SERVICES[s] for s in manifest["services"]
                       if _SELF_DEPLOY_SERVICES.get(s)]
         deployed_digest = _source_digest(manifest["services"])
@@ -1101,9 +1121,7 @@ def audit_code():
         if not _simon_running():
             _deploy_waiting.discard(name)
             log.info("DEPLOY of %s, held for a Simon Says run, goes now", name)
-            _t_deploy = time.time()
-            docker_restart(name, planned=True)
-            _schedule_simon_gate(name, _t_deploy)
+            _gated_deploy(name)
     for name in SERVICE_CODE_DIRS:
         # Only audit services we can remediate
         if SERVICES.get(name) and SERVICES[name][1] is None:
@@ -1145,9 +1163,7 @@ def audit_code():
                     log.info("DEPLOY of %s waits: a Simon Says run is going", name)
                     _deploy_waiting.add(name)
                 elif remediation == "restart":
-                    _t_deploy = time.time()
-                    docker_restart(name, planned=True)
-                    _schedule_simon_gate(name, _t_deploy)
+                    _gated_deploy(name)
                 elif remediation == "ha":
                     restart_candidate(name)
             else:
@@ -2622,6 +2638,8 @@ def _check_inventory():
     now = time.time()
     if now - _inventory["checked"] < INVENTORY_INTERVAL or not INVENTORY_SCRIPT.exists():
         return
+    if _gate_waiting or _self_deploy_running:
+        return    # regenerating now would make a held change's problems look old to the gate (o8py)
     _inventory["checked"] = now
     try:
         r = _run_inventory("--check")
@@ -2645,6 +2663,69 @@ def _check_inventory():
     elif "inventory" not in _alarmed_services:
         raise_alarm("inventory", "the generated service inventory no longer matches the code and couldn't be "
                                  f"regenerated: run scripts/generate_inventory.py ({_inventory['stale']})")
+
+
+# ── Blueprint gate (o8py) ────────────────────────────────────────────────
+# Azrael, 2026-12-21: every promotion, hers included, prepares and verifies
+# the blueprints so they describe the code she runs. scripts/blueprint_gate.py
+# regenerates the pages and blocks on problems the change brings in (a call
+# to a route that doesn't exist, a reference that leads nowhere, stale
+# authority tiers). Production deploys wait until it passes; a self-deploy
+# that fails it is rolled back before its restart. If the gate can't run,
+# nothing deploys: verified is the point.
+BLUEPRINT_GATE_SCRIPT = GAIA_PROJECT_ROOT / "scripts" / "blueprint_gate.py"
+BLUEPRINT_GATE = os.environ.get("BLUEPRINT_GATE", "1") == "1"
+BLUEPRINT_GATE_RETRY = int(os.environ.get("BLUEPRINT_GATE_RETRY", "300"))
+_gate_waiting: set = set()
+_gate_state: dict = {"last": None, "retry_at": 0.0}
+
+
+def _blueprint_gate() -> tuple:
+    """(ok, reason, result) for the code on disk now; writes the pages when ok."""
+    if not BLUEPRINT_GATE or not BLUEPRINT_GATE_SCRIPT.exists():
+        return True, "", {}
+    try:
+        r = subprocess.run(["python3", str(BLUEPRINT_GATE_SCRIPT), "--write", "--json"], capture_output=True,
+                           text=True, timeout=180, env={**os.environ, "GAIA_PROJECT_ROOT": str(GAIA_PROJECT_ROOT)})
+        res = json.loads(r.stdout[r.stdout.find("{"):])
+    except Exception as e:
+        res = {"ok": False, "blocked": [f"the blueprint gate couldn't run: {str(e)[:200]}"]}
+    ok = bool(res.get("ok"))
+    reason = "; ".join(res.get("blocked") or [])[:600]
+    _gate_state["last"] = {"at": _utcnow_iso(), "ok": ok, "blocked": (res.get("blocked") or [])[:10],
+                           "written": res.get("changed_pages") if res.get("written") else []}
+    if ok and res.get("written"):
+        _inventory["checked"] = time.time()        # the pages are current now
+        _cfr_library["checked"] = 0.0              # her library follows on the next poll
+    return ok, reason, res
+
+
+def _gated_deploy(name: str) -> None:
+    """Recreate a production service once its blueprints pass the gate."""
+    ok, reason, _ = _blueprint_gate()
+    if not ok:
+        _gate_waiting.add(name)
+        log.warning("DEPLOY of %s held by the blueprint gate: %s", name, reason)
+        if "blueprint_gate" not in _alarmed_services:
+            raise_alarm("blueprint_gate", f"deploy of {name} held: the change makes the blueprints inaccurate: "
+                                          f"{reason}")
+        return
+    _gate_waiting.discard(name)
+    if not _gate_waiting:
+        _alarmed_services.discard("blueprint_gate")
+    _t_deploy = time.time()
+    docker_restart(name, planned=True)
+    _schedule_simon_gate(name, _t_deploy)
+
+
+def _retry_gated_deploys() -> None:
+    """A held deploy goes once the gate passes: the fix may be to a blueprint,
+    which no service's code fingerprint would notice."""
+    if not _gate_waiting or time.time() < _gate_state["retry_at"] or _simon_running():
+        return
+    _gate_state["retry_at"] = time.time() + BLUEPRINT_GATE_RETRY
+    for name in sorted(_gate_waiting):
+        _gated_deploy(name)
 
 
 # ── Her library in CFR (nr5h.1.1) ────────────────────────────────────────
@@ -3846,6 +3927,11 @@ def poll_cycle():
         log.debug("CFR library sync check failed", exc_info=True)
 
     try:
+        _retry_gated_deploys()
+    except Exception:
+        log.debug("Held deploy retry failed", exc_info=True)
+
+    try:
         _check_cil_index()
     except Exception:
         log.debug("Cognitive index check failed", exc_info=True)
@@ -4134,6 +4220,7 @@ def _build_status() -> dict:
                         "deploys_waiting": sorted(_deploy_waiting)},
         "inventory": dict(_inventory),
         "cfr_library": {k: _cfr_library[k] for k in ("running", "last")},
+        "blueprint_gate": {"last": _gate_state["last"], "deploys_held": sorted(_gate_waiting)},
         "cognitive_index": dict(_cil_index),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},

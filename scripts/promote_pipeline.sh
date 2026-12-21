@@ -19,7 +19,7 @@
 # Options:
 #   --dry-run        Run all validation without promoting
 #   --skip-validate  Skip lint/type/unit testing (Stage 3)
-#   --skip-wiring    Skip blueprint wiring validation (Stage 3.5)
+#   --skip-wiring    Skip the pre-promotion blueprint report (Stage 3.5); the blueprint gate in Stage 6 always runs
 #   --skip-smoke     Skip cognitive smoke tests (Stage 4)
 #   --skip-simon     Skip the Simon Says authority drills (Stage 6d)
 #   --skip-flatten   Skip flatten_soa.sh after promotion
@@ -714,23 +714,15 @@ if [ "$SKIP_WIRING" = true ]; then
 elif [ ! -f "$INVENTORY_SCRIPT" ]; then
     stage_skip "Service Inventory (script not found)"
 else
+    # o8py: the blueprint gate, as things stand before the promotion. Report
+    # only: the promoted code is gated in Stage 6, once it is in place.
     set +e
-    missing=$(cd "$GAIA_ROOT" && python3 "$INVENTORY_SCRIPT" >/dev/null && python3 - <<'PYEOF'
-import json
-inv = json.load(open("knowledge/blueprints/generated/inventory.json"))
-for c in inv["calls"]:
-    if c.get("exists") is False:
-        print(f"  {c['from']} -> {c['to']} {c['path']} ({c['where']})")
-PYEOF
-)
-    inv_exit=$?
+    gate_out=$(cd "$GAIA_ROOT" && python3 "$SCRIPTS_DIR/blueprint_gate.py" 2>/dev/null)
+    gate_exit=$?
     set -e
-    if [ $inv_exit -ne 0 ]; then
-        stage_warn "Service Inventory" "generate_inventory.py failed — non-blocking"
-    elif [ -n "$missing" ]; then
-        echo "$missing"
-        echo "$missing" >> "$LOG_FILE"
-        stage_warn "Service Inventory" "Calls to routes that don't exist — review recommended"
+    echo "$gate_out" | while read -r line; do log "    $line"; done
+    if [ $gate_exit -ne 0 ]; then
+        stage_warn "Service Inventory" "The blueprints already disagree with the code (above) — review recommended"
     else
         stage_pass "Service Inventory"
     fi
@@ -1051,6 +1043,18 @@ PY
         fi
     fi
 
+    # 6e. Blueprint gate (o8py): the promoted code's blueprints are prepared and
+    # verified before anything is committed. New problems block.
+    log "  Blueprint gate..."
+    set +e
+    gate_out=$(cd "$GAIA_ROOT" && python3 "$SCRIPTS_DIR/blueprint_gate.py" --write 2>/dev/null)
+    gate_exit=$?
+    set -e
+    echo "$gate_out" | while read -r line; do log "    $line"; done
+    if [ $gate_exit -ne 0 ]; then
+        stage_fail "Post-Promotion Verification" "Blueprint gate: the promoted code made the blueprints inaccurate (above). Fix it or roll back before committing."
+    fi
+
     if [ "$post_ok" = true ]; then
         stage_pass "Post-Promotion Verification"
     else
@@ -1142,7 +1146,7 @@ else
 
     # Stage promotion-related files; the generated inventory follows the
     # promoted code (rdq1)
-    python3 "$SCRIPTS_DIR/generate_inventory.py" >/dev/null 2>&1 || log "  ${YELLOW}⚠${RESET} generate_inventory.py failed"
+    # the pages Stage 6's blueprint gate wrote (o8py)
     git add -A knowledge/Dev_Notebook/"${DATE}_promotion_journal.md" knowledge/blueprints/generated 2>/dev/null || true
 
     # Check if there's anything to commit
