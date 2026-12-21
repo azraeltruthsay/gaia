@@ -89,8 +89,8 @@ class Missing(KeyError):
 
 
 def test_a_decorator_or_default_is_placed_at_its_line(bp):
-    code = "import os\n\n\n@sleep_task('x')\ndef run(ctx, limit=LIMIT):\n    return os.sep\n\n\nclass A(Base):\n    pass\n"
-    assert bp.undefined_names(code) == [("sleep_task", 4), ("LIMIT", 5), ("Base", 9)]
+    code = "import os\n\n\n@sleep_task('x')\ndef run(ctx: Ctx, limit=LIMIT) -> Optional[int]:\n    return os.sep\n\n\nclass A(Base):\n    pass\n"
+    assert bp.undefined_names(code) == [("sleep_task", 4), ("Ctx", 5), ("LIMIT", 5), ("Optional", 5), ("Base", 9)]
 
 
 def test_nothing_said_when_it_cant_be(bp):

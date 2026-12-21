@@ -471,11 +471,16 @@ def undefined_names(code: str) -> list:
             if not (skip_scopes and isinstance(n, scopes)):
                 todo.extend(ast.iter_child_nodes(n))
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                # its decorators (and defaults, bases) run in the scope around it
+                # its decorators, defaults, annotations and bases run in the scope around it
                 todo.extend(n.decorator_list)
                 todo.extend(getattr(n, "bases", []) + [k.value for k in getattr(n, "keywords", [])])
                 if not isinstance(n, ast.ClassDef):
-                    todo.extend(n.args.defaults + [d for d in n.args.kw_defaults if d is not None])
+                    a = n.args
+                    todo.extend(a.defaults + [d for d in a.kw_defaults if d is not None])
+                    todo.extend(x.annotation for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg]
+                                if x is not None and x.annotation is not None)
+                    if n.returns is not None:
+                        todo.append(n.returns)
         return out
 
     found = []
