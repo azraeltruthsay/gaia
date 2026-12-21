@@ -322,14 +322,16 @@ Backward window: N-1 MAJOR parsable; deprecate over two MINOR releases.
 
 ## 10 Reference Implementation Map
 
-| Spec Section       | File(s)                                                           |
-| ------------------ | ----------------------------------------------------------------- |
-| Identity & Persona | `knowledge/identity.json`, `knowledge/personas/*.json`            |
-| Packet Format      | `app/utils/prompt_builder.py`, `app/gaia_constants.json`          |
-| Task Instructions  | `app/gaia_constants.json`                                         |
-| Stage Contracts    | `app/cognition/agent_core.py`, `app/cognition/self_reflection.py` |
-| Output Routing     | `app/utils/output_router.py`, `app/utils/stream_bus.py`           |
-| Council Protocol   | `app/council/gcp_server.py`, `app/utils/council_manager.py`       |
+Updated 2026-12-21 for the service layout (the pre-SOA `app/` files are gone).
+
+| Spec Section       | File(s)                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| Identity & Persona | `gaia-core/gaia_core/utils/prompt_builder.py` (identity facts), `knowledge/system_reference/core_identity.json`, `knowledge/personas/` |
+| Packet Format      | `gaia-common/gaia_common/protocols/cognition_packet.py`, `contracts/schemas/cognition_packet.yaml` |
+| Task Instructions  | `gaia-common/gaia_common/constants/gaia_constants.json` (`TASK_INSTRUCTIONS`)                  |
+| Stage Contracts    | `gaia-core/gaia_core/cognition/agent_core.py`, `gaia-core/gaia_core/cognition/self_reflection.py` |
+| Output Routing     | `gaia-core/gaia_core/utils/output_router.py` (parse, safety gate, dispatch), `gaia-core/gaia_core/utils/stream_observer.py` (observer interrupts) |
+| Council Protocol   | Not running today; kept as a design for later, once the minds can disagree honestly rather than agree by reflex: `gcp_server.py` (planned), `council_manager.py` (planned). Notes between the minds today: `gaia-common/gaia_common/protocols/council_note.py`, `gaia-core/gaia_core/cognition/council_notes.py` |
 
 ---
 
@@ -354,6 +356,6 @@ The current implementation of GAIA honors the Cognition Protocol as specified:
 - Cognition packets are constructed with identity, persona, task-instruction, history, and user prompt, respecting token budgets and meta-header fields.
 - All cognitive stages (Plan, Refine, Observe, Act, Verify) are implemented and mapped to code modules as described.
 - Output routing, observer interrupts, and redaction are functional and validated in end-to-end tests.
-- See `docs/gaia_core_blueprint.md` and `dev_log.md` for detailed verification and component status.
+- See `docs/gaia_core_blueprint.md` (removed) and `dev_log.md` (removed) for detailed verification and component status as of that date.
 
 All major protocol requirements are met as of this date. Ongoing enhancements and governance will continue to ensure compliance.

@@ -70,7 +70,7 @@ Each is a *facet*, not a fiction — every role retains GAIA’s conscience at i
 ## 🌍 Persona Management Tools (Planned)
 
 - `persona_manager.py` – programmatic instantiation and context injection
-- `persona_registry.json` – schema for predefined and emergent persona types
+- `persona_registry.json` (planned; the persona files today are in `knowledge/personas/`) – schema for predefined and emergent persona types
 - Future UI: Persona selector sidebar or embedded chat commands
 
 ---

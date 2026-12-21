@@ -298,7 +298,7 @@ Adapters are loaded/unloaded without model restart:
 
 ### Journal Refresh Cycle
 
-The cognitive journals (`prime.md`, `core.md`) are read on wake and written during sleep:
+The cognitive journals (`/shared/self_model/prime.md`; `core.md` (removed)) are read on wake and written during sleep:
 
 - **Read**: Part of the golden thread — model's first perception on wake
 - **Write**: SELF_MODEL_UPDATE during sleep (when active)

@@ -81,7 +81,7 @@ These will be recognized as examples and **not executed**.
 GAIA can access and reason about documents embedded into the vector store:
 
 * Functional references (`functions_reference.md`)
-* Developer guides (`gaia_rescue_shell_functional_narrative.md`)
+* Developer guides (`gaia_rescue_shell_functional_narrative.md` (removed))
 * Task metadata (`dev_matrix.json`, `thought_seeds`, `sketchpad`)
 
 Use `vector_lookup("what can you do?")` to search your memory semantically.

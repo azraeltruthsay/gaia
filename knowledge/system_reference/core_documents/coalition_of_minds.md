@@ -55,6 +55,6 @@
 ### 🛠️ Immediate Next Steps
 
 1️⃣ Finalize **ResourceMonitor** stub for Distracted Mode support.
-2️⃣ Draft `model_stubs.py` for Hermes, CodeMind, GAIA-Lite behavior simulation.
+2️⃣ Draft `model_stubs.py` (planned) for Hermes, CodeMind, GAIA-Lite behavior simulation.
 3️⃣ Integrate CouncilManager + CLI into main GAIA system.
 4️⃣ Begin testing Council deliberations in CLI with live interjections.
