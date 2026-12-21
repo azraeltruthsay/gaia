@@ -88,6 +88,11 @@ class Missing(KeyError):
     assert bp.undefined_names(code) == [("key", 8)]
 
 
+def test_a_decorator_or_default_is_placed_at_its_line(bp):
+    code = "import os\n\n\n@sleep_task('x')\ndef run(ctx, limit=LIMIT):\n    return os.sep\n\n\nclass A(Base):\n    pass\n"
+    assert bp.undefined_names(code) == [("sleep_task", 4), ("LIMIT", 5), ("Base", 9)]
+
+
 def test_nothing_said_when_it_cant_be(bp):
     assert bp.undefined_names("from os.path import *\nprint(join)\n") == []
     assert bp.undefined_names("def f(:\n") == []
