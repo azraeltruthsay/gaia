@@ -4364,6 +4364,26 @@
       "candidates/gaia-doctor/cognitive_test_battery.py"
      ]
     },
+    "CFR_LIBRARY_CONTAINER": {
+     "candidate": null,
+     "code": [
+      "'gaia-mcp'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "CFR_LIBRARY_SYNC": {
+     "candidate": "0",
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "CIL_INDEX_PATH": {
      "candidate": null,
      "code": [
@@ -4750,6 +4770,16 @@
      "candidate": null,
      "code": [
       "'3600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "INVENTORY_REGENERATE": {
+     "candidate": "0",
+     "code": [
+      "'1'"
      ],
      "compose": null,
      "where": [
@@ -5232,6 +5262,12 @@
      "mode": "ro",
      "source": ".",
      "target": "/gaia/GAIA_Project",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "knowledge/blueprints/generated",
+     "target": "/gaia/GAIA_Project/knowledge/blueprints/generated",
      "type": "bind"
     },
     {

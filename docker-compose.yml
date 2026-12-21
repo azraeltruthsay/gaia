@@ -995,6 +995,8 @@ services:
       - /usr/lib/docker/cli-plugins/docker-compose:/usr/lib/docker/cli-plugins/docker-compose:ro
       # Project root for code monitoring (read-only for auditing)
       - .:/gaia/GAIA_Project:ro
+      # ...except the generated inventory, which the doctor regenerates when stale (nr5h.1.1)
+      - ./knowledge/blueprints/generated:/gaia/GAIA_Project/knowledge/blueprints/generated:rw
       # Shared state for status persistence and maintenance mode flag
       - gaia-shared:/shared:rw
       # Compose files for HA-overlay restarts

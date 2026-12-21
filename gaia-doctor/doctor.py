@@ -2602,11 +2602,20 @@ def _check_generation_speed(now=None):
 
 # ── Generated inventory (rdq1.1) ─────────────────────────────────────────
 # knowledge/blueprints/generated/ is written from the code by
-# scripts/generate_inventory.py. The doctor checks it hourly and says so
-# when it has drifted; its own repo mount is read-only, so it doesn't write.
+# scripts/generate_inventory.py. Nothing ran it after engine, compose and
+# doctor changes, so the pages (and her CFR copies) described an older system
+# for days (2026-12-21, nr5h.1.1). The doctor checks it hourly and, when it
+# has drifted, regenerates it: that folder is its one writable repo mount.
+# Committing the result stays a person's step.
 INVENTORY_SCRIPT = GAIA_PROJECT_ROOT / "scripts" / "generate_inventory.py"
 INVENTORY_INTERVAL = int(os.environ.get("INVENTORY_CHECK_INTERVAL", "3600"))
-_inventory = {"checked": 0.0, "current": None, "stale": ""}
+INVENTORY_REGENERATE = os.environ.get("INVENTORY_REGENERATE", "1") == "1"
+_inventory = {"checked": 0.0, "current": None, "stale": "", "regenerated": ""}
+
+
+def _run_inventory(*args):
+    return subprocess.run(["python3", str(INVENTORY_SCRIPT), *args], capture_output=True, text=True,
+                          timeout=120, env={**os.environ, "GAIA_PROJECT_ROOT": str(GAIA_PROJECT_ROOT)})
 
 
 def _check_inventory():
@@ -2615,8 +2624,17 @@ def _check_inventory():
         return
     _inventory["checked"] = now
     try:
-        r = subprocess.run(["python3", str(INVENTORY_SCRIPT), "--check"], capture_output=True, text=True,
-                           timeout=120, env={**os.environ, "GAIA_PROJECT_ROOT": str(GAIA_PROJECT_ROOT)})
+        r = _run_inventory("--check")
+        if r.returncode != 0 and INVENTORY_REGENERATE:
+            stale = (r.stdout or r.stderr).strip()[:300]
+            w = _run_inventory()
+            if w.returncode == 0:
+                r = _run_inventory("--check")
+                if r.returncode == 0:
+                    _inventory["regenerated"] = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} ({stale})"
+                    log.info("Inventory was stale (%s): regenerated", stale)
+            else:
+                log.warning("Inventory regeneration failed: %s", (w.stderr or w.stdout).strip()[-300:])
     except Exception as e:
         log.debug("Inventory check couldn't run: %s", e)
         return
@@ -2625,8 +2643,47 @@ def _check_inventory():
     if r.returncode == 0:
         _alarmed_services.discard("inventory")
     elif "inventory" not in _alarmed_services:
-        raise_alarm("inventory", "the generated service inventory no longer matches the code: run "
-                                 f"scripts/generate_inventory.py ({_inventory['stale']})")
+        raise_alarm("inventory", "the generated service inventory no longer matches the code and couldn't be "
+                                 f"regenerated: run scripts/generate_inventory.py ({_inventory['stale']})")
+
+
+# ── Her library in CFR (nr5h.1.1) ────────────────────────────────────────
+# Her founding documents and blueprints are ingested into CFR so her CFR
+# tools find them (gaia_common.utils.cfr_library). Hourly, in gaia-mcp (which
+# has the library and the knowledge mounts), the sync re-ingests only what
+# changed; a section a mind couldn't summarise is tried again next hour.
+CFR_LIBRARY_SYNC = os.environ.get("CFR_LIBRARY_SYNC", "1") == "1"
+CFR_LIBRARY_CONTAINER = os.environ.get("CFR_LIBRARY_CONTAINER", "gaia-mcp")
+_cfr_library = {"checked": 0.0, "running": False, "last": None}
+
+
+def _sync_cfr_library():
+    try:
+        r = subprocess.run(["docker", "exec", CFR_LIBRARY_CONTAINER, "python", "-m",
+                            "gaia_common.utils.cfr_library", "--knowledge", "/knowledge"],
+                           capture_output=True, text=True, timeout=3600)
+        out = r.stdout[r.stdout.find("{"):] if "{" in r.stdout else ""
+        report = json.loads(out) if out else {}
+        _cfr_library["last"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "exit": r.returncode,
+                                **{k: report.get(k) for k in ("added", "updated", "forgotten", "failed")}}
+        if report.get("added") or report.get("updated") or report.get("forgotten") or r.returncode:
+            log.info("CFR library sync: %s", _cfr_library["last"])
+    except Exception as e:
+        _cfr_library["last"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "error": str(e)[:200]}
+        log.warning("CFR library sync failed: %s", e)
+    finally:
+        _cfr_library["running"] = False
+
+
+def _check_cfr_library():
+    now = time.time()
+    if not CFR_LIBRARY_SYNC or _cfr_library["running"] or now - _cfr_library["checked"] < INVENTORY_INTERVAL:
+        return
+    if is_maintenance_active():
+        return
+    _cfr_library["checked"] = now
+    _cfr_library["running"] = True
+    threading.Thread(target=_sync_cfr_library, name="cfr-library-sync", daemon=True).start()
 
 
 # ── Cognitive index pointers (2026-12-06) ────────────────────────────────
@@ -3784,6 +3841,11 @@ def poll_cycle():
         log.debug("Inventory check failed", exc_info=True)
 
     try:
+        _check_cfr_library()
+    except Exception:
+        log.debug("CFR library sync check failed", exc_info=True)
+
+    try:
         _check_cil_index()
     except Exception:
         log.debug("Cognitive index check failed", exc_info=True)
@@ -4071,6 +4133,7 @@ def _build_status() -> dict:
                         "gate_skipped": _simon_gate["skipped"],
                         "deploys_waiting": sorted(_deploy_waiting)},
         "inventory": dict(_inventory),
+        "cfr_library": {k: _cfr_library[k] for k in ("running", "last")},
         "cognitive_index": dict(_cil_index),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},

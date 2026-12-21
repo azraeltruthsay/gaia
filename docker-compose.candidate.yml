@@ -451,6 +451,9 @@ services:
 
     environment:
       - POLL_INTERVAL=30
+      # production's doctor regenerates the inventory and syncs her CFR library; one is enough (nr5h.1.1)
+      - INVENTORY_REGENERATE=0
+      - CFR_LIBRARY_SYNC=0
       - FAILURE_THRESHOLD=${DOCTOR_FAILURE_THRESHOLD:-2}
       - RESTART_COOLDOWN=${DOCTOR_RESTART_COOLDOWN:-300}
       - COMPOSE_PROJECT_NAME=gaia_project

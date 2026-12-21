@@ -13,8 +13,10 @@ None.
 - gaia-core `GAIA_FORCE_CPU`: prod `0`, candidate `1`
 - gaia-core `GAIA_IS_CANDIDATE`: prod `None`, candidate `1`
 - gaia-core `MCP_LITE_ENDPOINT`: prod `None`, candidate `http://gaia-mcp:8765/jsonrpc`
+- gaia-doctor `CFR_LIBRARY_SYNC`: prod `None`, candidate `0`
 - gaia-doctor `DOCTOR_DRY_RUN`: prod `None`, candidate `1`
 - gaia-doctor `FAILURE_THRESHOLD`: prod `4`, candidate `2`
+- gaia-doctor `INVENTORY_REGENERATE`: prod `None`, candidate `0`
 - gaia-doctor `POLL_INTERVAL`: prod `15`, candidate `30`
 - gaia-doctor `SHARED_DIR`: prod `/shared`, candidate `/candidate-shared`
 - gaia-web `CORE_ENDPOINT`: prod `http://gaia-core:6415`, candidate `http://gaia-core-candidate:6415`
