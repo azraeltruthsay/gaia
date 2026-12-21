@@ -307,7 +307,10 @@ def _assemble_codebase_context(user_request: str, config) -> str:
             result = cfr.ingest(tmp_path, doc_id=f"planning_context_{int(time.time())}")
             if result.get("ok"):
                 doc_id = result["doc_id"]
-                synth = cfr.synthesize(doc_id)
+                try:
+                    synth = cfr.synthesize(doc_id)
+                finally:
+                    cfr.forget(doc_id)   # scratch: 23 of these piled up in her CFR library (nr5h.1.1)
                 if synth.get("synthesis"):
                     context_parts = [f"### Codebase Context (CFR synthesized)\n{synth['synthesis']}"]
                     total_chars = len(synth['synthesis'])

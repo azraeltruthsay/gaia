@@ -105,7 +105,11 @@ class CFRDocument:
 # Segmenter — paragraph-boundary-aware chunking
 # ---------------------------------------------------------------------------
 class _Segmenter:
-    """Split text into sections at paragraph boundaries."""
+    """Split text into sections at line boundaries, preferring the end of a
+    paragraph. Each section is exactly a slice of the text, so the sections
+    joined are the document (2026-12-20, nr5h.1.1: the old segmenter dropped
+    blank lines and rejoined every line with one, which broke tables, lists
+    and code)."""
 
     @staticmethod
     def segment(
@@ -114,51 +118,26 @@ class _Segmenter:
         minimum: int = 1500,
         maximum: int = 5000,
     ) -> List[Dict[str, Any]]:
-        paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
-        sections: List[Dict[str, Any]] = []
-        buf: list[str] = []
-        buf_len = 0
-        char_offset = 0
-
-        def flush():
-            nonlocal buf, buf_len, char_offset
-            if not buf:
-                return
-            joined = "\n\n".join(buf)
-            sections.append({
-                "index": len(sections),
-                "text": joined,
-                "start_char": char_offset,
-                "end_char": char_offset + len(joined),
-            })
-            char_offset += len(joined)
-            buf = []
-            buf_len = 0
-
-        for para in paragraphs:
-            plen = len(para)
-            if buf_len + plen > maximum and buf:
-                flush()
-            buf.append(para)
-            buf_len += plen
-            if buf_len >= target:
-                flush()
-
-        # Flush remainder — merge into last section if too small
-        if buf:
-            if buf_len < minimum and sections:
-                last = sections[-1]
-                merged = last["text"] + "\n\n" + "\n\n".join(buf)
-                sections[-1] = {
-                    "index": last["index"],
-                    "text": merged,
-                    "start_char": last["start_char"],
-                    "end_char": last["start_char"] + len(merged),
-                }
-            else:
-                flush()
-
-        return sections
+        lines = text.splitlines(keepends=True)
+        cuts, size, pos = [0], 0, 0
+        for i, line in enumerate(lines):
+            if size and size + len(line) > maximum:          # too big: cut before this line
+                cuts.append(pos)
+                size = 0
+            pos += len(line)
+            size += len(line)
+            at_paragraph_end = not line.strip() or i + 1 == len(lines) or not lines[i + 1].strip()
+            if size >= target and at_paragraph_end:
+                cuts.append(pos)
+                size = 0
+        if cuts[-1] != len(text):
+            cuts.append(len(text))
+        spans = [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
+        # a small or blank remainder joins the section before it
+        while len(spans) > 1 and (spans[-1][1] - spans[-1][0] < minimum or not text[spans[-1][0]:spans[-1][1]].strip()):
+            spans[-2:] = [(spans[-2][0], spans[-1][1])]
+        return [{"index": i, "text": text[a:b], "start_char": a, "end_char": b}
+                for i, (a, b) in enumerate(spans)]
 
 
 # ---------------------------------------------------------------------------
@@ -509,6 +488,22 @@ class CFRManager:
                 for s in doc.sections
             ],
         }
+
+    def forget(self, doc_id: str) -> Dict[str, Any]:
+        """Remove a document: its tree and its entry in the index. For scratch
+        documents (planning context) and documents whose source changed."""
+        path = self._tree_path(doc_id)
+        removed = path.exists()
+        path.unlink(missing_ok=True)
+        idx_path = self._index_path()
+        if idx_path.exists():
+            index = json.loads(idx_path.read_text())
+            if index.get("documents", {}).pop(doc_id, None) is not None:
+                removed = True
+                tmp = idx_path.with_name(idx_path.name + ".tmp")
+                tmp.write_text(json.dumps(index, indent=2))
+                tmp.replace(idx_path)
+        return {"ok": True, "doc_id": doc_id, "removed": removed}
 
     def focus(self, doc_id: str, section_index: int) -> Dict[str, Any]:
         """
