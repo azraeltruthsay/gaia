@@ -110,6 +110,19 @@ def test_reading_is_bounded(bp):
     assert row["outcome"] == "no usable code" and len(row["tries"][0]["lookups"]) == bp.LOOKUP_CALLS
 
 
+def test_docs_mode_pastes_the_code_and_lists_the_documents(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_LOOKUP", "docs")
+    task = bp.parse_task(TASK, "t", 4)
+    prompt = bp.build_prompt(task)
+    assert "FACTOR = 2" in prompt and "GAIA files shown" in prompt
+    assert "- docs/CONVENTIONS.md (1 section): How GAIA code is written" in prompt
+    assert "- gaia/settings.py (1 section)" not in prompt and prompt.endswith("Or, to read first: only CFR lines.")
+    answers = iter(["cfr_focus docs/CONVENTIONS.md 0", GOOD])
+    row = bp.run_task(task, lambda p, t: next(answers), rounds=1, temps=[0.3])
+    assert row["outcome"] == "built"
+    assert row["tries"][0]["lookups"][0]["asked"] == [["cfr_focus", "docs/CONVENTIONS.md", 0]]
+
+
 def test_off_by_default_pastes_as_before(bp, monkeypatch):
     monkeypatch.delenv("PRACTICE_LOOKUP")
     prompt = bp.build_prompt(bp.parse_task(TASK, "t", 4))

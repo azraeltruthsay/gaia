@@ -289,7 +289,7 @@ def failure(out: str) -> str:
 def _allowed(task: dict) -> str:
     """What her code may use, for the rules."""
     if task.get("context"):
-        return "standard library and the GAIA code files listed" if lookup_on() else \
+        return "standard library and the GAIA code files listed" if lookup_on() and not docs_only() else \
             "standard library and the GAIA files shown"
     return "standard library only"
 
@@ -310,12 +310,20 @@ LOOKUP_CALLS = 2                 # reading answers per try
 
 
 def lookup_on() -> bool:
-    return os.environ.get("PRACTICE_LOOKUP") == "1"
+    """PRACTICE_LOOKUP=1: her library is listed, code files too, and nothing
+    pasted. =docs: the code files are pasted as before and only the documents
+    (blueprints, founding documents) are listed to read (2026-12-21: with
+    nothing pasted she read on 6 of 30 tasks and built 1)."""
+    return os.environ.get("PRACTICE_LOOKUP") in ("1", "docs")
+
+
+def docs_only() -> bool:
+    return os.environ.get("PRACTICE_LOOKUP") == "docs"
 
 
 def task_library(task: dict):
     from gaia_common.utils.codemind_library import Library
-    return Library({**task.get("context", {}), **task.get("library", {})})
+    return Library({**({} if docs_only() else task.get("context", {})), **task.get("library", {})})
 
 
 def reading(task: dict, read: list, left: int) -> str:
@@ -336,13 +344,15 @@ def build_prompt(task: dict) -> str:
     """The task as she sees it: the spec, the code when there is some, the
     visible tests, and how to answer."""
     from gaia_common.utils.codemind_engine import CodeMindEngine
-    if task.get("context") and lookup_on():     # level 4, her library: listed, read on request
+    if task.get("context") and lookup_on() and not docs_only():     # level 4, her library: listed, read on request
         task = {**task, "spec": task["spec"] + "\n" + task_library(task).catalog(
             "none are shown here; the tests use the code files as they are")}
     elif task.get("context"):     # level 4: the GAIA files her code connects to
         task = {**task, "spec": task["spec"] + "\nGAIA files your code uses (read only; the tests use them as "
                 "they are):\n\n" + "\n".join(f"{rel}:\n```python\n{text}```" if rel.endswith(".py") else
                                                f"{rel}:\n```\n{text}```" for rel, text in task["context"].items())}
+        if lookup_on() and task.get("library"):     # =docs: the documents are listed besides
+            task = {**task, "spec": task["spec"] + "\n" + task_library(task).catalog("not shown here")}
     if task.get("start"):
         ask = (f"New feature: {task['title']}\n\n{task['spec']}\n"
                "What the code does today must keep working. These tests pass now and must still pass:\n"
@@ -1053,7 +1063,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{'-lookup' if lookup_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{('-docs' if docs_only() else '-lookup') if lookup_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
     rows, lock = [], threading.Lock()
 
     def one(task: dict) -> None:
