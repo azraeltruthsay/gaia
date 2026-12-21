@@ -72,7 +72,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent),
 
 TEST_TIMEOUT = 30
 MEMORY_LIMIT = 1024 ** 3
-SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep", "context")
+SECTIONS = ("title", "file", "spec", "visible", "hidden", "solution", "start", "keep", "context", "library")
 CLOSE_FILE = "That's my thinking time. Now the whole file, in one python code block:"
 CLOSE_PATCH = "That's my thinking time. Now the patch, as SEARCH/REPLACE blocks only:"
 
@@ -109,13 +109,13 @@ def parse_task(text: str, task_id: str = "", level: int = 0) -> dict:
         if not m:
             lines.append(line)
             continue
-        if name == "context":
-            task.setdefault("context", {})[path] = "\n".join(lines).strip("\n") + "\n"
+        if name in ("context", "library"):
+            task.setdefault(name, {})[path] = "\n".join(lines).strip("\n") + "\n"
         elif name:
             task[name] = "\n".join(lines).strip("\n") + "\n"
         name, path, lines = m.group(1), m.group(2), []
-        if name == "context" and not path:
-            raise ValueError(f"{task_id}: a context section names its file: === context gaia/config.py")
+        if name in ("context", "library") and not path:
+            raise ValueError(f"{task_id}: a {name} section names its file: === {name} gaia/config.py")
         if name and name not in SECTIONS:
             raise ValueError(f"{task_id}: unknown section {name!r}")
     for key in ("title", "file"):
@@ -286,16 +286,53 @@ def failure(out: str) -> str:
 
 
 # ── her turn ──────────────────────────────────────────────────────────────
+def _allowed(task: dict) -> str:
+    """What her code may use, for the rules."""
+    if task.get("context"):
+        return "standard library and the GAIA code files listed" if lookup_on() else \
+            "standard library and the GAIA files shown"
+    return "standard library only"
+
+
 def _libs(task: dict) -> str:
-    return ("- Standard library and the GAIA files shown\n\n" if task.get("context")
-            else "- Standard library only\n\n")
+    return f"- {_allowed(task)[0].upper()}{_allowed(task)[1:]}\n\n"
+
+
+# ── her library (nr5h.1, 2026-12-20) ──────────────────────────────────────
+# Azrael: she should reason from her documents first (founding documents,
+# blueprints, whatever describes the code and how it connects), read with her
+# CFR tools. Pasting the files into the prompt hands them to her: checking is
+# then never her choice, and the habit can't form or be seen. With
+# PRACTICE_LOOKUP=1 a level 4 prompt lists the library (codemind_library) and
+# she reads by answering cfr_status / cfr_focus lines. Reading doesn't use up
+# a try; what she read stays with the task.
+LOOKUP_CALLS = 2                 # reading answers per try
+
+
+def lookup_on() -> bool:
+    return os.environ.get("PRACTICE_LOOKUP") == "1"
+
+
+def task_library(task: dict):
+    from gaia_common.utils.codemind_library import Library
+    return Library({**task.get("context", {}), **task.get("library", {})})
+
+
+def reading(task: dict, read: list, left: int) -> str:
+    """What she has read on this task, for every prompt after it."""
+    lib = task_library(task)
+    return ("\n\n--- What you read ---\n" + "\n".join(lib.read(*r) for r in read)
+            + ("" if left else "\n(No more reading on this try: answer the task.)"))
 
 
 def build_prompt(task: dict) -> str:
     """The task as she sees it: the spec, the code when there is some, the
     visible tests, and how to answer."""
     from gaia_common.utils.codemind_engine import CodeMindEngine
-    if task.get("context"):     # level 4: the GAIA files her code connects to
+    if task.get("context") and lookup_on():     # level 4, her library: listed, read on request
+        task = {**task, "spec": task["spec"] + "\n" + task_library(task).catalog(
+            "none are shown here; the tests use the code files as they are")}
+    elif task.get("context"):     # level 4: the GAIA files her code connects to
         task = {**task, "spec": task["spec"] + "\nGAIA files your code uses (read only; the tests use them as "
                 "they are):\n\n" + "\n".join(f"{rel}:\n```python\n{text}```" if rel.endswith(".py") else
                                                f"{rel}:\n```\n{text}```" for rel, text in task["context"].items())}
@@ -330,7 +367,7 @@ def build_prompt(task: dict) -> str:
             f"{task['title']}\n\n{task['spec']}\n"
             f"These tests will import it:\n```python\n{task['visible']}```\n\nRULES:\n"
             "- The tests show part of the spec; the code must do all of it\n"
-            f"- Python 3.11, {'standard library and the GAIA files shown' if task.get('context') else 'standard library only'}\n\n"
+            f"- Python 3.11, {_allowed(task)}\n\n"
             f"Respond with ONLY the complete {task['file']}, in one ```python code block. No explanation.")
 
 
@@ -757,6 +794,8 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
     prompt = build_prompt(task)
     row = {"id": task["id"], "level": task["level"], "temps": list(temps), "rounds": [], "tries": []}
     started, history, seen, this = time.time(), [], {}, prompt
+    read: list = []                  # what she has read on this task (nr5h.1)
+    retry_args: tuple = (0, "")
     auto = not temps                  # [] means --temps auto
     t = AUTO_START
     rnd, allowed = 0, rounds
@@ -765,11 +804,23 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
         if not auto:
             t = temps[min(rnd, len(temps)) - 1]
         answer = ask(this, t)
+        calls: list = []
+        while lookup_on() and task.get("context") and len(calls) < LOOKUP_CALLS:
+            want = task_library(task).requests(her_notes(answer)[0] if notes_on() else answer)
+            if want is None:
+                break
+            calls.append({"prompt": this, "answer": answer, "asked": [list(w) for w in want], **last_call()})
+            read += [w for w in want if w not in read]
+            current = prompt + reading(task, read, LOOKUP_CALLS - len(calls))
+            this = current if not history else retry_prompt(current, task, history, *retry_args)
+            answer = ask(this, t)
         outcome, why, code = attempt(task, answer)
         # Her passing answers are what she may learn from, so each try keeps
         # the prompt it answered.
         row["tries"].append({"round": rnd, "prompt": this, "answer": answer, "outcome": outcome, "why": why,
                              "temperature": t, **last_call()})
+        if calls:                 # her reading answers on this try, before the one judged
+            row["tries"][-1]["lookups"] = calls
         if notes_on():
             row["tries"][-1]["her_notes"] = her_notes(answer)[1]
         if task.get("start") and tools_on():   # what she judged the change to be, and the tool she took
@@ -784,7 +835,8 @@ def run_task(task: dict, ask, rounds: int, temps: list, extra: int = 0) -> dict:
             break
         key = code if code is not None else " ".join(answer.split())
         history.append((answer, outcome, why))
-        this = retry_prompt(prompt, task, history, seen.get(key, 0), row["tries"][-1].get("thought", ""))
+        retry_args = (seen.get(key, 0), row["tries"][-1].get("thought", ""))
+        this = retry_prompt(prompt + (reading(task, read, 1) if read else ""), task, history, *retry_args)
         if key in seen:
             row.setdefault("repeats", []).append(rnd)
         if rnd == allowed and allowed < rounds + extra and len(history) > 1 \
@@ -991,7 +1043,7 @@ def run(work: Path, mind: str, levels: list, only: list, rounds: int, temps: lis
     path = work / (f"results-{mind}-r{rounds}{'-think' if think else ''}{'' if room == '2048' else '-a' + room}"
                    f"{'-tools' if tools_on() else ''}"
                    f"{'' if os.environ.get('PRACTICE_SHOW_CHANGED', '1') == '0' else '-chg'}"
-                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
+                   f"{'-self' if self_tests_on() else ''}{'-names' if names_on() else ''}{'-lookup' if lookup_on() else ''}{'-' + label if label else ''}{'' if temps else '-tauto'}{f'-x{extra}' if extra else ''}-{stamp}.jsonl")
     rows, lock = [], threading.Lock()
 
     def one(task: dict) -> None:
