@@ -64,3 +64,11 @@ def test_fetch_and_the_prompt(tmp_path):
         prompt = CodeMindEngine.build_fix_prompt(FILE, "it fails", "x = 1\n", documents=block, **kw)
         assert prompt.index("ERROR: it fails") < prompt.index("GAIA DOCUMENTS") < prompt.index("CURRENT CODE")
         assert "GAIA DOCUMENTS" not in CodeMindEngine.build_fix_prompt(FILE, "it fails", "x = 1\n", **kw)
+
+
+def test_a_historical_document_stays_in_the_library_but_is_never_fetched(tmp_path):
+    lib(tmp_path, {"blueprints/OLD.md": "<!-- historical: the pre-SOA layout -->\n# Old\nwidget_loop.py lived in app/.\n",
+                   "blueprints/NEW.md": "# New\nwidget_loop.py turns once a minute.\n"})
+    assert d.historical("  <!-- Historical: why -->\n# x") and not d.historical("# x\n<!-- historical -->")
+    assert sorted(d.library(tmp_path)) == ["blueprints/NEW.md"]
+    assert "app/" not in d.fetch(FILE, "error", tmp_path, 3000)

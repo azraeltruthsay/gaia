@@ -28,5 +28,5 @@
 
 ## Notes
 - Signals per region are functional best-match; the *features* attached are the actual discriminative SAE features for that signal (candidate neural correlates).
-- `layer_N_labels.json` emitted alongside so the live activation monitor shows these signal labels.
+- `layer_N_labels.json` (planned) emitted alongside so the live activation monitor shows these signal labels.
 - Follow-up (7jz): resolve causal_connectivity synapse source/target regions against this map; per-layer (not just analysis-layer) signal distribution.

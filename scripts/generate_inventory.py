@@ -546,7 +546,15 @@ def findings(inv: dict) -> str:
 # She reads her blueprints and founding documents before she changes code
 # (nr5h.1), so a file or module they name that no longer exists misleads her.
 REF_DOCS = ("knowledge/blueprints/*.md", "knowledge/system_reference/core_documents/*.md")
-REF_SKIP_DIRS = SKIP_DIRS | {"archive", "node_modules"}
+# Not SKIP_DIRS: a document may rightly name a test file.
+REF_SKIP_DIRS = {"__pycache__", "scratch", "node_modules", ".git", "venv", "build", "dist", "archive"}
+# <!-- historical: why --> as a document's first line: kept as written, its
+# references aren't problems (codemind_docs never fetches it into a fix).
+_HISTORICAL = re.compile(r"\A\s*<!--\s*historical\b[^>]*-->", re.I)
+# A concept or proposal names files it would create: "**Status:** Concept ...".
+_CONCEPT = re.compile(r"^\*\*Status:\*\*\s*(?:Concept|Proposed|Proposal)\b", re.M | re.I)
+# A reference that says it's gone or not yet built: `x.py` (removed), (planned), (proposed), (not built).
+_INTENDED = re.compile(r"\s*[*_]*\((?:removed|retired|planned|proposed|not built)\b", re.I)
 _REF = re.compile(r"`([A-Za-z0-9_.\-/]+\.(?:py|md|json|yaml|yml|sh|toml)|gaia_[a-z_]+(?:\.[A-Za-z_0-9]+)+)`")
 
 
@@ -559,8 +567,22 @@ def repo_files() -> tuple[set, set]:
     return files, {p for d in dirs for p in [d, *map(str, Path(d).parents)] if p != "."}
 
 
+def historical_docs() -> list:
+    """The blueprints and founding documents marked historical."""
+    return [rel(str(d)) for pattern in REF_DOCS for d in sorted(ROOT.glob(pattern))
+            if _HISTORICAL.match(d.read_text(errors="ignore"))]
+
+
+def concept_docs() -> list:
+    """The blueprints whose status says Concept or Proposed."""
+    return [rel(str(d)) for pattern in REF_DOCS for d in sorted(ROOT.glob(pattern))
+            if not _HISTORICAL.match(t := d.read_text(errors="ignore")) and _CONCEPT.search(t[:2000])]
+
+
 def references() -> dict:
-    """{doc: [references to files or modules that don't exist]}."""
+    """{doc: [references to files or modules that don't exist]}. Left out:
+    documents marked historical, concepts and proposals, and references the
+    text says are removed or planned."""
     files, dirs = repo_files()
     ends = {"/".join(f.split("/")[i:]) for f in files for i in range(f.count("/") + 1)}   # every path suffix
 
@@ -575,8 +597,12 @@ def references() -> dict:
     out: dict = {}
     for pattern in REF_DOCS:
         for doc in sorted(ROOT.glob(pattern)):
-            missing = sorted({m.group(1) for m in _REF.finditer(doc.read_text(errors="ignore"))
-                              if not m.group(1).startswith("/") and not exists(m.group(1))})
+            text = doc.read_text(errors="ignore")
+            if _HISTORICAL.match(text) or _CONCEPT.search(text[:2000]):
+                continue
+            missing = sorted({m.group(1) for m in _REF.finditer(text)
+                              if not m.group(1).startswith("/") and not exists(m.group(1))
+                              and not _INTENDED.match(text, m.end())})
             if missing:
                 out[rel(str(doc))] = missing
     return out
@@ -591,6 +617,16 @@ def render_references(refs: dict) -> str:
         L += [f"- {doc}: " + ", ".join(f"`{m}`" for m in missing)]
     if not refs:
         L.append("None.")
+    ideas = concept_docs()
+    if ideas:
+        L += ["", "## Concepts and proposals", "",
+              "Their status says Concept or Proposed, so the files they name are proposed; not checked:", ""]
+        L += [f"- {d}" for d in ideas]
+    old = historical_docs()
+    if old:
+        L += ["", "## Marked historical", "",
+              "Kept as written, never fetched into a fix, references not checked:", ""]
+        L += [f"- {d}" for d in old]
     L.append("")
     return "\n".join(L)
 

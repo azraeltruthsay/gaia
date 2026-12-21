@@ -26,7 +26,7 @@ Theory-of-mind state for *other* people lives in `belief_of` worlds parented to 
 
 ## Predicate vocabulary (initial)
 
-Stored as constants in `gaia_common.affect.predicates`. All affect triples use **`self`** as the canonical subject for GAIA's own state; user/agent names for theory-of-mind.
+Stored as constants in `gaia_common.utils.affect_predicates`. All affect triples use **`self`** as the canonical subject for GAIA's own state; user/agent names for theory-of-mind.
 
 | Predicate | Object type | Confidence semantics | Decays? |
 |---|---|---|---|
@@ -93,7 +93,7 @@ Affect triples carry `valid_from`. Recency-decay scoring (Stage 7, lw4) computes
 
   effective_conf(triple) = stored_conf × decay_kernel(now - valid_from, predicate_type)
 
-Different predicates have different half-lives — `feels` decays in minutes, `trait` in weeks, `believes_about` per-source. The kernel and half-lives are tuned via constants in `gaia_common.affect.predicates`.
+Different predicates have different half-lives — `feels` decays in minutes, `trait` in weeks, `believes_about` per-source. The kernel and half-lives are tuned via constants in `gaia_common.utils.affect_predicates`.
 
 Until Stage 7 lands, `flatten_current_affect` will use a placeholder linear decay so the affect vector still evolves between turns; tests will assert decay behavior so swapping in the Stage-7 kernel is mechanical.
 

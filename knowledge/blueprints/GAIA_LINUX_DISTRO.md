@@ -34,7 +34,7 @@ This is the recommended starting point and may be the permanent answer.
 
 If native deployment becomes worth the investment, the path is:
 
-1. **SSOT-generated deployment manifests** — `gaia_constants.toml` already generates Docker Compose files. Extend it to also generate systemd unit files and NixOS module definitions. When a port or timeout changes, all deployment targets update from the same source.
+1. **SSOT-generated deployment manifests** — `gaia_constants.toml` (proposed in GAIA_SINGLE_SOURCE_OF_TRUTH.md, not built) would generate Docker Compose files; extend it to also generate systemd unit files and NixOS module definitions. When a port or timeout changes, all deployment targets update from the same source.
 
 2. **Orchestrator backend abstraction** — the orchestrator gets a pluggable backend:
    ```

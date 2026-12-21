@@ -8,7 +8,7 @@
 - **Portability**: Running `nixos-rebuild` on any hardware realizes the GAIA-compliant environment.
 
 ## 2. Subconscious Hibernation (Soul Sync)
-- **Mechanism**: `gaia-mcp/drive_sync.py`
+- **Mechanism**: `gaia-mcp/drive_sync.py` (planned)
 - **Logic**: Background task in the `SleepCycle` that mirrors `/knowledge` to a personal Google Drive.
 - **Artifacts**: Identity, Milestones, Table of Scrolls, QLoRA adapters.
 

@@ -12,7 +12,7 @@
 
 | Piece | State |
 |-------|-------|
-| SAE training (`gaia-engine/.../sae_trainer.py`) | ✅ `record_activations` (PyTorch `output_hidden_states`) + `train_sae` (one SAE/layer, 4096 feats, normalize→Adam→sparsity) |
+| SAE training (`gaia-engine/gaia_engine/sae_trainer.py`) | ✅ `record_activations` (PyTorch `output_hidden_states`) + `train_sae` (one SAE/layer, 4096 feats, normalize→Adam→sparsity) |
 | Safetensors activation capture | ✅ via `record_activations` (GPU model forward) |
 | GGUF activation capture | ✅ residuals exposed: `gaia_cpp.generate(capture_hidden=True) → {layer: vec}`; polygraph `capture()` unifies tuple+dict (`core.py:184`) |
 | **GGUF→SAE recorder** | ❌ **BUILD:** `record_activations_gguf()` that drives `gaia_cpp` capture and populates `self.activations[layer]` in the *same* shape `train_sae` consumes |

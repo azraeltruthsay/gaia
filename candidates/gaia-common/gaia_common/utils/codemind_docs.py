@@ -31,20 +31,34 @@ GENERIC = {"main.py", "__init__.py", "__main__.py", "config.py", "utils.py", "to
 # Indexes that name every file: they say where things are, not how they work.
 INDEXES = {"blueprints/generated/README.md", "blueprints/generated/REFERENCES.md", "blueprints/generated/FINDINGS.md"}
 
+# A document marked historical keeps its place in her library (CFR holds it,
+# she can read it on purpose) but is never fetched into a fix: its paths and
+# designs describe code that has since changed. The mark is its first line:
+#   <!-- historical: why -->
+HISTORICAL = re.compile(r"\A\s*<!--\s*historical\b[^>]*-->", re.I)
+
+
+def historical(text: str) -> bool:
+    return HISTORICAL.match(text) is not None
+
+
 _IDENT = re.compile(r"\b(?:[A-Za-z]+_[A-Za-z0-9_]+|[a-z]+[A-Z][A-Za-z0-9]+|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]+)\b")
 
 
 def library(knowledge: Path) -> dict:
-    """{path relative to knowledge: text} of her documents (Markdown only: the
-    JSON ones are data, not prose to read)."""
+    """{path relative to knowledge: text} of her documents that may be
+    fetched (Markdown only: the JSON ones are data, not prose to read; not
+    the index pages, not those marked historical)."""
     from gaia_common.utils.cfr_library import library_files
     out = {}
     for path in library_files(Path(knowledge)).values():
         if path.suffix == ".md" and str(path.relative_to(knowledge)) not in INDEXES:
             try:
-                out[str(path.relative_to(knowledge))] = path.read_text(encoding="utf-8")
+                text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
+            if not historical(text):
+                out[str(path.relative_to(knowledge))] = text
     return out
 
 

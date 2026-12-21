@@ -88,7 +88,7 @@ Install completes:
 - Bootstrap Oracle calls these as subprocesses within its permission scope
 
 ### 6. Config Writer
-- Writes `gaia-core/config/gaia_constants.json` with tuned values
+- Writes `gaia-common/gaia_common/constants/gaia_constants.json` with tuned values
 - Writes `docker-compose.override.yml` with correct model path, VRAM limits, service profiles
 - Optionally writes `.env.bootstrap` for the target system
 

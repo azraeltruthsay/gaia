@@ -11,7 +11,7 @@
 
 Blueprint updated to reflect the activation of the autonomous thought and documentation cycle:
 
-1. **Activated Initiative Loop** — `InitiativeEngine` registered in `SleepTaskScheduler` (priority 3). It now processes high-priority topics from `topic_cache.json` during sleep.
+1. **Activated Initiative Loop** — `InitiativeEngine` registered in `SleepTaskScheduler` (priority 3). Code finds the topics in her system digest and she judges the top one (`initiative_review.py`); the old `topic_cache.json` (removed) was never filled (eikr).
 2. **Activated Golden Thread** — `auto_as_built_update` registered as a priority 1 task. It generates a fresh `AS_BUILT_LATEST.md` codebase snapshot at the start of every sleep cycle.
 3. **Integrated Saṃvega** — Self-reflection now triggers Saṃvega analysis on low-confidence responses, persisting discernment artifacts for future behavior alignment.
 4. **Auditory Environment Sensing** — Sleep and wake states now include auditory environment analysis (BPM, Key, Energy) via `gaia-audio/analyze`.
@@ -25,7 +25,7 @@ Transform GAIA's idle time into productive autonomous operation through a biolog
 
 ### Key Features
 - **Autonomous Maintenance**: Background tasks execute during idle periods (As-Built updates, topic resolution).
-- **Cognitive Continuity**: Prime model preserves context through `prime.md` checkpoint files.
+- **Cognitive Continuity**: Prime model preserves context through `/shared/self_model/prime.md` checkpoint files.
 - **Graceful Wake-Up**: CPU Lite handles first-response while Prime boots in background.
 - **Self-Improvement**: Saṃvega discernment and autonomous initiative turns.
 

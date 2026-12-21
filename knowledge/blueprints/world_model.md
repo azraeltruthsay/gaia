@@ -241,7 +241,7 @@ Each KG triple carries a `fact_type` that controls its decay curve:
 Retrieval scoring: `relevance = confidence × decay(now - valid_from, fact_type)`. Decay function is exponential by default (`0.5^(age/half_life)`).
 
 ### Web-search ingestion (retired 2026-12-02)
-Built as `ingest_search.py` but never called; retired in rdq1.5 by Azrael's
+Built as `ingest_search.py` (removed) but never called; retired in rdq1.5 by Azrael's
 decision: storing page text as KG facts without a check works against blind
 fact-checking (a page "supporting" a claim is not a verified fact). The design,
 for the record: when the model uses `web.search` / `web.fetch`, the results are persisted to the actuality world as triples with:
@@ -261,7 +261,7 @@ This is the symmetric counterpart to the consistency detector (Stage 2):
 What got considered and explicitly excluded:
 
 - **Proprioception → KG triples.** Already in world_state, gets injected each turn. Mapping into KG would duplicate state without changing prompt content. If queryable proprioceptive history becomes useful, build it as an `events` table rather than coercing into the triple shape.
-- **Agentic tool capabilities as triples.** Tools are callable functions with schemas — a different data shape. The right place is `gaia-common/utils/domain_tools.py`, which already exists. (Tool invocation HISTORY as `events` is a separate small win that might land downstream.)
+- **Agentic tool capabilities as triples.** Tools are callable functions with schemas — a different data shape. The right place is `gaia-common/gaia_common/utils/domain_tools.py`, which already exists. (Tool invocation HISTORY as `events` is a separate small win that might land downstream.)
 
 The decision: ship the temporal-currency piece cleanly first; resist the urge to bundle every metadata concern into one unified knowledge graph.
 

@@ -220,7 +220,7 @@ def documents_to_training_pairs(doc_dir: str):
 
 ### Phase 1: json-architect (Immediate)
 
-1. Create curriculum spec: `knowledge/curricula/json_architect.json`
+1. Create curriculum spec: `knowledge/curricula/json-architect/curriculum.json`
 2. Write data generation script in gaia-study
 3. Generate ~1000 training pairs
 4. Train adapter via `POST /study/start`
