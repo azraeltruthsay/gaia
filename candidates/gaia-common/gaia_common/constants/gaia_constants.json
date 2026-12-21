@@ -750,6 +750,7 @@
     "dry_run": false,
     "write_regression_test": true,
     "replay_check": true,
+    "documents_budget": 3000,
     "rounds": {
       "max": 3,
       "temperatures": [0.6, 0.6, 0.7],

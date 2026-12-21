@@ -1902,6 +1902,7 @@ class SleepTaskScheduler:
         a large one, a0aw.7); then there is no whole-file fallback."""
         shown = original_content if prompt_content is None else prompt_content
         partial = shown != original_content
+        documents = self._codemind_documents(codemind_cfg, file_path, issue)
         if bool(codemind_cfg.get("patch_mode", True)) or partial:
             from gaia_common.utils.codemind_patch import parse_patch_blocks, apply_patch
             patch_response = self._codemind_propose(engine.build_fix_prompt(
@@ -1909,6 +1910,7 @@ class SleepTaskScheduler:
                 issue_description=issue,
                 file_content=shown,
                 patch_mode=True,
+                documents=documents,
             ))
             if patch_response and patch_response.strip().startswith("CANNOT_FIX"):
                 logger.info("CodeMind: LLM declined (patch mode): %s", patch_response.strip()[:200])
@@ -1932,6 +1934,7 @@ class SleepTaskScheduler:
             file_path=file_path,
             issue_description=issue,
             file_content=original_content,
+            documents=documents,
         ))
         if not proposed:
             return None
@@ -2324,6 +2327,24 @@ class SleepTaskScheduler:
         self._codemind_new_test = None
 
     @staticmethod
+    def _codemind_documents(cfg: dict, file_path: str, issue: str) -> str:
+        """Sections of her library about the code being fixed, for the fix
+        prompt (nr5h.1.1, codemind_docs); CODEMIND.documents_budget tokens,
+        0 for none. Never fails a fix."""
+        try:
+            from gaia_common.utils import codemind_docs
+            budget = int(cfg.get("documents_budget", codemind_docs.DEFAULT_BUDGET))
+            knowledge = Path(os.environ.get("CODEMIND_KNOWLEDGE_DIR", "/knowledge"))
+            docs = codemind_docs.fetch(file_path, issue, knowledge, budget)
+            if docs:
+                logger.info("CodeMind: %d document section(s) about %s in the prompt",
+                            docs.count("\n--- "), os.path.basename(file_path))
+            return docs
+        except Exception:
+            logger.warning("CodeMind: documents for %s not fetched", file_path, exc_info=True)
+            return ""
+
+    @staticmethod
     def _codemind_rounds(engine, cfg: dict, detection: dict, file_path: str, issue: str,
                          original: str, shown: str):
         """The tries at this fix (codemind_rounds), or None when CODEMIND.rounds
@@ -2335,6 +2356,7 @@ class SleepTaskScheduler:
         symbol = (detection.get("metadata") or {}).get("symbol", "")
         tools = bool(rc.get("tools", False))
         rounds = None
+        documents = SleepTaskScheduler._codemind_documents(cfg, file_path, issue)
 
         def show(code: str) -> str:
             if tools:   # nr5h: a long file folded around what she works on (CFR for code)
@@ -2349,7 +2371,8 @@ class SleepTaskScheduler:
         rounds = FixRounds(
             issue, original, show=show, temps=rc.get("temperatures") or [0.6],
             make_prompt=lambda text, code: engine.build_fix_prompt(
-                file_path=file_path, issue_description=text, file_content=code, patch_mode=True, tools=tools),
+                file_path=file_path, issue_description=text, file_content=code, patch_mode=True, tools=tools,
+                documents=documents),
             fuzzy=bool(rc.get("fuzzy_patch", True)), build_on=bool(rc.get("build_on", True)), tools=tools)
         return rounds
 
