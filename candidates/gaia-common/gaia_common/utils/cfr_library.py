@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import logging
+import urllib.request
 from pathlib import Path
 
 logger = logging.getLogger("GAIA.CFR.Library")
@@ -35,6 +36,27 @@ def library_files(knowledge: Path) -> dict:
     for path in sorted((blueprints / "generated").glob("*.md")):
         out[f"blueprint.generated.{path.stem}"] = path
     return out
+
+
+def _busy(endpoint: str) -> bool:
+    """Every slot of the mind at `endpoint` is generating (its /health)."""
+    try:
+        with urllib.request.urlopen(endpoint.rstrip("/") + "/health", timeout=5) as r:
+            h = json.loads(r.read())
+        return int(h.get("active_inference") or 0) >= int((h.get("kv") or {}).get("slots") or 1)
+    except Exception:
+        return False
+
+
+def prefer_free_mind(manager) -> None:
+    """Ask a mind with a free slot first: summaries are background work and
+    shouldn't wait behind, or slow, a mind whose slots are all in use (Azrael
+    2026-12-21: practice fills Prime's slots, Core sits idle on the CPU)."""
+    caller = manager._vllm
+    if not hasattr(caller, "configured"):
+        caller.configured = list(caller.endpoints)
+    order = sorted(caller.configured, key=_busy)  # stable: the configured order among equals
+    caller.endpoint, caller.fallbacks = order[0], order[1:]
 
 
 def _sha(path: Path) -> str:
@@ -64,6 +86,7 @@ def sync(manager, knowledge: Path, dry_run: bool = False) -> dict:
             continue
         if tree is not None and tree.metadata.get("source_sha256") != sha:
             manager.forget(doc_id)               # its text changed: read it fresh
+        prefer_free_mind(manager)
         result = manager.ingest(str(path), doc_id=doc_id)
         if not result.get("ok"):
             report["failed"].append(doc_id)
