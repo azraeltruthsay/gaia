@@ -120,6 +120,16 @@ def test_sections_rejoin_exactly(lib):
     assert "".join(t for _, t in md) == page and md[1][0] == "Part 0" and len(md) == 7
 
 
+def test_a_page_is_cut_where_sections_fit(lib):
+    page = "# Title\n" + "".join(f"## Part {i}\n" + "".join(f"### Sub {i}.{k}\n{'w ' * 1200}\n" for k in range(3))
+                                 for i in range(2))
+    cut = lib.sections("p.md", page)
+    assert "".join(t for _, t in cut) == page
+    assert [x[0] for x in cut][:3] == ["the start", "Sub 0.0", "Sub 0.1"] and len(cut) == 7
+    assert lib.describe("m.py", '"""First line\nof the first paragraph.\n\nMore."""\n') == \
+        "First line of the first paragraph."
+
+
 def test_requests_and_reads(lib):
     library = lib.Library({"a.md": "# A\nshort\n", "b.py": '"""B."""\nX = 1\n'})
     assert library.requests("```python\ncfr_focus a.md 0\n```") is None

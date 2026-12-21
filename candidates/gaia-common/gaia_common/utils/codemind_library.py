@@ -43,7 +43,7 @@ def describe(path: str, text: str) -> str:
             doc = ast.get_docstring(ast.parse(text)) or ""
         except SyntaxError:
             doc = ""
-        line = _first_line(doc)
+        line = " ".join(doc.split("\n\n")[0].split())      # its first paragraph
     elif path.endswith(".json"):
         try:
             data = json.loads(text)
@@ -81,19 +81,28 @@ def _py_sections(text: str) -> list:
     return out
 
 
-def _md_sections(text: str) -> list:
-    """(topic, text): one per heading of the highest level that repeats."""
-    lines = text.splitlines(keepends=True)
-    levels = [len(m.group(1)) for x in lines if (m := re.match(r"^(#{1,6}) ", x))]
-    level = next((n for n in sorted(set(levels)) if levels.count(n) > 1), None)
-    if level is None:
-        return [("the whole page", text)]
+def _md_cut(lines: list, level: int) -> list:
     marks = [i for i, x in enumerate(lines) if re.match(rf"^#{{{level}}} ", x)]
     out = [("the start", "".join(lines[:marks[0]]))] if "".join(lines[:marks[0]]).strip() else []
     for j, i in enumerate(marks):
         end = marks[j + 1] if j + 1 < len(marks) else len(lines)
         out.append((lines[i].lstrip("#").strip(), "".join(lines[i:end])))
     return out
+
+
+def _md_sections(text: str) -> list:
+    """(topic, text): cut at the shallowest heading level that repeats and
+    keeps every section within SECTION_CHARS, else at the deepest that repeats."""
+    lines = text.splitlines(keepends=True)
+    levels = [len(m.group(1)) for x in lines if (m := re.match(r"^(#{1,6}) ", x))]
+    repeating = [n for n in sorted(set(levels)) if levels.count(n) > 1]
+    if not repeating:
+        return [("the whole page", text)]
+    for level in repeating:
+        cut = _md_cut(lines, level)
+        if max(len(t) for _, t in cut) <= SECTION_CHARS:
+            return cut
+    return _md_cut(lines, repeating[-1])
 
 
 def sections(path: str, text: str) -> list:
