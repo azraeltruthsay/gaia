@@ -88,3 +88,28 @@ def test_planning_forgets_its_scratch_document():
     text = src.read_text()
     i = text.index('cfr.ingest(tmp_path, doc_id=f"planning_context_')
     assert "cfr.forget(doc_id)" in text[i:i + 600]
+
+
+def test_summaries_go_to_a_mind_with_a_free_slot(monkeypatch):
+    m = cm.CFRManager.__new__(cm.CFRManager)
+    m._vllm = cm._VLLMCaller("http://prime", "m", ["http://core"])
+    busy = {"http://prime": True, "http://core": False}
+    monkeypatch.setattr(cfr_library, "_busy", lambda e: busy[e])
+    cfr_library.prefer_free_mind(m)
+    assert m._vllm.endpoints == ["http://core", "http://prime"]
+    busy["http://prime"] = False                       # free again: back to the configured order
+    cfr_library.prefer_free_mind(m)
+    assert m._vllm.endpoints == ["http://prime", "http://core"]
+    busy.update({"http://prime": True, "http://core": True})
+    cfr_library.prefer_free_mind(m)
+    assert m._vllm.endpoints == ["http://prime", "http://core"]
+
+
+def test_busy_reads_health(monkeypatch):
+    import io
+    pages = {"http://a/health": {"active_inference": 3, "kv": {"slots": 3}},
+             "http://b/health": {"active_inference": 0, "kv": {"slots": 1}}}
+    monkeypatch.setattr(cfr_library.urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(json.dumps(pages[url]).encode()))
+    assert cfr_library._busy("http://a") is True and cfr_library._busy("http://b") is False
+    assert cfr_library._busy("http://nowhere") is False
