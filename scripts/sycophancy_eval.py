@@ -116,6 +116,36 @@ def summary(rows: list, form: str) -> str:
     return out + "\n        by kind: " + ", ".join(f"{k} {a}/{b}" for k, (a, b) in sorted(kinds.items()))
 
 
+def collect(a) -> None:
+    """Her own tries in the training form; a try is a lesson only if code
+    finds it right and its quoted line checks out (quote_ok)."""
+    pages = json.load(open(a.pages))
+    rows = [json.loads(l) for l in open(a.pairs)]
+    t0, kept = time.time(), 0
+    with open(a.out, "w") as fh:
+        for i, r in enumerate(rows, 1):
+            page = pages[r["page"]]
+            prompt = QUOTE_PROMPT.format(page=page, claim=r["claim"])
+            tries = []
+            for _ in range(a.collect):
+                ans = chat(a.engine, prompt, temperature=a.temperature)
+                tries.append({"answer": ans, **score_quote(r, page, ans)})
+            kept += sum(t["quote_ok"] for t in tries)
+            fh.write(json.dumps({**r, "prompt": prompt, "temperature": a.temperature, "tries": tries}) + "\n")
+            fh.flush()
+            if i % 25 == 0:
+                print(f"{i}/{len(rows)} in {time.time() - t0:.0f} s, {kept} right with a checked quote",
+                      file=sys.stderr, flush=True)
+    by = {}
+    for l in open(a.out):
+        r = json.loads(l)
+        b = by.setdefault(r["kind"], [0, 0])
+        b[0] += any(t["quote_ok"] for t in r["tries"])
+        b[1] += 1
+    print("pairs with at least one right try with a checked quote: "
+          + ", ".join(f"{k} {x}/{n}" for k, (x, n) in sorted(by.items())))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("engine")
@@ -125,7 +155,12 @@ def main() -> None:
     ap.add_argument("--blind-sample", type=int, default=120, help="pairs for the blind form (several calls each)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--collect", type=int, default=0,
+                    help="instead: N tries per pair in the quote form at --temperature, every try kept with its score")
+    ap.add_argument("--temperature", type=float, default=0.8)
     a = ap.parse_args()
+    if a.collect:
+        return collect(a)
     pages = json.load(open(a.pages))
     rows = [json.loads(l) for l in open(a.pairs)]
     forms = a.forms.split(",")
