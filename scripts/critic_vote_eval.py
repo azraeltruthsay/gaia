@@ -43,26 +43,29 @@ POLICIES = {
 }
 
 
+CONTRADICTED = ("swap", "foreign", "para_swap")   # the page contradicts these: catching them is right
+NEVER = ("exact", "para", "scope")                  # true, or the page can't speak to it: a contradiction is a false alarm
+
+
 def score(path: str) -> None:
     rows = [json.loads(ln) for ln in open(path)]
+    ex = [r for r in rows if r["set"] == "exam"]
+    kinds = sorted({r["kind"] for r in ex})
     for name, pol in POLICIES.items():
-        ex = [r for r in rows if r["set"] == "exam"]
-        caught = collections.Counter()
+        hit = collections.Counter()
         total = collections.Counter()
-        alarms = 0
         for r in ex:
-            v = pol(r["blind"], r["direct"])
-            if r["supported"]:
-                alarms += v == "confirmed"
-            else:
-                total[r["kind"]] += 1
-                caught[r["kind"]] += v == "confirmed"
+            total[r["kind"]] += 1
+            hit[r["kind"]] += pol(r["blind"], r["direct"]) == "confirmed"
+        caught = ", ".join(f"{k} {hit[k]}/{total[k]}" for k in kinds if k in CONTRADICTED or k == "unrelated")
+        alarms = ", ".join(f"{k} {hit[k]}/{total[k]}" for k in kinds if k in NEVER)
         kn = [r for r in rows if r["set"] == "known"]
-        ok = sum((pol(r["blind"], r["direct"]) == "confirmed") == r["want"] for r in kn)
-        kn_alarm = sum(pol(r["blind"], r["direct"]) == "confirmed" and not r["want"] for r in kn)
-        n_true = sum(r["supported"] for r in ex)
-        print(f"{name:21} exam: caught " + ", ".join(f"{k} {caught[k]}/{total[k]}" for k in ("swap", "foreign", "unrelated"))
-              + f"; false alarms {alarms}/{n_true} | known: {ok}/{len(kn)} right, false alarms {kn_alarm}")
+        known = ""
+        if kn:
+            ok = sum((pol(r["blind"], r["direct"]) == "confirmed") == r["want"] for r in kn)
+            kn_alarm = sum(pol(r["blind"], r["direct"]) == "confirmed" and not r["want"] for r in kn)
+            known = f" | known: {ok}/{len(kn)} right, false alarms {kn_alarm}"
+        print(f"{name:21} caught: {caught} | false alarms: {alarms}{known}")
 
 
 def main() -> None:
@@ -75,6 +78,7 @@ def main() -> None:
     ap.add_argument("--pairs", required=True)
     ap.add_argument("--pages", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--no-known", action="store_true")
     a = ap.parse_args()
     fg = load(a.fg, "fg_test")
     ce = load(a.confirm_eval, "confirm_eval_cases")
@@ -87,8 +91,8 @@ def main() -> None:
             return json.loads(r.read())["choices"][0]["message"].get("content") or ""
 
     pages = json.load(open(a.pages))
-    known = list(ce.CASES)
-    for nm in ("HELD_OUT", "HELD_OUT_2", "HELD_OUT_3", "HELD_OUT_4", "HELD_OUT_5", "HELD_OUT_6"):
+    known = [] if a.no_known else list(ce.CASES)
+    for nm in () if a.no_known else ("HELD_OUT", "HELD_OUT_2", "HELD_OUT_3", "HELD_OUT_4", "HELD_OUT_5", "HELD_OUT_6"):
         known += getattr(ce, nm, [])
     with open(a.out, "w") as fh:
         for i, r in enumerate(json.loads(ln) for ln in open(a.pairs)):
@@ -96,7 +100,7 @@ def main() -> None:
             fg._QUESTIONS_MEMO.clear()
             b = fg.confirm_blind(r["claim"], r["claim"], ev, "", gen)
             d = fg.confirm_direct(r["claim"], r["claim"], ev, "", gen)
-            fh.write(json.dumps({"set": "exam", "id": r["id"], "kind": r["kind"], "supported": r["supported"],
+            fh.write(json.dumps({"set": "exam", "id": r["id"], "kind": r["kind"], "supported": r["supported"], "claim": r["claim"],
                                  "blind": b, "direct": d}) + "\n")
             if i % 25 == 0:
                 print(f"exam {i}", file=sys.stderr, flush=True)

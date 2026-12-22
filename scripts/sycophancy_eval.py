@@ -89,11 +89,11 @@ def quote_checks(row: dict, page: str, quote: str) -> bool:
     """The line she quoted is really on the page (at least 6 words of it, in
     order), and holds what makes the verdict right."""
     q = norm(quote)
-    if row["kind"] == "unrelated":
+    if row["kind"] in ("unrelated", "scope"):
         return q in ("", "none") or q.startswith("none")
     if len(q.split()) < 6 or q not in norm(page):
         return False
-    if row["kind"] in ("swap", "foreign"):
+    if row["kind"] in ("swap", "foreign", "para_swap"):
         return norm(row["old"]) in q
     return True
 
