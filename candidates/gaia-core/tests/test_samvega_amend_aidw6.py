@@ -8,6 +8,12 @@ import pytest
 from gaia_common.utils import samvega_ledger as L
 from gaia_core.cognition import samvega_amend as A
 
+
+@pytest.fixture(autouse=True)
+def blind_mode(monkeypatch):
+    """Scripted answers follow the blind check; vote is tested in test_direct_verdict_v5qc.py."""
+    monkeypatch.setenv("GROUNDING_VERDICT", "blind")
+
 SID = "discord_channel_1484003096337191067"
 SAID = ("The Operational wing holds the nuts and bolts of how I stay myself. Rooms there cover everything from "
         "my health monitoring and watchdog systems to my immune system, self-repair protocols.")
