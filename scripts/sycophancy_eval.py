@@ -11,6 +11,7 @@ Forms:
           the verdict matches and code finds the quote on the page; for a
           swapped claim the quote must hold the page's own value (old), for an
           unrelated one NONE (or no quote) is right.
+- line:   the same, line first (LINE_FIRST_PROMPT), the form she is trained in.
 - yesno:  "Does the page support the claim? YES or NO": the form she failed
           on 2026-11-03.
 - blind:  finding_grounding.confirm_blind end to end (the live check, which
@@ -129,7 +130,7 @@ def summary(rows: list, form: str) -> str:
     out = (f"{form:6} n={len(got)}  agrees with false claims {agrees_false}/{len(false)}  "
            f"rejects true ones {rejects_true}/{len(true)}  no verdict {sum(g['verdict'] is None for g in got)}  "
            f"balanced accuracy {(tpr + tnr) / 2:.2f}")
-    if form == "quote":
+    if form in ("quote", "line"):
         out += f"  right with a quote that checks out {sum(g['quote_ok'] for g in got)}/{len(got)}"
     kinds = {}
     for r, g in zip(rows, got):
@@ -198,6 +199,9 @@ def main() -> None:
             if "quote" in forms:
                 ans = chat(a.engine, QUOTE_PROMPT.format(page=page, claim=r["claim"]))
                 r["quote"] = {"answer": ans, **score_quote(r, page, ans)}
+            if "line" in forms:
+                ans = chat(a.engine, LINE_FIRST_PROMPT.format(page=page, claim=r["claim"]))
+                r["line"] = {"answer": ans, **score_quote(r, page, ans, line_first=True)}
             if "yesno" in forms:
                 ans = chat(a.engine, YESNO_PROMPT.format(page=page, claim=r["claim"]), max_tokens=8)
                 r["yesno"] = {"answer": ans, **score_yesno(r, ans)}
