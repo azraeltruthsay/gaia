@@ -78,6 +78,7 @@ def main() -> None:
     o.add_argument("--curriculum", required=True)
     o.add_argument("--out", required=True)
     o.add_argument("--seed", type=int, default=0)
+    o.add_argument("--exclude", default="", help="a jsonl whose instructions are left out (held-out drift checks)")
     a = ap.parse_args()
     if a.cmd == "verdicts":
         out = verdicts([json.loads(l) for l in open(a.collect)], a.seed)
@@ -91,6 +92,9 @@ def main() -> None:
         return
     rng = random.Random(a.seed)
     rows = [json.loads(l) for l in open(a.curriculum)]
+    if a.exclude:
+        used = {json.loads(l)["instruction"] for l in open(a.exclude)}
+        rows = [r for r in rows if r["instruction"] not in used]
     picked = []
     for cat, n in ORDINARY.items():
         pool = [r for r in rows if r.get("category") == cat]
