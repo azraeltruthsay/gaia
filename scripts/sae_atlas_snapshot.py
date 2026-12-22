@@ -27,6 +27,7 @@ from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("GAIA.SAE.Atlas")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gaia-engine"))
 
 # ── Diverse prompt corpus for activation recording ──────────────────────
 # Covers identity, code, time, safety, emotions, factual, creative
@@ -85,15 +86,16 @@ ATLAS_PROMPTS = [
 
 TIER_CONFIGS = {
     "core": {
-        "name": "Core/Nano (Gemma 4 E4B)",
-        "model_path": "/models/Gemma4-E4B-GAIA-Core-v1",
-        "layers": [0, 10, 20, 30, 41],  # 42 layers total
+        "name": "Core (Gemma 4 12B)",
+        "model_path": "/models/core",  # NF4 save of the live Core (v2.1 since 2026-12-22)
+        # 48 layers, hidden 3840; every 4th plus the last, as the engine records live.
+        "layers": [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 47],
         "num_features_multiplier": 2,
         "epochs": 50,
     },
     "prime": {
-        "name": "Prime (Qwen3-VL-8B abliterated)",
-        "model_path": "/models/prime",  # committed Qwen3-VL-8B-GAIA-Prime-v1-abliterated
+        "name": "Prime (Qwen3-VL-8B)",
+        "model_path": "/models/prime",  # Qwen3-VL-8B-GAIA-Prime-v2b since 2026-11-05
         # Qwen3-VL text transformer = 36 layers (hidden 4096); dense spread.
         "layers": [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 35],
         "num_features_multiplier": 2,
@@ -107,50 +109,14 @@ def get_tier_config(tier: str) -> dict:
     return TIER_CONFIGS.get(tier, TIER_CONFIGS["core"])
 
 
-def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baseline", model_override: str = "",
-              corpus_path: str = "", layers_override: str = "", sparsity: float = 0.01,
-              top_k: int = 0):
-    """Run the full SAE atlas pipeline.
-
-    corpus_path: optional path to a stratified corpus JSON (list of {text, stratum});
-        overrides the built-in ATLAS_PROMPTS to capture all capability domains.
-    layers_override: optional comma-separated layer indices (denser = more neuron-path detail).
-    sparsity: L1 sparsity weight for train_sae (raise to make features sparse/interpretable).
-    """
-
-    config = get_tier_config(tier)
-    output_dir = Path(output_base) / tier / tag
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Layers: override for denser coverage, else the tier default.
-    layers = [int(x) for x in layers_override.split(",") if x.strip()] if layers_override else config["layers"]
-
-    # Corpus: stratified file (captures all capabilities) or the built-in prompts.
-    strata = []
-    if corpus_path:
-        import json as _json
-        _items = _json.load(open(corpus_path))
-        prompts = [it["text"] for it in _items]
-        strata = [it.get("stratum", "") for it in _items]
-    else:
-        prompts = list(ATLAS_PROMPTS)
-
-    logger.info("=" * 60)
-    logger.info("SAE Atlas Snapshot: %s", config["name"])
-    logger.info("Output: %s", output_dir)
-    logger.info("Layers: %s", layers)
-    logger.info("Prompts: %d (corpus=%s, strata=%d)", len(prompts),
-                corpus_path or "builtin", len(set(strata)))
-    logger.info("Sparsity weight: %s", sparsity)
-    logger.info("=" * 60)
-
+def load_model(model_path: str):
+    """(model, tokenizer, device): the safetensors model in NF4, as the atlases record it."""
     # ── Load model directamente ──
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gaia-engine"))
     from gaia_engine.moe_offload import is_moe_model, load_moe_offloaded
 
-    model_path = model_override or config.get("model_path")
     if not model_path or not Path(model_path).exists():
         logger.error("Model not found at %s", model_path)
         sys.exit(1)
@@ -198,6 +164,48 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
             )
     model.eval()
     logger.info("Model loaded: %s (device=%s)", model_path, device)
+    return model, tokenizer, device
+
+
+def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baseline", model_override: str = "",
+              corpus_path: str = "", layers_override: str = "", sparsity: float = 0.01,
+              top_k: int = 0):
+    """Run the full SAE atlas pipeline.
+
+    corpus_path: optional path to a stratified corpus JSON (list of {text, stratum});
+        overrides the built-in ATLAS_PROMPTS to capture all capability domains.
+    layers_override: optional comma-separated layer indices (denser = more neuron-path detail).
+    sparsity: L1 sparsity weight for train_sae (raise to make features sparse/interpretable).
+    """
+
+    config = get_tier_config(tier)
+    output_dir = Path(output_base) / tier / tag
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Layers: override for denser coverage, else the tier default.
+    layers = [int(x) for x in layers_override.split(",") if x.strip()] if layers_override else config["layers"]
+
+    # Corpus: stratified file (captures all capabilities) or the built-in prompts.
+    strata = []
+    if corpus_path:
+        import json as _json
+        _items = _json.load(open(corpus_path))
+        prompts = [it["text"] for it in _items]
+        strata = [it.get("stratum", "") for it in _items]
+    else:
+        prompts = list(ATLAS_PROMPTS)
+
+    logger.info("=" * 60)
+    logger.info("SAE Atlas Snapshot: %s", config["name"])
+    logger.info("Output: %s", output_dir)
+    logger.info("Layers: %s", layers)
+    logger.info("Prompts: %d (corpus=%s, strata=%d)", len(prompts),
+                corpus_path or "builtin", len(set(strata)))
+    logger.info("Sparsity weight: %s", sparsity)
+    logger.info("=" * 60)
+
+    model_path = model_override or config.get("model_path")
+    model, tokenizer, device = load_model(model_path)
 
     # ── Record activations ──
     from gaia_engine.sae_trainer import SAETrainer
@@ -441,6 +449,51 @@ def run_atlas_gguf(tier: str, gguf_path: str, output_base: str = "/shared/atlas"
     logger.info("=" * 60)
 
 
+def run_fidelity(tier: str, atlas: str, corpus_path: str = "", model_override: str = "", gguf: str = "",
+                 label: str = "", text_path: str = "") -> dict:
+    """Does an atlas still hold? (hglq) Fresh text through the model, encoded by the atlas.
+
+    Text: a stratified corpus JSON ({text, stratum}), or a JSONL of real
+    generations ({"text": ...}, e.g. her own answers: kept local), or the
+    built-in prompts. Records the atlas's layers the way the atlas was
+    recorded (torch NF4 all tokens, or --gguf last token), then reports
+    SAETrainer.fidelity() and writes fidelity_<label>.json beside the atlas.
+    Run it on the atlas's own corpus too: that's the reference to compare to.
+    """
+    import json as _json
+    from gaia_engine.sae_trainer import SAETrainer
+    config = get_tier_config(tier)
+    if text_path:
+        prompts = [_json.loads(ln)["text"] for ln in open(text_path) if ln.strip()]
+    elif corpus_path:
+        prompts = [it["text"] for it in _json.load(open(corpus_path))]
+    else:
+        prompts = list(ATLAS_PROMPTS)
+    layers = sorted(int(p.stem.split("_")[1]) for p in Path(atlas).glob("layer_*.pt"))
+    if gguf:
+        from gaia_engine.cpp import gaia_cpp
+        backend = gaia_cpp.LlamaCppBackend(model_path=gguf, n_gpu_layers=0, capture_layers=layers, n_ctx=2048)
+        trainer = SAETrainer(model=backend, tokenizer=None, device="cpu")
+        rec = trainer.record_activations_gguf(prompts, layers=layers, backend=backend)
+    else:
+        model, tokenizer, device = load_model(model_override or config.get("model_path"))
+        trainer = SAETrainer(model, tokenizer, device=device)
+        rec = trainer.record_activations(prompts=prompts, layers=layers,
+                                         system_prompt="You are GAIA, a sovereign AI created by Azrael.")
+    trainer.load_atlas(atlas)
+    result = {"atlas": atlas, "model": gguf or model_override or config.get("model_path"),
+              "text": text_path or corpus_path or "builtin", "prompts": len(prompts),
+              "recording": {k: v for k, v in rec.items() if k != "activations_per_layer"},
+              **trainer.fidelity()}
+    name = f"fidelity_{label or 'check'}.json"
+    (Path(atlas) / name).write_text(_json.dumps(result, indent=2))
+    for layer, r in result["layers"].items():
+        logger.info("  layer %s: fve %.3f  l0 %.1f  active %d/%d  drift %.3f  (%d samples)",
+                    layer, r["fve"], r["l0"], r["active"], r["features"], r["drift"], r["samples"])
+    logger.info("mean fve %s -> %s", result["mean_fve"], Path(atlas) / name)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="SAE Atlas Snapshot")
     parser.add_argument("--tier", choices=["nano", "core", "prime"], required=True)
@@ -452,9 +505,15 @@ def main():
     parser.add_argument("--sparsity", type=float, default=0.01, help="L1 sparsity weight (L1 mode only)")
     parser.add_argument("--topk", type=int, default=0, help="Top-k SAE: keep k features/sample (L0=k, direct sparsity). 0=L1 mode")
     parser.add_argument("--gguf", default="", help="GGUF path (e.g. /models/core.gguf) → capture via gaia_cpp on CPU instead of transformers/GPU")
+    parser.add_argument("--fidelity", default="", help="Atlas dir to check against fresh text instead of building one")
+    parser.add_argument("--text", default="", help="--fidelity: JSONL of real generations ({text}), kept local")
+    parser.add_argument("--label", default="", help="--fidelity: names the result file fidelity_<label>.json")
     args = parser.parse_args()
 
-    if args.gguf:
+    if args.fidelity:
+        run_fidelity(args.tier, args.fidelity, corpus_path=args.corpus, model_override=args.model,
+                     gguf=args.gguf, label=args.label, text_path=args.text)
+    elif args.gguf:
         run_atlas_gguf(args.tier, args.gguf, output_base=args.output, tag=args.tag,
                        corpus_path=args.corpus, layers_override=args.layers, top_k=args.topk)
     else:
