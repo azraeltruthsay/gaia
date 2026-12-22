@@ -20,6 +20,9 @@ def _steps(*answers):
 def examples(tmp_path, monkeypatch):
     monkeypatch.setenv("SELECTOR_EXAMPLES", str(tmp_path / "e.jsonl"))
     monkeypatch.setenv("OUTCOME_LEDGER_ENABLED", "0")
+    # The scripted answers follow the blind check's questions; the vote mode
+    # (the live default) has its own tests in test_direct_verdict_v5qc.py.
+    monkeypatch.setenv("GROUNDING_VERDICT", "blind")
 
 
 def test_applies_only_to_substantive_person_facing_turns(monkeypatch):

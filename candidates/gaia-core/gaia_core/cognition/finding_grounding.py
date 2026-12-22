@@ -229,9 +229,10 @@ def confirm(claim: str, reply: str, evidence: str, question: str = "", generate=
     # GROUNDING_VERDICT=lexical brings back the word-overlap verdict (aidw.11);
     # direct is her own line-first verdict alone; vote leads with hers and
     # takes the blind check's contradiction unless her verdict backs the claim
-    # (v5qc: on document claims it catches more with fewer false alarms; on
-    # claims in her own words she still calls a true paraphrase unsupported).
-    mode = os.environ.get("GROUNDING_VERDICT", "blind").lower()
+    # (v5qc/lzyh: on 888 reworded claims it catches as many swaps as blind,
+    # 86/148, and calls 24 of 511 true rewordings contradicted against blind's
+    # 79). Default since 2026-12-22; blind stays available as a mode.
+    mode = os.environ.get("GROUNDING_VERDICT", "vote").lower()
     if generate is None or mode == "lexical":
         return confirm_lexical(claim, reply, evidence, question)
     if mode == "direct":

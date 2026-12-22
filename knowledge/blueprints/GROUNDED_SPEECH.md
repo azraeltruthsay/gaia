@@ -267,6 +267,15 @@ Samvega stops being a pile and becomes a tracker, the way beads are for us.
   Limits: MiniLM misses some same-kind phrasings ("read me your blueprint
   for gaia-web" < 0.40); a wrong lookup that "works" can become an example
   until a Samvega finding corrects it.
+- 2026-12-22: **Vote is the live critic** (`v5qc`/`lzyh`; `GROUNDING_VERDICT=vote`).
+  Core v2.1, trained from her own checked answers to compare a claim with its
+  source, gives a direct verdict: the closest line of the source (or NONE),
+  then SUPPORTED / NOT SUPPORTED, and code checks the line is really there.
+  Her NOT SUPPORTED with a real line confirms a finding; the blind check's
+  contradiction still counts unless her verdict backs the claim. On 888
+  reworded claims: swaps caught 86/148 (blind 86), true rewordings called
+  contradicted 24/511 (blind 79); claims the source can't speak to 22/229
+  (blind 8). Known-answer cases 71/74 either way. `blind` stays a mode.
 - 2026-11-22: **Blind check** (`aidw.11`) replaces the word-overlap verdict
   wherever a model is at hand (`finding_grounding.confirm_blind`; switch:
   `GROUNDING_VERDICT=lexical`). No model sees a claim it is asked to approve:

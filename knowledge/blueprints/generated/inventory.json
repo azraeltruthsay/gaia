@@ -2860,7 +2860,7 @@
     "GROUNDING_VERDICT": {
      "candidate": null,
      "code": [
-      "'blind'"
+      "'vote'"
      ],
      "compose": null,
      "where": [

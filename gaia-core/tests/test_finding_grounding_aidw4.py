@@ -2,8 +2,16 @@
 auditor's opinion. Cases are the two 2026-11-21 Grotto turns."""
 from types import SimpleNamespace
 
+import pytest
+
 from gaia_core.cognition import finding_grounding as fg
 from gaia_core.cognition.cross_tier_audit import AuditFinding, _ground_findings, _parse_audit_response
+
+
+@pytest.fixture(autouse=True)
+def blind_mode(monkeypatch):
+    """Scripted answers follow the blind check; vote is tested in test_direct_verdict_v5qc.py."""
+    monkeypatch.setenv("GROUNDING_VERDICT", "blind")
 
 NAVIGATE = ('{"summary": "The operational wing has 3 rooms, no more: problems (0 memories), '
             'preferences (0 memories), milestones (4 memories).", "contents": [{"room": "problems", '
