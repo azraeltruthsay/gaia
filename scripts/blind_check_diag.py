@@ -43,17 +43,24 @@ def stage(fg, claim: str, calls: list, status: str) -> str:
 
 
 def main() -> None:
-    from gaia_core.cognition import finding_grounding as fg
     ap = argparse.ArgumentParser()
+    ap.add_argument("--fg", default="", help="a finding_grounding.py to test instead of the installed one")
     ap.add_argument("engine")
     ap.add_argument("--pairs", required=True)
     ap.add_argument("--pages", required=True)
     ap.add_argument("--ids-from", required=True, help="an eval output whose rows with a 'blind' result are rerun")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if a.fg:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fg_test", a.fg)
+        fg = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fg)
+    else:
+        from gaia_core.cognition import finding_grounding as fg
     pages = json.load(open(a.pages))
-    ids = {json.loads(l)["id"] for l in open(a.ids_from) if "blind" in json.loads(l)}
-    rows = [json.loads(l) for l in open(a.pairs) if json.loads(l)["id"] in ids]
+    ids = {json.loads(ln)["id"] for ln in open(a.ids_from) if "blind" in json.loads(ln)}
+    rows = [json.loads(ln) for ln in open(a.pairs) if json.loads(ln)["id"] in ids]
     tally = collections.Counter()
     with open(a.out, "w") as fh:
         for r in rows:
