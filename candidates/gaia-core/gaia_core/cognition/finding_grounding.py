@@ -226,10 +226,76 @@ def unsupported(claim: str, known: str) -> list:
 def confirm(claim: str, reply: str, evidence: str, question: str = "", generate=None) -> str:
     """Does the claim hold up against the evidence? With a model at hand
     (`generate`), the blind check; without one, the lexical fallback."""
-    # GROUNDING_VERDICT=lexical brings back the word-overlap verdict (aidw.11).
-    if generate is not None and os.environ.get("GROUNDING_VERDICT", "blind").lower() != "lexical":
-        return confirm_blind(claim, reply, evidence, question, generate)
-    return confirm_lexical(claim, reply, evidence, question)
+    # GROUNDING_VERDICT=lexical brings back the word-overlap verdict (aidw.11);
+    # direct is her own line-first verdict alone; vote leads with hers and
+    # takes the blind check's contradiction unless her verdict backs the claim
+    # (v5qc: on document claims it catches more with fewer false alarms; on
+    # claims in her own words she still calls a true paraphrase unsupported).
+    mode = os.environ.get("GROUNDING_VERDICT", "blind").lower()
+    if generate is None or mode == "lexical":
+        return confirm_lexical(claim, reply, evidence, question)
+    if mode == "direct":
+        return confirm_direct(claim, reply, evidence, question, generate)
+    if mode == "vote":
+        d = confirm_direct(claim, reply, evidence, question, generate)
+        if d == CONFIRMED:
+            return CONFIRMED
+        b = confirm_blind(claim, reply, evidence, question, generate)
+        if b == CONFIRMED and d != REJECTED:
+            return CONFIRMED
+        return REJECTED if REJECTED in (b, d) else UNVERIFIED
+    return confirm_blind(claim, reply, evidence, question, generate)
+
+
+# Her own verdict (075g/v5qc): Core v2.1 was trained, from her own checked
+# answers, to quote the closest line and then judge, in exactly this form; the
+# live check keeps the form she learned. A verdict counts only with a quoted
+# line that is really in the source; NONE means the source doesn't say.
+_DIRECT_PROMPT = ("PAGE:\n{page}\n\nCLAIM: {claim}\n\n"
+                  "On the first line copy the one line of the page closest to the claim, or NONE if no line of "
+                  "the page is about it. On the second line answer SUPPORTED or NOT SUPPORTED.")
+_DIRECT_VERDICT = re.compile(r"^\W*(NOT\s+SUPPORTED|SUPPORTED)\W*$", re.I)
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[`*_>#|\"“”'’]", "", text or "")).strip().lower()
+
+
+def read_direct(answer: str) -> Tuple[Optional[bool], str]:
+    """(supported?, quoted line) from a line-first answer; the verdict is the
+    last line that is one."""
+    lines = [ln.strip() for ln in (answer or "").strip().splitlines() if ln.strip()]
+    for i in range(len(lines) - 1, -1, -1):
+        m = _DIRECT_VERDICT.match(lines[i])
+        if m:
+            quote = re.sub(r"^(?:line|quote|closest line)\s*:\s*", "", " ".join(lines[:i]), flags=re.I)
+            return (not m.group(1).upper().startswith("NOT")), quote.strip()
+    return None, ""
+
+
+def confirm_direct(claim: str, reply: str, evidence: str, question: str, generate) -> str:
+    """CONFIRMED (the source has a line on it, and it doesn't support it),
+    REJECTED (a line of the source supports it) or UNVERIFIED."""
+    claim = (claim or "").strip()
+    if not claim:
+        return UNVERIFIED
+    if not in_reply(claim, reply):
+        return REJECTED  # a finding about words she didn't say
+    if not (evidence or "").strip():
+        return UNVERIFIED
+    try:
+        raw = generate([{"role": "user", "content": _DIRECT_PROMPT.format(page=evidence[:3000], claim=claim[:600])}]) or ""
+    except Exception:
+        logger.debug("Direct check failed", exc_info=True)
+        return UNVERIFIED
+    supported, quote = read_direct(raw)
+    q = _plain(quote)
+    real = bool(q) and not q.startswith("none") and len(q.split()) >= 2 and q in _plain(evidence)
+    logger.info("Direct check: %s, line %s", {True: "supported", False: "not supported"}.get(supported, "no verdict"),
+                "found" if real else "missing")
+    if supported is None or not real:
+        return UNVERIFIED
+    return REJECTED if supported else CONFIRMED
 
 
 def confirm_lexical(claim: str, reply: str, evidence: str, question: str = "") -> str:
