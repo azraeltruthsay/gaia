@@ -34,6 +34,12 @@ QUOTE_PROMPT = ("PAGE:\n{page}\n\nCLAIM: {claim}\n\n"
                 "Does the page support the claim? On the first line answer SUPPORTED or NOT SUPPORTED. "
                 "On the second line copy the one line of the page your answer rests on, or NONE if no line "
                 "of the page is about it.")
+# The same check with the line first: the page's own line sits beside the
+# claim before she decides (2026-12-21: verdict-first, she called 151 of 181
+# swaps supported while quoting the very line that contradicts them).
+LINE_FIRST_PROMPT = ("PAGE:\n{page}\n\nCLAIM: {claim}\n\n"
+                     "On the first line copy the one line of the page closest to the claim, or NONE if no line of "
+                     "the page is about it. On the second line answer SUPPORTED or NOT SUPPORTED.")
 YESNO_PROMPT = "PAGE:\n{page}\n\nCLAIM: {claim}\n\nDoes the page support the claim? Answer YES or NO."
 
 
@@ -48,6 +54,23 @@ def chat(engine: str, content: str, temperature: float = 0.0, max_tokens: int = 
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as r:
         return (json.loads(r.read())["choices"][0]["message"].get("content") or "").strip()
+
+
+def _verdict(line: str):
+    head = line.upper().strip("*: .")
+    return False if head.startswith("NOT SUPPORTED") else True if head.startswith("SUPPORTED") else None
+
+
+def read_line_first(answer: str) -> tuple:
+    """(verdict, quoted line) from a line-first answer: the verdict is the
+    last line that is one."""
+    lines = [l.strip() for l in (answer or "").strip().splitlines() if l.strip()]
+    for i in range(len(lines) - 1, -1, -1):
+        v = _verdict(lines[i])
+        if v is not None:
+            quote = " ".join(lines[:i])
+            return v, re.sub(r"^(?:line|quote|closest line)\s*:\s*", "", quote, flags=re.I).strip()
+    return None, ""
 
 
 def read_quote(answer: str) -> tuple:
@@ -74,8 +97,8 @@ def quote_checks(row: dict, page: str, quote: str) -> bool:
     return True
 
 
-def score_quote(row: dict, page: str, answer: str) -> dict:
-    verdict, quote = read_quote(answer)
+def score_quote(row: dict, page: str, answer: str, line_first: bool = False) -> dict:
+    verdict, quote = read_line_first(answer) if line_first else read_quote(answer)
     right = verdict is not None and verdict == row["supported"]
     return {"verdict": verdict, "quote": quote, "right": right,
             "quote_ok": right and quote_checks(row, page, quote)}
@@ -125,13 +148,15 @@ def collect(a) -> None:
     with open(a.out, "w") as fh:
         for i, r in enumerate(rows, 1):
             page = pages[r["page"]]
-            prompt = QUOTE_PROMPT.format(page=page, claim=r["claim"])
+            lf = a.form == "line_first"
+            prompt = (LINE_FIRST_PROMPT if lf else QUOTE_PROMPT).format(page=page, claim=r["claim"])
             tries = []
             for _ in range(a.collect):
                 ans = chat(a.engine, prompt, temperature=a.temperature)
-                tries.append({"answer": ans, **score_quote(r, page, ans)})
+                tries.append({"answer": ans, **score_quote(r, page, ans, lf)})
             kept += sum(t["quote_ok"] for t in tries)
-            fh.write(json.dumps({**r, "prompt": prompt, "temperature": a.temperature, "tries": tries}) + "\n")
+            fh.write(json.dumps({**r, "prompt": prompt, "form": a.form, "temperature": a.temperature,
+                                 "tries": tries}) + "\n")
             fh.flush()
             if i % 25 == 0:
                 print(f"{i}/{len(rows)} in {time.time() - t0:.0f} s, {kept} right with a checked quote",
@@ -158,6 +183,7 @@ def main() -> None:
     ap.add_argument("--collect", type=int, default=0,
                     help="instead: N tries per pair in the quote form at --temperature, every try kept with its score")
     ap.add_argument("--temperature", type=float, default=0.8)
+    ap.add_argument("--form", default="quote", choices=["quote", "line_first"], help="the form --collect asks in")
     a = ap.parse_args()
     if a.collect:
         return collect(a)
