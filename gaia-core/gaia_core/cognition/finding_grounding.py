@@ -428,7 +428,11 @@ _QUESTIONS_PROMPT = (
     "\"there\" or \"the shelf\"), in the statement's own terms (if it speaks of rooms, ask about rooms; "
     "if of files, ask about files). If the statement gives a list, ask one question whose answer is the "
     "whole list, not one question per item, and separate the items of that answer with semicolons "
-    "(A: X; Y; Z). Ask only about what the statement says outright, never about what it leaves unsaid."
+    "(A: X; Y; Z). When the statement names something (a file, a module, a tool, a service, a person) "
+    "or gives a number, ask a question whose answer is that name or number, and in the question describe "
+    "the thing by what the statement says about it, not by its name. For \"The Harbor Index lists 40 "
+    "ships\": Q: What is the index that lists the ships called? A: Harbor Index. "
+    "Ask only about what the statement says outright, never about what it leaves unsaid."
 )
 _ANSWER_PROMPT = (
     "Answer each question using only the source below. Answer briefly. If the source does not answer "
@@ -543,8 +547,11 @@ def confirm_blind(claim: str, reply: str, evidence: str, question: str, generate
                 s_ans = _numerize(_COMPLETE_RE.sub("", src[idx[k]]))
                 for t, thing in enumerate(items_of[n], 1):
                     nums = _numbers(_numerize(thing))
+                    mark = name_mark(thing, s_ans, claim)
                     if nums and _numbers(s_ans) and not unbacked_numbers(_numerize(thing), s_ans):
-                        settled[(n, t)] = "HAS"
+                        settled[(n, t)] = "CONTRADICTS" if mark == "CONTRADICTS" else "HAS"
+                    elif not nums and mark:
+                        settled[(n, t)] = mark
             open_items = [(n, t) for n in items_of for t in range(1, len(items_of[n]) + 1)
                           if (n, t) not in settled]
             marks = dict(settled)
@@ -593,6 +600,61 @@ def compare_short(claim_ans: str, source_ans: str, complete: bool):
     if _PLAIN_NUMBER.match(c_n) and _PLAIN_NUMBER.match(s_n):
         return "CONFLICT" if unbacked_numbers(c_n, s_n) else "CONSISTENT"
     return None
+
+
+_NAME_TOKEN = re.compile(r"[A-Za-z][\w./-]*")
+_CONNECTORS = frozenset("a an the of and or for to in on at by de all not only never no none every any each".split())
+_IDENT = re.compile(r"[_./\d]|[a-z][A-Z]|^[a-z0-9]+(?:-[a-z0-9]+){2,}$")
+
+
+def _name_words(text: str) -> list:
+    return [w for w in (t.rstrip("./-") for t in _NAME_TOKEN.findall(text or "")) if w]
+
+
+def _parts(word: str) -> set:
+    return {_stem(x) for x in re.split(r"[_./-]+", word.lower()) if x}
+
+
+def _proper(claim: str) -> set:
+    """Words the claim capitalizes mid-sentence, or writes as identifiers."""
+    out = set()
+    for sent in re.split(r"(?<=[.!?:])\s+|\n+", claim or ""):
+        for i, w in enumerate(_name_words(sent)):
+            if _IDENT.search(w) or (i and w[:1].isupper()):
+                out.add(w.lower())
+    return out
+
+
+def name_mark(item: str, source_ans: str, claim: str = ""):
+    """HAS / CONTRADICTS for an item that names something against a short
+    source answer, else None, and the model judges it. The model gives way
+    on names ("Domain Tools Registry" HAS "Domain Core Registry"), so code
+    reads them (075g). A name is an identifier, a word the claim capitalizes
+    mid-sentence, or a capitalized word inside the item (a capital that only
+    starts a sentence is not one, so "Rock pools" doesn't contradict
+    "Tidepools"). All the item's names in the source's answer: backed. One
+    missing, while the source's answer names something else in its place: a
+    contradiction."""
+    proper = _proper(claim or item)
+    words = [w for w in _name_words(item) if w.lower() not in _CONNECTORS]
+    if not words or len(words) > 5:
+        return None
+    names = [(k, w) for k, w in enumerate(words)
+             if _IDENT.search(w) or w.lower() in proper or (k and w[:1].isupper())]
+    if not names:
+        return None
+    src = [w for w in _name_words(source_ans) if w.lower() not in _CONNECTORS]
+    if not src or len(src) > 10:
+        return None
+    have = set().union(*(_parts(w) for w in src))
+    mine = set().union(*(_parts(w) for w in words))
+    missing = [(k, w) for k, w in names if not _parts(w) <= have]
+    if not missing:
+        return "HAS"
+    others = [w for k, w in enumerate(src)
+              if (_IDENT.search(w) or (w[:1].isupper() and (k or missing[0][0] == 0)))
+              and not _parts(w) <= mine]
+    return "CONTRADICTS" if others else None
 
 
 def claim_items(answer: str) -> list:
