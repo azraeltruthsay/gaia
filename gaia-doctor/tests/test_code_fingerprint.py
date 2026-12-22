@@ -70,3 +70,31 @@ def test_the_doctor_never_fixes_lint():
     src = inspect.getsource(doctor)
     assert '"--fix"' not in src and "'--fix'" not in src
     assert not hasattr(doctor, "_attempt_lint_autofix")
+
+
+def test_after_a_failed_audit_a_fix_to_the_tests_alone_audits_again(tmp_path, monkeypatch):
+    """2026-12-22: tests failed on a gaia-core change, only the tests were fixed,
+    and production stayed on the old code: tests aren't in the fingerprint."""
+    core, _ = _service(tmp_path, monkeypatch)
+    (core / "tests").mkdir()
+    (core / "tests" / "test_a.py").write_text("def test(): assert False\n")
+    monkeypatch.setitem(doctor.SERVICES, "gaia-core", ("http://x", "restart"))
+    monkeypatch.setattr(doctor, "SERVICE_CODE_DIRS", {"gaia-core": core})
+    monkeypatch.setattr(doctor, "_container_running", lambda n: True)
+    monkeypatch.setattr(doctor, "_simon_running", lambda: False)
+    monkeypatch.setattr(doctor, "_record_irritation", lambda *a, **k: None)
+    monkeypatch.setattr(doctor, "_code_prints", {})
+    monkeypatch.setattr(doctor, "_failed_audits", {})
+    outcomes, deployed = [False, True], []
+    monkeypatch.setattr(doctor, "run_service_tests", lambda n: outcomes.pop(0))
+    monkeypatch.setattr(doctor, "_gated_deploy", lambda n: deployed.append(n))
+    run = lambda: doctor.audit_code()  # noqa: E731
+    run()                                           # first sight: remembered
+    (core / "a.py").write_text("x = 2\n")
+    run()                                           # audited, tests fail
+    assert deployed == [] and "gaia-core" in doctor._failed_audits
+    run()                                           # nothing changed: no new audit
+    assert outcomes == [True]
+    (core / "tests" / "test_a.py").write_text("def test(): assert True\n")
+    run()                                           # the tests changed: audited again, deployed
+    assert deployed == ["gaia-core"] and not doctor._failed_audits

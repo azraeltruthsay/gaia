@@ -365,6 +365,7 @@ _active_alarms: list[dict] = []
 _irritations: list[dict] = []            # detected log errors/irritations
 _last_log_offsets: dict[str, int] = {}   # service -> last read byte offset
 _code_prints: dict[str, str] = {}       # service -> fingerprint of its code (paths + content hashes)
+_failed_audits: dict[str, str] = {}     # service -> fingerprint of its tests when its audit failed
 _content_hashes: dict[str, tuple] = {}  # file -> (mtime, size, sha256): re-read only on change
 _dissonance_report: dict = {}            # module-level divergence detection
 _hash_registry: dict = {}               # file -> {hash, mtime} for atomic hashing
@@ -1090,6 +1091,24 @@ def _is_test_file(rel: Path) -> bool:
             or name.startswith("test_") or name.endswith("_test.py"))
 
 
+def _tests_fingerprint(name: str) -> str:
+    """One hash over the service's test files: what _service_fingerprint leaves
+    out. After a failed audit, a change here re-runs it (2026-12-22: a fix to the
+    tests alone left production on old code, with nothing saying so)."""
+    code_dir = SERVICE_CODE_DIRS.get(name)
+    if not code_dir or not code_dir.exists():
+        return ""
+    h = hashlib.sha256()
+    for p in sorted(code_dir.rglob("*.py")):
+        if "__pycache__" in p.parts or not _is_test_file(p.relative_to(code_dir)):
+            continue
+        try:
+            h.update(f"{p}\0{_content_hash(p)}\n".encode())
+        except OSError:
+            continue
+    return h.hexdigest()
+
+
 def _service_fingerprint(name: str) -> str:
     """One hash over the path and content of every .py file in a service's code
     dir and the shared code it mounts ("" when it has none). rdq1.8: the newest
@@ -1135,8 +1154,13 @@ def audit_code():
             _code_prints[name] = current
             continue
 
-        if current != last:
+        retry = (name in _failed_audits and current == last
+                 and _tests_fingerprint(name) != _failed_audits[name])
+        if retry:
+            log.info("TESTS CHANGED for %s since its failed audit: auditing again", name)
+        if current != last or retry:
             _code_prints[name] = current
+            _failed_audits.pop(name, None)
             if name in _deploy_guard:
                 log.info("CODE CHANGE in %s is a supervised self-deploy — audit deferred to deadman", name)
                 continue
@@ -1168,6 +1192,7 @@ def audit_code():
                     restart_candidate(name)
             else:
                 log.warning("Tests FAILED for %s code changes. Auto-restart ABORTED.", name)
+                _failed_audits[name] = _tests_fingerprint(name)
                 _record_irritation(name, "Code changes detected but tests failed", "CodeAudit: Tests Failed")
                 # If candidate + meditation active -> enter doctor self-repair loop
                 if "candidate" in name and _is_meditation_active():
