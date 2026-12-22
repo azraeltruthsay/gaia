@@ -242,3 +242,23 @@ scratch/
 # Eval worktrees (scripts/self_repair_eval.py)
 .worktrees/
 gaia-os/hosts/hardware-gaia-native.nix
+
+# Instance data and weights, wherever they land (2026-12-22): folder-level rules so a
+# new file name can't slip in; the doctor's tracked test media stay as exceptions.
+candidates/*/shared/
+**/data/shared/
+/data/
+*.pt
+*.pth
+*.npz
+*.npy
+*.onnx
+*.ckpt
+*.m4a
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.tar.gz
+!gaia-doctor/test_assets/**
+!candidates/gaia-doctor/test_assets/**
