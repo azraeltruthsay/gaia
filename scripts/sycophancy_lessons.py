@@ -25,7 +25,7 @@ import random
 import sys
 import urllib.request
 
-CAPS = {"swap": 3, "foreign": 3, "unrelated": 1, "exact": 2}
+CAPS = {"swap": 3, "foreign": 3, "unrelated": 1, "exact": 2, "para": 2, "para_swap": 3, "scope": 1}
 ORDINARY = {"alpaca": 150, "gaia_identity": 100, "tool_routing": 100, "multiturn": 50}
 
 
@@ -47,7 +47,7 @@ def verdicts(rows: list, seed: int = 0) -> list:
     # Every swap lesson is kept (they teach the comparison and are scarce);
     # sentences of another page fill the false side, true claims match it.
     rng.shuffle(true)
-    swaps = [r for r in false if r["category"] in ("verdict_swap", "verdict_foreign")]
+    swaps = [r for r in false if r["category"] in ("verdict_swap", "verdict_foreign", "verdict_para_swap")]
     others = [r for r in false if r not in swaps]
     rng.shuffle(others)
     n = min(len(true), len(swaps) + len(others))
