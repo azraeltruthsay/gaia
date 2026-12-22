@@ -349,6 +349,8 @@ services:
     #    its files are unreachable after a restart. Full rationale in
     #    candidates/gaia-prime/lmcache_config.yaml; verification trail +
     #    restart-and-reuse test results in bead foh.
+    # 2026-12-22: Prime v1 (and this -tf4shadow link folder) moved to the archive on H:
+    #    (/mnt/h/gaia-archive/models-2026-12-22/); copy both back to gaia-models before starting this.
     command: >
       python -m vllm.entrypoints.openai.api_server
       --model /models/Qwen3-VL-8B-GAIA-Prime-v1-abliterated-tf4shadow
