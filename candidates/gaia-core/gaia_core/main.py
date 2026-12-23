@@ -1861,6 +1861,7 @@ async def process_packet(packet_data: Dict[str, Any]):
             )
 
             _turn_id = getattr(packet.header, "packet_id", "") or ""
+            _turn_t0 = _time.time()   # av4l: this turn's calls back "I checked"
             from gaia_core.utils.generation_stream_logger import set_request_session
             set_request_session(session_id)
 
@@ -2307,6 +2308,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                                 str(rpc_result.get("error") or "")):
                             _is_invalid_tool = True
                         # Outcome ledger (gjuh.2): what the model's own call did.
+                        # av4l: a result that says {"ok": false} is a failure too
+                        # (call_jsonrpc's own turn note already counts it so).
+                        _inner_rs = (rpc_result.get("response") or {}) if isinstance(rpc_result.get("response"), dict) else {}
+                        _inner_rs = _inner_rs.get("result", _inner_rs)
+                        _call_ok = bool(rpc_result.get("ok")) and not (
+                            isinstance(_inner_rs, dict) and _inner_rs.get("ok") is False)
                         from gaia_core.cognition import outcome_ledger as _ol
                         _ol.record(
                             # agent_core's id for this turn, not the inbound packet's
@@ -2315,7 +2322,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                             path="inline", tool=tc.tool_name, action=tc.tool_action or "",
                             request=_ol.clip(user_input or ""),
                             param_keys=_ol.param_keys(tc.tool_params),
-                            ok=bool(rpc_result.get("ok")), hallucinated=_is_invalid_tool,
+                            ok=_call_ok, hallucinated=_is_invalid_tool,
                             error="" if rpc_result.get("ok") else _ol.clip(rpc_result.get("error")),
                             empty=bool(rpc_result.get("ok")) and not (rpc_result.get("response") or {}).get("result", rpc_result.get("response")),
                             latency_ms=round((_time.time() - _tc_t0) * 1000, 1))
@@ -2543,14 +2550,22 @@ async def process_packet(packet_data: Dict[str, Any]):
                         _earlier = next((m.get("content") or "" for m in reversed(history or [])
                                          if m.get("role") == "user"
                                          and (m.get("content") or "").strip() != (user_input or "").strip()), "")
+                        # av4l: a failed call is put to her as a failure, not as
+                        # what it "returned": after introspect(trace) failed she
+                        # said "I checked the recent history".
+                        _tool_failed = not _ar_ok
                         continuation_messages = tool_answer_messages(user_input, _tool_label, _tool_text,
-                                                                     earlier=_earlier)
+                                                                     earlier=_earlier, failed=_tool_failed)
                         # The clean-slate retry (only when the continuation
                         # called a tool again) quotes the request up front and
                         # ends on a plain reply cue — no request left to act
                         # on: 4/5 answered where the framing above re-called
                         # palace(recall) 3/4.
                         _retry_user_turn = (
+                            f'The user asked: "{user_input}"\n\nYou tried {_tool_label}, and it FAILED: '
+                            f"it did not run, so nothing was checked, read or changed.\n\n{_tool_text}\n\n"
+                            f"Your reply to them, saying plainly that it failed:"
+                        ) if _tool_failed else (
                             f'The user asked: "{user_input}"\n\nYou already did that: '
                             f"{_tool_label} returned the following.\n\n{_tool_text}\n\n"
                             f"Your reply to them, from what it returned:"
@@ -2948,7 +2963,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                 try:
                     from gaia_core.cognition import action_claims as _ac
                     from gaia_core.cognition import outcome_ledger as _ol
-                    _claim = _ac.check(full_response, _ol.session_tools(session_id))
+                    _claim = _ac.check(full_response, _ol.session_tools(session_id), since=_turn_t0)
                     if _claim:
                         _fix = _ac.correction(_claim)
                         logger.info("session=%s: reply claims %s with no write behind it; corrected",

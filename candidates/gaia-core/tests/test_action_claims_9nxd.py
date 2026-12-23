@@ -131,3 +131,74 @@ def test_what_i_sent_is_not_a_claim():
     assert a.check(r, [(0, "manage", "change_request", False)]) is None
     assert a.check("I sent it to the Grotto.", []) is not None
     assert a.claims("The file that I added is gone") == []
+
+
+# --- av4l: a failed call is not a check -------------------------------------
+
+@pytest.mark.parametrize("reply", [
+    "I checked the recent history and found nothing about that.",
+    "I've looked through the logs; nothing stands out.",
+    "I just searched for it, no luck.",
+    "I looked it up and the answer is 42.",
+    "I double-checked the turn list.",
+])
+def test_check_claims_seen(reply):
+    assert AC.check_claims(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "I haven't checked the history yet.",
+    "I couldn't check that: the call failed.",
+    "I'll look into it.",
+    "That's what I checked, as you asked earlier." ,
+    "> I checked the history\nThat line is from your log.",
+])
+def test_check_claims_not_seen(reply):
+    assert not AC.check_claims(reply)
+
+
+def test_av4l_failed_lookup_is_not_a_check():
+    t0 = time.time()
+    r = AC.check("I checked the recent history and found nothing.",
+                 [_call("introspect", "trace", ok=False)], since=t0 - 1)
+    assert r and r["checked"] and r["failed"] == ["introspect(trace)"]
+    fix = AC.correction(r)
+    assert "didn't actually check" in fix and "introspect(trace) failed" in fix
+
+
+def test_av4l_a_lookup_that_worked_backs_the_check():
+    t0 = time.time()
+    calls = [_call("introspect", "trace", ok=False), _call("introspect", "turns")]
+    assert AC.check("I checked the recent history.", calls, since=t0 - 1) is None
+
+
+def test_av4l_only_this_turns_calls_count():
+    old = (time.time() - 600, "web", "search", True)   # an earlier turn's lookup
+    r = AC.check("I checked and there's nothing new.", [old, _call("introspect", "trace", ok=False)],
+                 since=time.time() - 5)
+    assert r and r["checked"]
+
+
+def test_av4l_no_call_at_all_is_not_judged():
+    # she may mean the conversation in front of her
+    assert AC.check("I checked the history above: you asked about the kettle.", [], since=time.time()) is None
+
+
+def test_av4l_failed_continuation_says_it_failed():
+    from gaia_common.utils.tool_call_parser import tool_answer_messages
+    ok = tool_answer_messages("What did we talk about?", "introspect(turns)", "- the kettle")
+    bad = tool_answer_messages("What did we talk about?", "introspect(trace)",
+                               "Unknown action 'trace' for domain 'introspect'.", failed=True)
+    assert "returned the following" in ok[1]["content"]
+    assert "returned" not in bad[1]["content"]
+    assert "FAILED" in bad[1]["content"] and "nothing was checked" in bad[1]["content"]
+    assert bad[0] == ok[0]   # still the tool-answer shape (is_tool_answer)
+
+
+def test_av4l_ledger_inner_failure_does_not_back(monkeypatch):
+    # an inline call whose result says ok: false is recorded as failed
+    monkeypatch.setenv("OUTCOME_LEDGER_ENABLED", "0")
+    OL.record("tool_execution", "s-av4l", "p1", tool="introspect", action="trace", ok=False)
+    t0 = time.time() - 1
+    r = AC.check("I've looked through the recent history.", OL.session_tools("s-av4l"), since=t0)
+    assert r and r["checked"]

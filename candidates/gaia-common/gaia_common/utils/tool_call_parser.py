@@ -501,7 +501,7 @@ _REFERS_BACK_RE = re.compile(r"\b(?:it|its|that|this|those|these|them|they|the s
 
 
 def tool_answer_messages(user_input: str, tool_label: str, tool_text: str,
-                         earlier: str = "") -> list:
+                         earlier: str = "", failed: bool = False) -> list:
     """System + user messages for answering a request a tool already served.
 
     Result first, then the request as something already done: with the
@@ -517,10 +517,23 @@ def tool_answer_messages(user_input: str, tool_label: str, tool_text: str,
     `earlier`, their message before this one, is shown when the request
     points back at it: "research on it" alone left her no way to see that a
     search for the outages had returned Microsoft's home pages, and she
-    reported those as her findings (2026-11-19)."""
+    reported those as her findings (2026-11-19).
+
+    `failed`: the call didn't work. It is said so, plainly, in place of "it
+    returned the following": introspect(trace) failed, and framed as a result
+    she answered "I checked the recent history" (av4l)."""
     before = ""
     if earlier and earlier.strip() != user_input.strip() and _REFERS_BACK_RE.search(user_input or ""):
         before = f'Just before, they had said: "{earlier.strip()[:600]}"\n'
+    if failed:
+        return [
+            {"role": "system", "content": TOOL_ANSWER_SYSTEM},
+            {"role": "user", "content": (
+                f"{tool_label} FAILED. It did not run, so nothing was checked, read or changed. "
+                f"The error:\n\n{tool_text}\n\n"
+                f'{before}They asked: "{user_input}" What you did: you tried to call {tool_label}, '
+                f"and it failed. Don't say you checked, looked or found anything. Your reply to them:")},
+        ]
     return [
         {"role": "system", "content": TOOL_ANSWER_SYSTEM},
         {"role": "user", "content": (
