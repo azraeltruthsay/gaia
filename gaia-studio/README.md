@@ -44,6 +44,18 @@ From PowerShell on Windows:
 ```
 *(Uses WSL2 localhost forwarding to `http://127.0.0.1:6414` and `http://127.0.0.1:8080` with full native Windows GPU acceleration and multi-monitor windows.)*
 
+Run it from a copy of `gaia-studio` on the Windows side (e.g. `C:\GAIA\gaia-studio`, with its own `npm install`): the WSL `node_modules` hold Linux binaries, and running from a `\\wsl$` path is slow.
+
+#### System tray
+The desktop app lives in the tray (notification area) as a small orb whose colour follows GAIA:
+cyan awake · violet drowsy/meditating/parked · indigo asleep · ember doctor alarm · grey gaia-web unreachable. Hover for the state, e.g. `GAIA Studio — Awake · 1 alarm`.
+
+- **Left-click** shows/hides the main window. **Right-click** for Orb Companion, Neural Monitor, Diagnostics, Keep on Top, **Start with Windows**, and Quit.
+- Closing the main window hides it to the tray; the hub stays connected. Quit from the tray menu.
+- Launching Studio again brings the running one forward (single instance).
+- *Start with Windows* registers a login item that starts hidden in the tray (`--hidden`).
+- `GAIA_STUDIO_TRAY=0` turns the tray off (closing the main window quits, as before).
+
 ### 3. Arch Native / GAIA-OS (KDE Plasma Wayland/X11)
 ```bash
 chmod +x scripts/launch-arch.sh
@@ -65,6 +77,7 @@ cp -f scripts/gaia-studio.desktop ~/.local/share/applications/
 | `GAIA_STUDIO_PORT` | `6430` | Port for the local Telemetry Hub & web server |
 | `GAIA_STUDIO_HOST` | `127.0.0.1` | Bind address. Loopback by default because the server proxies container shells and file writes; set it to the WireGuard address (or `0.0.0.0`) to reach the Studio remotely |
 | `GAIA_STUDIO_TRUSTED_ORIGINS` | *(none)* | Extra comma-separated origins allowed to send writes / open WebSockets (cross-site requests are refused) |
+| `GAIA_STUDIO_TRAY` | `1` | Desktop app: `0` disables the tray icon and close-to-tray |
 
 Ports 6416/6417 are taken by `gaia-core-candidate` and `gaia-web-candidate`, hence 6430 (hub) and 6431 (Vite dev UI).
 

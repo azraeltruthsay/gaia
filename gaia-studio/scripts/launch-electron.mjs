@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,12 +17,18 @@ if (!fs.existsSync(electronEntry)) {
 const args = [electronEntry];
 if (isDev) args.push('--dev');
 
-const electronBin = path.join(
-  root,
-  'node_modules',
-  '.bin',
-  process.platform === 'win32' ? 'electron.cmd' : 'electron',
-);
+// The electron package exports the path to its real binary (electron.exe on
+// Windows). Spawning node_modules/.bin/electron.cmd instead fails with EINVAL:
+// Node refuses to run .cmd/.bat files without a shell (CVE-2024-27980).
+const require = createRequire(import.meta.url);
+let electronBin;
+try {
+  electronBin = require('electron');
+} catch (err) {
+  console.error('[gaia-studio] Electron binary not installed:', err.message);
+  console.error('Run `node node_modules/electron/install.js` (npm may have skipped its install script).');
+  process.exit(1);
+}
 
 const env = { ...process.env };
 if (isDev) env.GAIA_STUDIO_DEV = '1';

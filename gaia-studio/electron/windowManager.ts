@@ -31,12 +31,34 @@ export class StudioWindowManager {
   private readonly preloadPath: string;
   private readonly baseUrl: string;
   private savedBounds: Partial<Record<WindowKind, WindowBounds>> = {};
+  /** Return true to veto a window's close (e.g. hide the main window to the tray instead). */
+  private readonly onBeforeClose?: (kind: WindowKind, win: BrowserWindow) => boolean;
 
-  constructor(opts: { userDataDir: string; preloadPath: string; baseUrl: string }) {
+  constructor(opts: {
+    userDataDir: string;
+    preloadPath: string;
+    baseUrl: string;
+    onBeforeClose?: (kind: WindowKind, win: BrowserWindow) => boolean;
+  }) {
     this.statePath = path.join(opts.userDataDir, 'gaia-studio-windows.json');
     this.preloadPath = opts.preloadPath;
     this.baseUrl = opts.baseUrl.replace(/\/$/, '');
+    this.onBeforeClose = opts.onBeforeClose;
     this.loadBounds();
+  }
+
+  public get(kind: WindowKind): BrowserWindow | null {
+    const win = this.windows.get(kind);
+    return win && !win.isDestroyed() ? win : null;
+  }
+
+  /** Show (creating if needed), restore and focus a window. */
+  public show(kind: WindowKind): BrowserWindow {
+    const win = this.open(kind);
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
+    return win;
   }
 
   private loadBounds(): void {
@@ -73,11 +95,14 @@ export class StudioWindowManager {
     return { width: saved.width || DEFAULT_BOUNDS[kind].width, height: saved.height || DEFAULT_BOUNDS[kind].height };
   }
 
-  public open(kind: WindowKind, extraQuery = ''): BrowserWindow {
+  public open(kind: WindowKind, extraQuery = '', opts: { show?: boolean } = {}): BrowserWindow {
     const existing = this.windows.get(kind);
     if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore();
-      existing.focus();
+      if (opts.show !== false) {
+        if (existing.isMinimized()) existing.restore();
+        if (!existing.isVisible()) existing.show();
+        existing.focus();
+      }
       return existing;
     }
 
@@ -93,6 +118,7 @@ export class StudioWindowManager {
       frame: !isOrb,
       alwaysOnTop: isOrb,
       autoHideMenuBar: true,
+      show: opts.show !== false,
       webPreferences: {
         preload: this.preloadPath,
         contextIsolation: true,
@@ -111,6 +137,9 @@ export class StudioWindowManager {
       this.saveBounds();
     };
 
+    win.on('close', (evt) => {
+      if (this.onBeforeClose?.(kind, win)) evt.preventDefault();
+    });
     win.on('moved', persist);
     win.on('resized', persist);
     win.on('closed', () => {
