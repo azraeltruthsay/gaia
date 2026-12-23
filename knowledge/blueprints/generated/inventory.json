@@ -1241,9 +1241,7 @@
    "GAIA_ENGINE_SAE_ENABLE",
    "GAIA_FORCE_OPERATOR",
    "MCP_APPROVAL_REQUIRED",
-   "MCP_HEALTH_ENDPOINT",
-   "PRIME_AUTOLOAD",
-   "PRIME_PORT"
+   "MCP_HEALTH_ENDPOINT"
   ],
   "config": [
    "ACTIVATION_STREAM_MAX_MB",
@@ -1269,7 +1267,6 @@
    "CFR_STALE_AFTER_HOURS",
    "CFR_STALE_HALFLIFE_HOURS",
    "CHANGELOG_JSONL",
-   "CID",
    "CIL_INDEX_PATH",
    "CODEMIND_ATTEMPTS_DIR",
    "CODEMIND_BLUEPRINT_QUEUE",
@@ -1280,7 +1277,6 @@
    "COGNITIVE_PARTIAL_RESULTS_PATH",
    "COGNITIVE_RESULTS_PATH",
    "COGNITIVE_RUBRIC_PATH",
-   "COMPILE_MODE",
    "COMPOSE_DIR",
    "COMPOSE_PROJECT_NAME",
    "COMPOSE_SANITY_INTERVAL",
@@ -1319,7 +1315,6 @@
    "DELIBERATION_CAPTURE_DIR",
    "DELIBERATION_CAPTURE_MAX",
    "DELIBERATION_THOUGHT_TAIL_CHARS",
-   "DEST",
    "DEV_MATRIX_PATH",
    "DEV_NOTEBOOK_DIR",
    "DISCORD_AMBIENT_CHANNEL_IDS",
@@ -1478,12 +1473,10 @@
    "HEARTBEAT_INTERVAL_SECONDS",
    "HEARTBEAT_MAX_DRIFT_MINUTES",
    "HEARTBEAT_TIMEOUT_SECONDS",
-   "HERE",
    "HOSTNAME",
    "HTTP_PORT",
    "IDLE_HEARTBEAT_IDLE_THRESHOLD",
    "IDLE_HEARTBEAT_INTERVAL",
-   "IMAGE",
    "INBOX_CONTROL_FILE",
    "INBOX_DIR",
    "INBOX_STATUS_FILE",
@@ -1506,10 +1499,7 @@
    "KNOWLEDGE_DIR",
    "LISTENER_CONTROL_FILE",
    "LISTENER_STATUS_FILE",
-   "LLAMA_ARGS",
-   "LLAMA_PID",
    "LMCACHE_DISK_PATH",
-   "LOAD_RESULT",
    "LOGS_DIR",
    "LOG_LEVEL",
    "LOG_OPEN_DAYS",
@@ -1519,7 +1509,6 @@
    "LORA_RANK",
    "MAINTENANCE_ALARM_THRESHOLD",
    "MAINTENANCE_MODE_TTL",
-   "MANAGER_PID",
    "MAX_SENTENCE_REPEAT",
    "MAX_TRAINING_CONTENT_KB",
    "MAX_TRAINING_SAMPLES",
@@ -1532,7 +1521,6 @@
    "MCP_LLM_TOOL_TIMEOUT",
    "MEMPAL_PALACE_PATH",
    "MODELS_DIR",
-   "MONOREPO",
    "NANO_ENDPOINT",
    "NANO_INFERENCE_ENDPOINT",
    "NANO_MODEL",
@@ -1583,14 +1571,15 @@
    "PRIME_INFERENCE_ENDPOINT",
    "PRIME_MODEL",
    "PRIME_MODEL_PATH",
+   "PRIME_PORT",
    "PROD_RESTART_MAX",
    "PROD_RESTART_WINDOW",
    "PROJECTS_DIR",
    "PROJECT_ROOT",
    "PROMPTFOO_PYTHON",
+   "PROMPT_BUDGET_TRIM",
    "READING_CORE_ENDPOINT",
    "READING_PRIME_ENDPOINT",
-   "REBUILD",
    "REFLECTION_LLM_TIMEOUT",
    "RESTART_COOLDOWN",
    "SAE_ATLAS_BASE",
@@ -1601,17 +1590,14 @@
    "SECOND_MIND_TREES",
    "SELECTOR_EXAMPLES",
    "SELF_IMPROVE_APPROVER_SESSION",
-   "SERVER_PID",
    "SHARED_DIR",
    "SIMILARITY_ENDPOINT",
    "SIMON_CONVERSATIONS_DIR",
    "SIMON_GATE_DELAY",
    "SIMON_GATE_MIN_GAP",
    "SIMON_GATE_WINDOW_H",
-   "SITE",
    "SLEEP_CPU_INFERENCE_TIMEOUT",
    "SOVEREIGN_COOLDOWN",
-   "STAGE",
    "STUDY_CFR_URL",
    "STUDY_DIR",
    "STUDY_ENDPOINT",
@@ -1628,11 +1614,8 @@
    "TRANSMISSION_STATE",
    "TRIAGE_MIN_SEED_CHARS",
    "TRIAGE_STALE_DAYS",
-   "TRL_EXPERIMENTAL_SILENCE",
-   "UNSLOTH_COMPILE_LOCATION",
-   "UNSLOTH_MIXED_PRECISION",
-   "UNSLOTH_MOE_BACKEND",
    "VECTOR_STORE_PATH",
+   "VLLM_HTTP_POOL_SIZE",
    "VLLM_MAX_MODEL_LEN",
    "VOICE_GATE_MARGIN",
    "VOICE_GATE_META_FLOOR",
@@ -2128,7 +2111,6 @@
     },
     "candidate_only": false,
     "default": [
-     "(unset)",
      "cuda"
     ],
     "does": "Device Core's engine loads on at start (entrypoint).",
@@ -2143,6 +2125,11 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
+     "candidates/gaia-core/entrypoint.sh:41",
+     "candidates/gaia-core/entrypoint.sh:80",
+     "candidates/gaia-core/entrypoint.sh:83",
+     "candidates/gaia-core/entrypoint.sh:92",
+     "candidates/gaia-core/entrypoint.sh:98",
      "gaia-core/entrypoint.sh:41",
      "gaia-core/entrypoint.sh:80",
      "gaia-core/entrypoint.sh:83",
@@ -2389,17 +2376,20 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 lets it start with prime or core missing.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:1093"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -2554,27 +2544,36 @@
     },
     "candidate_only": false,
     "default": [
-     "(unset)",
      "0"
     ],
-    "does": null,
+    "does": "Core's entrypoint POSTs /model/load to its managed engine at container start; 0 (live) waits for the orchestrator's gear shift. Not GAIA_AUTOLOAD_MODELS (the Python model pool).",
     "drift": [],
-    "interacts_with": [],
-    "kind": null,
+    "interacts_with": [
+     "GAIA_AUTOLOAD_MODELS",
+     "CORE_DEVICE"
+    ],
+    "kind": "tuning",
     "live": {
      "gaia-core": "0"
     },
     "live_differs": [],
     "measured_cost": null,
     "reads": [
+     "candidates/gaia-core/entrypoint.sh:78",
+     "candidates/gaia-core/entrypoint.sh:79",
      "gaia-core/entrypoint.sh:78",
      "gaia-core/entrypoint.sh:79"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "Core's weights on CORE_DEVICE at start (GPU if cuda)",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
-    "touches": [],
+    "touches": [
+     "gear"
+    ],
     "type": "toggle"
    },
    "GAIA_AUTOLOAD_MODELS": {
@@ -2620,10 +2619,10 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 shuts the agent down when the interactive shell exits.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
@@ -2631,7 +2630,10 @@
      "gaia-core/gaia_rescue.py:1331",
      "gaia-core/gaia_rescue.py:1359"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -2695,17 +2697,20 @@
     "default": [
      "(unset)"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 returns before the interactive shell (the capability mapper runs it under trace).",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:271"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -2728,6 +2733,8 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
+     "candidates/gaia-core/entrypoint.sh:53",
+     "candidates/gaia-core/entrypoint.sh:94",
      "gaia-core/entrypoint.sh:53",
      "gaia-core/entrypoint.sh:94"
     ],
@@ -2917,17 +2924,22 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 sets OBSERVER_USE_LLM true in constants for the session (duplicates OBSERVER_USE_LLM).",
     "drift": [],
-    "interacts_with": [],
-    "kind": null,
+    "interacts_with": [
+     "OBSERVER_USE_LLM"
+    ],
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:157"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3022,7 +3034,6 @@
     "candidate": {},
     "candidate_only": false,
     "default": [
-     "(unset)",
      "0"
     ],
     "does": "Core's entrypoint loads the engine in-process instead of managed mode.",
@@ -3033,16 +3044,22 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
+     "candidates/gaia-core/entrypoint.sh:43",
+     "candidates/gaia-core/entrypoint.sh:50",
+     "candidates/gaia-core/entrypoint.sh:91",
      "gaia-core/entrypoint.sh:43",
      "gaia-core/entrypoint.sh:50",
-     "gaia-core/entrypoint.sh:91"
+     "gaia-core/entrypoint.sh:91",
+     "gaia-prime/entrypoint.sh:18",
+     "gaia-prime/entrypoint.sh:23"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-core"
+     "gaia-core",
+     "gaia-prime"
     ],
     "touches": [
      "gear"
@@ -3207,10 +3224,10 @@
     "default": [
      "production"
     ],
-    "does": null,
+    "does": "development makes uvicorn auto-reload gaia-mcp and gaia-study on code changes; production doesn't. Compose sets development for both.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {
      "gaia-mcp": "development",
      "gaia-study": "development"
@@ -3223,7 +3240,10 @@
      "gaia-mcp/gaia_mcp/main.py:73",
      "gaia-study/gaia_study/main.py:64"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "file watcher",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-mcp",
      "gaia-study"
@@ -3240,17 +3260,20 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 exits when prime or core is missing.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:1094"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3357,17 +3380,20 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: the old ModelManager uses a spawn-based loader process (CUDA-in-fork guard); used by gaia_rescue.py.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/models/model_manager.py:116"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3466,17 +3492,20 @@
     "default": [
      "1"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; registers SIGINT/SIGTERM/atexit shutdown hooks (0 skips them).",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:1016"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3489,21 +3518,26 @@
     "default": [
      ""
     ],
-    "does": null,
+    "does": "=1 enables grit mode on every turn: the immune system reports not irritated whatever its score, so irritation-gated behaviour doesn't kick in. Meant per turn; set in env it is permanent.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/turn/preamble.py:83"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
-    "touches": [],
+    "touches": [
+     "routing"
+    ],
     "type": "toggle"
    },
    "GAIA_IS_CANDIDATE": {
@@ -3725,17 +3759,20 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 skips ensure_prime_loaded at start.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:1075"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3748,17 +3785,20 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 answers --prompt through the slim-prompt path.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_rescue.py:1296"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3773,17 +3813,20 @@
     "default": [
      ""
     ],
-    "does": null,
+    "does": "legacy: after Core answers, Prime rewrites the reply as a polish pass (pre-Duality Operator/Thinker idea). Off unless set.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "experiment",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/agent_core.py:3765"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "Prime GPU or CPU",
+     "model_calls_per_turn": "+1 Prime call per Core turn"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3827,17 +3870,20 @@
     "default": [
      "1"
     ],
-    "does": null,
+    "does": "legacy: the model pool takes model overrides from env (GAIA_PRIME_HF_MODEL, GAIA_PRIME_GGUF, GAIA_CORE_GGUF, GAIA_OBSERVER_HF_MODEL); 0 ignores them. None of those is set in compose.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/models/_model_pool_impl.py:494"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -3852,10 +3898,10 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "legacy: the in-process vLLM model class (VLLMChatModel) loads eager, without stats, at <=40% GPU memory. No served tier uses vLLM in gaia-core now.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
@@ -3863,7 +3909,10 @@
      "gaia-core/gaia_core/models/vllm_model.py:128",
      "gaia-core/gaia_core/models/vllm_model.py:227"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "GPU memory cap",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -4267,17 +4316,20 @@
     "default": [
      "False"
     ],
-    "does": null,
+    "does": "Orchestrator settings debug field: runs uvicorn with auto-reload.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-orchestrator/gaia_orchestrator/config.py:21"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "file watcher",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-orchestrator"
     ],
@@ -4443,6 +4495,38 @@
     ],
     "type": "toggle"
    },
+   "PRIME_AUTOLOAD": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "gaia-prime's entrypoint loads Prime's model at container start (standalone use); 0 (live) waits for the orchestrator.",
+    "drift": [],
+    "interacts_with": [
+     "PRIME_DEVICE"
+    ],
+    "kind": "tuning",
+    "live": {
+     "gaia-prime": "0"
+    },
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-prime/entrypoint.sh:17"
+    ],
+    "resources": {
+     "hardware": "Prime's weights on PRIME_DEVICE at start",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-prime"
+    ],
+    "touches": [
+     "gear"
+    ],
+    "type": "toggle"
+   },
    "PRIME_DEVICE": {
     "candidate": {},
     "candidate_only": false,
@@ -4460,14 +4544,16 @@
     "measured_cost": null,
     "reads": [
      "gaia-orchestrator/gaia_orchestrator/tier_router.py:40",
-     "gaia-orchestrator/gaia_orchestrator/tier_router.py:56"
+     "gaia-orchestrator/gaia_orchestrator/tier_router.py:56",
+     "gaia-prime/entrypoint.sh:16"
     ],
     "resources": {
      "hardware": "GPU when cuda",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-orchestrator"
+     "gaia-orchestrator",
+     "gaia-prime"
     ],
     "touches": [
      "gear"
@@ -4753,6 +4839,31 @@
     ],
     "type": "toggle"
    },
+   "SESSION_HELD_RECALL": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/session_held.py:40"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "memory"
+    ],
+    "type": "toggle"
+   },
    "SLEEP_ENABLED": {
     "candidate": {
      "gaia-core-candidate": "False"
@@ -4950,191 +5061,26 @@
     ],
     "type": "toggle"
    },
-   "UNSLOTH_DISABLE_MOE_TRITON": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/moe_utils.py:226"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
-   "UNSLOTH_ENABLE_FLEX_ATTENTION": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:537",
-     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:544",
-     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:578"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
-   "UNSLOTH_ENABLE_FULL_FINETUNING": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py:1966",
-     "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py:1751",
-     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:1111",
-     "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py:2165",
-     "gaia-study/unsloth_compiled_cache/UnslothORPOTrainer.py:1675",
-     "gaia-study/unsloth_compiled_cache/UnslothPPOTrainer.py:1459",
-     "gaia-study/unsloth_compiled_cache/UnslothPRMTrainer.py:934",
-     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:1142",
-     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:1452"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
-   "UNSLOTH_ENABLE_LOGGING": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/moe_utils.py:38"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
-   "UNSLOTH_FORCE_FLOAT32": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py:1967",
-     "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py:1752",
-     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:1112",
-     "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py:2166",
-     "gaia-study/unsloth_compiled_cache/UnslothORPOTrainer.py:1676",
-     "gaia-study/unsloth_compiled_cache/UnslothPPOTrainer.py:1460",
-     "gaia-study/unsloth_compiled_cache/UnslothPRMTrainer.py:935",
-     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:1143",
-     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:1453"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
-   "UNSLOTH_MOE_LORA_MERGED": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "0"
-    ],
-    "does": null,
-    "drift": [],
-    "interacts_with": [],
-    "kind": null,
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-study/unsloth_compiled_cache/moe_utils.py:550"
-    ],
-    "resources": null,
-    "services": [
-     "gaia-study"
-    ],
-    "touches": [
-     "training"
-    ],
-    "type": "toggle"
-   },
    "USE_REAL_TRAINING": {
     "candidate": {},
     "candidate_only": false,
     "default": [
      "true"
     ],
-    "does": null,
+    "does": "gaia-study trains real QLoRA adapters; false runs the simulated trainer (tests only). A real run without a base model fails rather than fakes success.",
     "drift": [],
     "interacts_with": [],
-    "kind": null,
+    "kind": "spine",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-study/gaia_study/server.py:58"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "GPU (~12 GB) during training",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-study"
     ],
@@ -12111,19 +12057,6 @@
     "WARM_POOL_DIR"
    ],
    "env": {
-    "ACCELERATE_MIXED_PRECISION": {
-     "candidate": null,
-     "code": [
-      "(required)"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py"
-     ]
-    },
     "ACTIVATION_STREAM_PATH": {
      "candidate": null,
      "code": [
@@ -12446,145 +12379,6 @@
      "where": [
       "gaia-study/scripts/self_awareness_pipeline.py",
       "gaia-study/scripts/self_awareness_pipeline.py"
-     ]
-    },
-    "TRL_EXPERIMENTAL_SILENCE": {
-     "candidate": null,
-     "code": [
-      "None"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
-     ]
-    },
-    "UNSLOTH_COMPILE_LOCATION": {
-     "candidate": null,
-     "code": [
-      "'unsloth_compiled_cache'",
-      "UNSLOTH_COMPILE_LOCATION"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/moe_utils.py",
-      "gaia-study/unsloth_compiled_cache/moe_utils.py"
-     ]
-    },
-    "UNSLOTH_DISABLE_MOE_TRITON": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/moe_utils.py"
-     ]
-    },
-    "UNSLOTH_ENABLE_FLEX_ATTENTION": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py"
-     ]
-    },
-    "UNSLOTH_ENABLE_FULL_FINETUNING": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
-     ]
-    },
-    "UNSLOTH_ENABLE_LOGGING": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/moe_utils.py"
-     ]
-    },
-    "UNSLOTH_FORCE_FLOAT32": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
-     ]
-    },
-    "UNSLOTH_IGNORED_TOKENIZER_NAMES": {
-     "candidate": null,
-     "code": [
-      "''"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py"
-     ]
-    },
-    "UNSLOTH_MIXED_PRECISION": {
-     "candidate": null,
-     "code": [
-      "'float32'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py"
-     ]
-    },
-    "UNSLOTH_MOE_BACKEND": {
-     "candidate": null,
-     "code": [
-      "None"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/moe_utils.py"
-     ]
-    },
-    "UNSLOTH_MOE_LORA_MERGED": {
-     "candidate": null,
-     "code": [
-      "'0'"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/moe_utils.py"
-     ]
-    },
-    "UNSLOTH_RETURN_LOGITS": {
-     "candidate": null,
-     "code": [
-      "(required)"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
-      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
      ]
     },
     "USE_REAL_TRAINING": {
