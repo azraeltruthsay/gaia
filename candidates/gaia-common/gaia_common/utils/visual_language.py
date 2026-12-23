@@ -1,0 +1,312 @@
+"""Her visual language (tl1p.1): pictures composed in maths, rendered deterministically.
+
+A picture is a small spec (a dict, usually JSON) that she writes: a vector field,
+particles that trace it, a palette, a still centre, symmetry, glow. ``render``
+turns it into a PIL image; the same spec and seed always give the same picture.
+It is a fixed vocabulary, not code she runs, so a spec is bounded in size and time.
+
+    {"size": [768, 512], "seed": 7, "background": "#0f1117",
+     "palette": ["#e8915a", "#8f86d8", "#6fb3a8", "#d9c27a"],
+     "field": {"type": "spiral", "center": [0.5, 0.5], "twist": 0.8, "turbulence": 0.25},
+     "particles": {"count": 1400, "steps": 160, "start": "ring", "width": 0.8, "alpha": 0.55},
+     "core": {"radius": 0.12, "color": "#07080c", "spark": "#e9c27a"},
+     "glow": 0.4, "stars": 120}
+
+Her face is the same language: a base spec she chooses, its numbers moved by her
+live state (``modulate``).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+FIELD_TYPES = ("spiral", "vortex", "curl", "radial", "waves")
+STARTS = ("uniform", "ring", "edge")
+COLOR_BY = ("angle", "radius", "random")
+MAX_SIDE = 1600
+MAX_SEGMENTS = 1_200_000  # particles x steps: bounds the time a picture takes
+
+DEFAULT_PALETTE = ["#e8915a", "#8f86d8", "#6fb3a8", "#d9c27a", "#c9c3e6"]
+
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def _num(v: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    if math.isnan(x):
+        return default
+    return min(max(x, lo), hi)
+
+
+def _color(v: Any, default: str) -> tuple:
+    m = _HEX.match(str(v or "").strip())
+    h = m.group(1) if m else default.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def normalize(spec: dict | None) -> tuple[dict, list[str]]:
+    """The spec with every value in range, and a note for each thing changed."""
+    spec = dict(spec or {})
+    notes: list[str] = []
+    known = {"size", "seed", "background", "palette", "field", "particles", "core", "symmetry", "glow", "stars"}
+    for k in sorted(set(spec) - known):
+        notes.append(f"unknown key '{k}' ignored")
+
+    size = spec.get("size") or [768, 512]
+    try:
+        w, h = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError):
+        w, h = 768, 512
+        notes.append("size unreadable; 768x512 used")
+    w, h = max(64, min(w, MAX_SIDE)), max(64, min(h, MAX_SIDE))
+
+    pal = spec.get("palette") or DEFAULT_PALETTE
+    if not isinstance(pal, list):
+        pal = DEFAULT_PALETTE
+    pal = [c for c in pal if _HEX.match(str(c).strip())][:8] or DEFAULT_PALETTE
+    if len(pal) < len(spec.get("palette") or pal):
+        notes.append("palette entries that aren't #rrggbb were dropped")
+
+    f = dict(spec.get("field") or {})
+    ftype = f.get("type", "spiral")
+    if ftype not in FIELD_TYPES:
+        notes.append(f"field type '{ftype}' unknown; spiral used")
+        ftype = "spiral"
+    center = f.get("center") or [0.5, 0.5]
+    try:
+        cx, cy = _num(center[0], 0.5, -0.5, 1.5), _num(center[1], 0.5, -0.5, 1.5)
+    except (TypeError, IndexError):
+        cx, cy = 0.5, 0.5
+    field = {"type": ftype, "center": [cx, cy],
+             "twist": _num(f.get("twist"), 0.8, -1.0, 1.0),
+             "turbulence": _num(f.get("turbulence"), 0.2, 0.0, 1.0),
+             "scale": _num(f.get("scale"), 3.0, 0.5, 12.0),
+             "inward": bool(f.get("inward", True))}
+
+    p = dict(spec.get("particles") or {})
+    count = int(_num(p.get("count"), 1200, 1, 6000))
+    steps = int(_num(p.get("steps"), 150, 2, 600))
+    if count * steps > MAX_SEGMENTS:
+        steps = max(2, MAX_SEGMENTS // count)
+        notes.append(f"particles x steps capped; steps now {steps}")
+    start = p.get("start", "uniform")
+    if start not in STARTS:
+        notes.append(f"start '{start}' unknown; uniform used")
+        start = "uniform"
+    particles = {"count": count, "steps": steps, "start": start,
+                 "ring_radius": _num(p.get("ring_radius"), 0.42, 0.05, 0.9),
+                 "step": _num(p.get("step"), 0.004, 0.0005, 0.03),
+                 "width": _num(p.get("width"), 0.8, 0.2, 4.0),
+                 "alpha": _num(p.get("alpha"), 0.5, 0.02, 1.0),
+                 "taper": bool(p.get("taper", True)),
+                 "color_by": p.get("color_by") if p.get("color_by") in COLOR_BY else "angle"}
+
+    c = dict(spec.get("core") or {})
+    core = {"radius": _num(c.get("radius"), 0.0, 0.0, 0.45),
+            "color": "#%02x%02x%02x" % _color(c.get("color"), "#07080c"),
+            "spark": "#%02x%02x%02x" % _color(c.get("spark"), "#e9c27a") if c.get("spark") else None}
+
+    out = {"size": [w, h], "seed": int(_num(spec.get("seed"), 0, 0, 2**31 - 1)),
+           "background": "#%02x%02x%02x" % _color(spec.get("background"), "#0f1117"),
+           "palette": ["#" + _HEX.match(str(x).strip()).group(1).lower() for x in pal],
+           "field": field, "particles": particles, "core": core,
+           "symmetry": int(_num(spec.get("symmetry"), 1, 1, 12)),
+           "glow": _num(spec.get("glow"), 0.3, 0.0, 1.0),
+           "stars": int(_num(spec.get("stars"), 0, 0, 1000))}
+    return out, notes
+
+
+def _noise_terms(rng: np.random.Generator, scale: float, n: int = 6):
+    """A smooth pseudo-noise stream function as a sum of sines (analytic derivatives)."""
+    # swirl-sized waves (about 1/scale of the picture): low frequencies act as one
+    # big drift that pushes the whole picture to a side
+    ang = rng.uniform(0, 2 * math.pi, size=n)
+    mag = 2 * math.pi * rng.uniform(0.6, 1.4, size=n)
+    k = np.stack([np.cos(ang) * mag, np.sin(ang) * mag], 1)
+    ph = rng.uniform(0, 2 * math.pi, size=n)
+    amp = np.ones(n) / n
+    return k, ph, amp
+
+
+def _curl(x: np.ndarray, y: np.ndarray, terms) -> tuple:
+    k, ph, amp = terms
+    arg = np.outer(x, k[:, 0]) + np.outer(y, k[:, 1]) + ph          # [P, n]
+    c = np.cos(arg) * amp
+    dpsi_dx = c @ k[:, 0]
+    dpsi_dy = c @ k[:, 1]
+    return dpsi_dy, -dpsi_dx
+
+
+def _field(x, y, f, aspect, terms):
+    """Unit flow direction at points (x, y) in [0,1]^2 picture space."""
+    cx, cy = f["center"]
+    dx, dy = (x - cx) * aspect, (y - cy)
+    r = np.sqrt(dx * dx + dy * dy) + 1e-6
+    rx, ry = dx / r, dy / r                      # outward
+    tx, ty = -ry, rx                             # tangent
+    t = f["twist"]
+    if f["type"] == "spiral":
+        sign = -1.0 if f["inward"] else 1.0
+        vx, vy = t * tx + sign * (1 - abs(t)) * rx, t * ty + sign * (1 - abs(t)) * ry
+    elif f["type"] == "vortex":
+        s = 1.0 / (0.15 + r)
+        vx, vy = tx * s * np.sign(t or 1), ty * s * np.sign(t or 1)
+    elif f["type"] == "radial":
+        sign = -1.0 if f["inward"] else 1.0
+        vx, vy = sign * rx + t * 0.3 * tx, sign * ry + t * 0.3 * ty
+    elif f["type"] == "waves":
+        vx = np.ones_like(x)
+        vy = t * np.sin(x * f["scale"] * 2 * math.pi)
+    else:  # curl
+        vx, vy = _curl(x * f["scale"], y * f["scale"], terms)
+    if f["turbulence"] > 0 and f["type"] != "curl":
+        nx, ny = _curl(x * f["scale"], y * f["scale"], terms)
+        # its own strength, not normalised: normalising made it flip direction
+        # sharply where it was weak, and strands kinked
+        nn = 2 * math.pi * f["scale"] * 0.6
+        # calm near the centre: the core keeps a clean rim and the picture
+        # doesn't drift to one side
+        calm = np.clip(r / 0.35, 0.0, 1.0) ** 2
+        vx = vx + f["turbulence"] * 1.5 * calm * nx / nn
+        vy = vy + f["turbulence"] * 1.5 * calm * ny / nn
+    n = np.sqrt(vx * vx + vy * vy) + 1e-9
+    return vx / n / aspect, vy / n
+
+
+def _starts(rng, p, f, n, aspect):
+    if p["start"] == "ring":
+        a = rng.uniform(0, 2 * math.pi, n)
+        rr = p["ring_radius"] * rng.uniform(0.55, 1.15, n)
+        return f["center"][0] + rr * np.cos(a) / aspect, f["center"][1] + rr * np.sin(a)
+    if p["start"] == "edge":
+        side = rng.integers(0, 4, n)
+        u = rng.uniform(0, 1, n)
+        x = np.where(side == 0, 0.0, np.where(side == 1, 1.0, u))
+        y = np.where(side == 2, 0.0, np.where(side == 3, 1.0, u))
+        return x, y
+    return rng.uniform(0, 1, n), rng.uniform(0, 1, n)
+
+
+def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, list[str]]:
+    """(picture, the spec as used, notes). Deterministic for a given spec."""
+    s, notes = normalize(spec)
+    w, h = s["size"]
+    W, H = w * supersample, h * supersample
+    aspect = w / h
+    rng = np.random.default_rng(s["seed"])
+    f, p = s["field"], s["particles"]
+    terms = _noise_terms(rng, 1.0)
+
+    img = Image.new("RGB", (W, H), _color(s["background"], "#0f1117"))
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer, "RGBA")
+
+    if s["stars"]:
+        sx, sy = rng.uniform(0, W, s["stars"]), rng.uniform(0, H, s["stars"])
+        sa = rng.uniform(40, 160, s["stars"]).astype(int)
+        for x0, y0, a0 in zip(sx, sy, sa):
+            r0 = supersample * 0.6
+            draw.ellipse([x0 - r0, y0 - r0, x0 + r0, y0 + r0], fill=(220, 225, 240, int(a0)))
+
+    pal = [_color(c, "#ffffff") for c in s["palette"]]
+    n = p["count"]
+    x, y = _starts(rng, p, f, n, aspect)
+    # Neighbouring strands share a colour, so colours run as streams instead of
+    # averaging to grey; a little jitter keeps the bands soft.
+    if p["color_by"] == "random":
+        col = rng.integers(0, len(pal), n)
+    else:
+        dx0, dy0 = (x - f["center"][0]) * aspect, y - f["center"][1]
+        key = ((np.arctan2(dy0, dx0) / (2 * math.pi)) % 1.0 if p["color_by"] == "angle"
+               else np.clip(np.sqrt(dx0 * dx0 + dy0 * dy0) / 0.75, 0, 0.999))
+        key = (key * len(pal) * 2 + rng.normal(0, 0.35, n)) % len(pal)
+        col = np.floor(key).astype(int) % len(pal)
+    alive = np.ones(n, bool)
+    paths_x, paths_y = [x.copy()], [y.copy()]
+    core_r = s["core"]["radius"]
+    for _ in range(p["steps"]):
+        vx, vy = _field(x, y, f, aspect, terms)
+        x = x + vx * p["step"]
+        y = y + vy * p["step"]
+        if core_r:
+            dx, dy = (x - f["center"][0]) * aspect, y - f["center"][1]
+            alive &= (dx * dx + dy * dy) > core_r * core_r
+        alive &= (x > -0.05) & (x < 1.05) & (y > -0.05) & (y < 1.05)
+        paths_x.append(np.where(alive, x, np.nan))
+        paths_y.append(np.where(alive, y, np.nan))
+    PX, PY = np.stack(paths_x, 1), np.stack(paths_y, 1)          # [n, steps+1]
+
+    sym = s["symmetry"]
+    cx, cy = f["center"][0] * W, f["center"][1] * H
+    base_w = p["width"] * supersample
+    for i in range(n):
+        ok = ~np.isnan(PX[i])
+        if ok.sum() < 2:
+            continue
+        xs, ys = PX[i][ok] * W, PY[i][ok] * H
+        r, g, b = pal[col[i]]
+        a = int(255 * p["alpha"])
+        for k in range(sym):
+            ang = 2 * math.pi * k / sym
+            ca, sa_ = math.cos(ang), math.sin(ang)
+            X = cx + (xs - cx) * ca - (ys - cy) * sa_
+            Y = cy + (xs - cx) * sa_ + (ys - cy) * ca
+            pts = list(zip(X.tolist(), Y.tolist()))
+            if p["taper"] and len(pts) > 8:
+                third = len(pts) // 3
+                for j, seg in enumerate((pts[:third + 1], pts[third:2 * third + 1], pts[2 * third:])):
+                    wj = base_w * (0.45, 0.8, 1.0)[j]
+                    draw.line(seg, fill=(r, g, b, int(a * (0.5, 0.8, 1.0)[j])), width=max(1, round(wj)))
+            else:
+                draw.line(pts, fill=(r, g, b, a), width=max(1, round(base_w)))
+
+    if s["glow"] > 0:
+        blur = layer.filter(ImageFilter.GaussianBlur(radius=6 * supersample))
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        glow = Image.blend(glow, blur, min(1.0, s["glow"]))
+        img.paste(glow, (0, 0), glow)
+    img.paste(layer, (0, 0), layer)
+
+    if core_r:
+        cd = ImageDraw.Draw(img)
+        rx_, ry_ = core_r * H / 1.0, core_r * H
+        cd.ellipse([cx - rx_, cy - ry_, cx + rx_, cy + ry_], fill=_color(s["core"]["color"], "#07080c"))
+        if s["core"]["spark"]:
+            sr = max(2, core_r * H * 0.12)
+            sx_, sy_ = cx + core_r * H * 0.35, cy - core_r * H * 0.1
+            cd.ellipse([sx_ - sr, sy_ - sr, sx_ + sr, sy_ + sr], fill=_color(s["core"]["spark"], "#e9c27a"))
+
+    if supersample > 1:
+        img = img.resize((w, h), Image.LANCZOS)
+    return img, s, notes
+
+
+def modulate(base: dict, state: dict) -> dict:
+    """Her face: a base spec she chose, its numbers moved by her live state.
+
+    state (all optional, 0..1 unless noted): coherence, energy, curiosity,
+    token_velocity (tokens/s), alarm (bool). Only numbers move; the composition,
+    palette and seed are hers.
+    """
+    spec, _ = normalize(base)
+    f, p = spec["field"], spec["particles"]
+    coh = _num(state.get("coherence"), 0.6, 0, 1)
+    energy = _num(state.get("energy"), 0.4, 0, 1)
+    cur = _num(state.get("curiosity"), 0.0, 0, 1)
+    tv = _num(state.get("token_velocity"), 0.0, 0, 200)
+    f["turbulence"] = min(1.0, f["turbulence"] * 0.5 + (1 - coh) * 0.6)
+    p["step"] = min(0.03, p["step"] * (0.7 + 0.6 * energy + min(tv, 80) / 160))
+    p["count"] = int(min(6000, p["count"] * (0.7 + 0.6 * energy)))
+    p["alpha"] = min(1.0, p["alpha"] * (0.8 + 0.4 * energy))
+    spec["glow"] = min(1.0, spec["glow"] * 0.6 + 0.4 * energy + 0.2 * cur)
+    if state.get("alarm"):
+        spec["palette"] = spec["palette"][:-1] + ["#e2603f"]
+    return spec
