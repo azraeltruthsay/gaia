@@ -5,7 +5,7 @@ import io
 import os
 
 import pytest
-from PIL import Image
+Image = pytest.importorskip("PIL.Image")  # the candidate gaia-core image has no Pillow yet
 
 from gaia_core.utils import tool_images as ti
 from gaia_common.utils.tool_call_parser import tool_answer_messages
