@@ -7942,7 +7942,7 @@
      "code": [
       "(required)"
      ],
-     "compose": "expandable_segments:True,max_split_size_mb:256",
+     "compose": "expandable_segments:True",
      "where": [
       "gaia-study/gaia_study/adaptive_subprocess.py",
       "gaia-study/gaia_study/qlora_trainer.py",
