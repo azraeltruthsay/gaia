@@ -2864,7 +2864,9 @@ async def process_packet(packet_data: Dict[str, Any]):
                 _after_turn["second_mind"] = (
                     _agent_core, user_input or "", full_response,
                     "\n".join(x for x in (_self_facts_for_observer(history, full_response), _sources) if x),
-                    session_id, bool(_tool_texts_for_observer), bool(_sources))
+                    # av4l: ran_tool is a call that worked; a failed one backs
+                    # no tool result she writes out
+                    session_id, bool(_tool_evidence), bool(_sources))
 
             # 29yq / bz6f: a native tool call detected mid-stream BREAKS out of
             # the loop consuming run_turn()'s generator to run the tool and
@@ -2966,8 +2968,8 @@ async def process_packet(packet_data: Dict[str, Any]):
                     _claim = _ac.check(full_response, _ol.session_tools(session_id), since=_turn_t0)
                     if _claim:
                         _fix = _ac.correction(_claim)
-                        logger.info("session=%s: reply claims %s with no write behind it; corrected",
-                                    session_id, _claim["claims"][:3])
+                        logger.info("session=%s: reply claims %s with %s behind it; corrected",
+                                    session_id, _claim["claims"][:3], _ac.unbacked_by(_claim))
                         _ol.record("unbacked_claim", session_id,
                                    _ol.current_packet(session_id) or getattr(packet.header, "packet_id", ""),
                                    claims=_claim["claims"][:5], failed=_claim["failed"],

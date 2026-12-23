@@ -3909,8 +3909,12 @@ class AgentCore:
         else:
             return None
         self.logger.info("Told facts: %s -> %s", label, "ok" if ok else "failed")
+        # av4l: the call is this turn's, for the claim check; a failed one is
+        # put to her as a failure, not as what it "returned"
+        _tool, _, _action = label.partition("(")
+        outcome_ledger.note_call(session_id, _tool, _action.rstrip(")"), ok)
         events = self.generate_continuation(
-            messages=tool_answer_messages(user_input, label, text), session_id=session_id,
+            messages=tool_answer_messages(user_input, label, text, failed=not ok), session_id=session_id,
             max_tokens=120, temperature=0.5)
         if not ok:
             events = honest_about_failure(events, label)

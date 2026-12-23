@@ -202,3 +202,87 @@ def test_av4l_ledger_inner_failure_does_not_back(monkeypatch):
     t0 = time.time() - 1
     r = AC.check("I've looked through the recent history.", OL.session_tools("s-av4l"), since=t0)
     assert r and r["checked"]
+
+
+# --- av4l follow-ups: second mind, routed path, log wording -----------------
+
+def test_av4l_log_names_what_was_missing():
+    checked = AC.check("I checked the turn list.", [_call("introspect", "trace", ok=False)],
+                       since=time.time() - 5)
+    assert AC.unbacked_by(checked) == "no lookup that worked"
+    assert AC.unbacked_by(AC.check("Noted: the kettle is blue.", [])) == "no write"
+    assert AC.unbacked_by(AC.check("Noted: the kettle is blue.",
+                                   [_call("knowledge", "add", ok=False)])) == "no write that worked"
+
+
+def test_av4l_second_mind_ran_tool_is_a_call_that_worked():
+    # main.py hands the second mind the calls that worked (_tool_evidence),
+    # not every call's text: a failed call backs no tool result she writes out
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "gaia_core" / "main.py").read_text()
+    assert "session_id, bool(_tool_evidence), bool(_sources))" in src
+    assert "session_id, bool(_tool_texts_for_observer), bool(_sources))" not in src
+    assert "with no write behind it" not in src
+
+
+def test_av4l_second_mind_fake_result_after_a_failed_call():
+    from gaia_core.cognition import second_mind as sm
+    fake = sm.check("Look at the trace", "<tool_result>{\"turns\": 3}</tool_result> Three turns.",
+                    "", lambda p: "")
+    assert fake["verdict"] == "fake_tool_result"
+    # every call failed -> ran_tool False -> the follow-up is said
+    assert sm.is_necessary("Look at the trace", fake, ran_tool=False, had_source=True)
+    said = sm._plain_followup(fake)
+    assert "no tool ran" not in said and "no tool call returned it" in said
+
+
+def _routed_packet(value):
+    from gaia_common.protocols.cognition_packet import CognitionPacket, Content, DataField, Intent
+    return CognitionPacket(
+        content=Content(original_prompt="What did the trace show?", data_fields=[DataField(
+            key="tool_result", type="tool_execution_result", source="mcp_client", value=value)]),
+        intent=Intent(user_intent="question"))
+
+
+def test_av4l_routed_failure_is_framed_as_failed():
+    from gaia_core.utils import prompt_builder
+    msgs = prompt_builder.build_from_packet(_routed_packet(
+        {"tool": "introspect", "params": {"action": "trace"}, "success": False, "output": None,
+         "error": "Unknown action 'trace' for domain 'introspect'."}))
+    user = msgs[1]["content"]
+    assert user.startswith("introspect(trace) FAILED")
+    assert "returned" not in user and "Unknown action 'trace'" in user
+
+
+def test_av4l_routed_inner_ok_false_is_framed_as_failed():
+    from gaia_core.utils import prompt_builder
+    msgs = prompt_builder.build_from_packet(_routed_packet(
+        {"tool": "worldbuild", "params": {"action": "search"}, "success": True,
+         "output": {"ok": False, "error": "no entry named Bramblewick"}}))
+    assert "worldbuild(search) FAILED" in msgs[1]["content"]
+
+
+def test_av4l_routed_success_still_returned():
+    from gaia_core.utils import prompt_builder
+    msgs = prompt_builder.build_from_packet(_routed_packet(
+        {"tool": "introspect", "params": {"action": "turns"}, "success": True,
+         "output": {"ok": True, "turns": ["asked about the kettle"]}}))
+    assert msgs[1]["content"].startswith("introspect(turns) returned the following.")
+
+
+def test_av4l_campaign_lookup_inner_failure_is_not_ok(monkeypatch):
+    from types import SimpleNamespace
+    from gaia_core.cognition.turn import tool_routing
+    from gaia_core.cognition import campaign_scope as cs
+    monkeypatch.setattr(cs, "campaign_entries_in", lambda t: ["Bramblewick"])
+    monkeypatch.setattr(cs, "asks_for_change", lambda t: False)
+    monkeypatch.setattr(tool_routing.mcp_client, "call_jsonrpc", lambda m, p: {
+        "ok": True, "response": {"result": {"ok": False, "error": "campaign not loaded"}}})
+    monkeypatch.setenv("OUTCOME_LEDGER_ENABLED", "0")
+    pkt = SimpleNamespace(content=SimpleNamespace(data_fields=[]), header=SimpleNamespace(packet_id="p-av4l"))
+    t0 = time.time() - 1
+    tool_routing.campaign_lookup(pkt, "Who is Bramblewick?", "s-av4l-camp")
+    v = pkt.content.data_fields[0].value
+    assert v["success"] is False and v["error"] == "campaign not loaded"
+    r = AC.check("I checked the campaign notes.", OL.session_tools("s-av4l-camp"), since=t0)
+    assert r and r["checked"] and r["failed"] == ["worldbuild(search)"]

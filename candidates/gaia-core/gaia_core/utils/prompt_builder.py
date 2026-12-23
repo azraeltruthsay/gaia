@@ -1448,6 +1448,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # Tool execution results (web_search, web_fetch, etc.)
     tool_result_content = ""
     _routed_answer = None  # (label, text) when routing's tool already answered
+    _routed_failed = False  # av4l: that call failed; said so, not "returned the following"
     try:
         for df in getattr(packet.content, 'data_fields', []) or []:
             if getattr(df, 'key', '') == 'tool_result':
@@ -1490,7 +1491,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                         _action = (tr.get('params') or {}).get('action')
                         _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
                                           else tool_name,
-                                          f"It failed: {_err_str[:300]}\nNothing came back from it.")
+                                          _err_str[:300])
+                        _routed_failed = True
                         break
                     tool_result_content = (
                         f"Tool call to '{tool_name}' failed: {_err_str}\n"
@@ -1526,6 +1528,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                         _text = _empty_lookup_text(packet) or _text
                     _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
                                       else tool_name, _text)
+                    # av4l: a result that says {"ok": false} is a failure too
+                    _routed_failed = isinstance(output, dict) and output.get('ok') is False
                 break
     except Exception:
         logger.debug("Could not extract tool_result from packet.content.data_fields")
@@ -1565,7 +1569,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     if _routed_answer:
         logger.info("PromptBuilder: answering from routed %s result (tool-answer shape)", _routed_answer[0])
         return tool_answer_messages(
-            getattr(packet.content, 'original_prompt', '') or '', *_routed_answer)
+            getattr(packet.content, 'original_prompt', '') or '', *_routed_answer, failed=_routed_failed)
 
     system_content_parts = []
     if _inner_voice:
