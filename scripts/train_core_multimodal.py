@@ -179,11 +179,44 @@ def format_vision_prompt(instruction: str, output: str, img_placeholder: str) ->
     )
 
 
-def format_audio_prompt(instruction: str, output: str, audio_placeholder: str) -> str:
+# Per-row "format" (idr0.7.2). Rows without the field keep the house format.
+# "stock_audio_after": Gemma 4's own chat template (chat_template.jinja) with
+# enable_thinking off, the user turn's text first and the audio right after it
+# (no separator; the template trims the text part), and the model turn opened
+# with an empty thought channel. Byte-for-byte what llama-server rendered when
+# the answers were sampled (core_ear_v1 manifest, server_props).
+STOCK_AUDIO_AFTER = "stock_audio_after"
+ROW_FORMATS = (STOCK_AUDIO_AFTER,)
+STOCK_ASSISTANT_OPEN = "<|turn>model\n<|channel>thought\n<channel|>"
+
+
+def _check_row_format(fmt):
+    if fmt is not None and fmt not in ROW_FORMATS:
+        raise ValueError(f"unknown row format {fmt!r} (known: {', '.join(ROW_FORMATS)})")
+    if fmt is not None and CHAT_TEMPLATE != "gemma4":
+        raise ValueError(f"row format {fmt!r} needs the gemma4 chat template, not {CHAT_TEMPLATE}")
+
+
+def format_stock_audio_after(instruction: str, output: str, audio_placeholder: str) -> str:
+    """Gemma 4 stock turn, text then audio, empty thought channel (<bos> is
+    added by _media_text like every media sample)."""
+    return (
+        f"<|turn>user\n{instruction.strip()}{audio_placeholder}<turn|>\n"
+        f"{STOCK_ASSISTANT_OPEN}{output}<turn|>"
+    )
+
+
+def format_audio_prompt(instruction: str, output: str, audio_placeholder: str,
+                        fmt: str | None = None) -> str:
     """Format an audio+text training pair. Audio placeholder is inlined at
     the start of the user turn; the processor expands it into the audio
     soft tokens automatically (audio_seq_length=750 by default for Gemma 4).
+    With fmt="stock_audio_after", Gemma 4's stock turn with the audio after
+    the text instead (format_stock_audio_after).
     """
+    _check_row_format(fmt)
+    if fmt == STOCK_AUDIO_AFTER:
+        return format_stock_audio_after(instruction, output, audio_placeholder)
     if CHAT_TEMPLATE == "chatml":
         return (
             f"<|im_start|>user\n{audio_placeholder}\n{instruction}<|im_end|>\n"
@@ -208,6 +241,35 @@ def _assistant_marker_string() -> str:
     return _gemma_assistant_open() if HOUSE_NO_THINK else "<|turn>assistant<turn|>"
 
 
+def _assistant_marker_strings() -> list:
+    """Every answer-start marker a sample may carry: the house marker first,
+    then (Gemma 4) the stock one. Each sample is masked up to whichever of
+    them occurs last in it, so house and stock rows mix freely in a run."""
+    markers = [_assistant_marker_string()]
+    if CHAT_TEMPLATE != "chatml":
+        markers.append(STOCK_ASSISTANT_OPEN)
+    return markers
+
+
+def _marker_id_lists(tokenizer) -> list:
+    return [list(tokenizer(m, add_special_tokens=False)["input_ids"])
+            for m in _assistant_marker_strings()]
+
+
+def _answer_start(seq, marker_ids):
+    """(index just past the last answer-start marker in ``seq``, index of the
+    marker that matched), or (None, None). ``marker_ids`` is one id list or a
+    list of them; with several, the latest occurrence wins."""
+    if marker_ids and isinstance(marker_ids[0], int):
+        marker_ids = [marker_ids]
+    best, which = None, None
+    for i, m in enumerate(marker_ids):
+        end = _last_subseq_end(seq, m)
+        if end is not None and (best is None or end > best):
+            best, which = end, i
+    return best, which
+
+
 def _last_subseq_end(haystack, needle):
     """Index just past the LAST occurrence of ``needle`` in ``haystack``
     (both lists of int ids), or None if absent."""
@@ -225,9 +287,40 @@ def _has_scorable_answer(input_ids, marker_ids) -> bool:
     follows it. Samples that fail this (answer truncated past max_length, or
     marker absent) would mask to all -100 → CrossEntropyLoss over zero tokens
     → NaN. The dataset builder skips them rather than feed NaN into the loss."""
-    seq = input_ids.tolist()
-    end = _last_subseq_end(seq, marker_ids)
+    seq = input_ids.tolist() if hasattr(input_ids, "tolist") else list(input_ids)
+    end, _ = _answer_start(seq, marker_ids)
     return end is not None and end < len(seq)
+
+
+def _load_excluded_ids(manifest_path: str | None) -> set:
+    """Held-out ids from a curriculum manifest's "heldout_ids" (every list in
+    it), to keep out of training (--exclude-ids-from)."""
+    if not manifest_path:
+        return set()
+    with open(manifest_path) as f:
+        held = json.load(f).get("heldout_ids") or {}
+    out = set()
+    for v in held.values():
+        if isinstance(v, list):
+            out.update(str(x) for x in v)
+    return out
+
+
+def _is_excluded(d: dict, excluded: set) -> bool:
+    """A row is held out when its id (or its media file's stem) is a held-out
+    id, also with a source prefix such as 'libri_<id>'."""
+    if not excluded:
+        return False
+    keys = [str(d.get("id", ""))]
+    for k in ("audio", "image"):
+        if d.get(k):
+            keys.append(Path(str(d[k])).stem)
+    for key in keys:
+        if not key:
+            continue
+        if key in excluded or key.split("_", 1)[-1] in excluded:
+            return True
+    return False
 
 
 # ── Dataset building ───────────────────────────────────────────────────────
@@ -306,8 +399,12 @@ def _media_text(processor, text: str) -> str:
 
 def build_dataset(text_path: str | None, vision_path: str | None,
                   images_root: str, processor,
-                  audio_path: str | None = None, audios_root: str | None = None):
+                  audio_path: str | None = None, audios_root: str | None = None,
+                  limit: int | None = None, excluded: set | None = None):
     """Build a unified dataset of text-only, vision, and audio samples.
+
+    ``limit``: at most this many samples per modality (--dry-render).
+    ``excluded``: held-out ids whose rows are skipped (--exclude-ids-from).
 
     Samples carry the processor-tokenized `input_ids` plus modality
     tensors (`pixel_values` for vision, `input_features` for audio).
@@ -325,9 +422,11 @@ def build_dataset(text_path: str | None, vision_path: str | None,
     # (so nothing is left to score) are skipped — feeding an all-masked sample
     # to CrossEntropyLoss yields NaN. Mostly long multi-turn text; vision/audio
     # are short enough that this rarely fires.
-    marker_ids = list(processor.tokenizer(
-        _assistant_marker_string(), add_special_tokens=False)["input_ids"])
+    # Each sample is scored from whichever marker (house or stock) it carries.
+    marker_ids = _marker_id_lists(processor.tokenizer)
     skipped = {"text": 0, "vision": 0, "audio": 0}
+    excluded = excluded or set()
+    held_out = {"text": 0, "vision": 0, "audio": 0}
 
     # Text-only
     text_count = 0
@@ -337,7 +436,14 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                 line = line.strip()
                 if not line:
                     continue
+                if limit is not None and text_count >= limit:
+                    break
                 d = json.loads(line)
+                if _is_excluded(d, excluded):
+                    held_out["text"] += 1
+                    continue
+                if d.get("format"):
+                    raise ValueError(f"text row format {d['format']!r}: only audio rows take a format")
                 text = (format_messages(d["messages"]) if "messages" in d
                         else format_text_pair(d["instruction"], d["output"]))
                 tok = processor.tokenizer(
@@ -365,7 +471,14 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                 line = line.strip()
                 if not line:
                     continue
+                if limit is not None and vision_count >= limit:
+                    break
                 d = json.loads(line)
+                if _is_excluded(d, excluded):
+                    held_out["vision"] += 1
+                    continue
+                if d.get("format"):
+                    raise ValueError(f"vision row format {d['format']!r}: only audio rows take a format")
                 image_rel = d["image"]
                 image_path = os.path.join(images_root, image_rel)
                 if not os.path.exists(image_path):
@@ -425,7 +538,12 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                 line = line.strip()
                 if not line:
                     continue
+                if limit is not None and audio_count >= limit:
+                    break
                 d = json.loads(line)
+                if _is_excluded(d, excluded):
+                    held_out["audio"] += 1
+                    continue
                 audio_rel = d["audio"]
                 audio_full = os.path.join(audios_root or "", audio_rel)
                 if not os.path.exists(audio_full):
@@ -438,7 +556,8 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                     log.warning("Audio load failed for %s: %s", audio_full, e)
                     continue
 
-                text = _media_text(processor, format_audio_prompt(d["instruction"], d["output"], audio_tok))
+                text = _media_text(processor, format_audio_prompt(
+                    d["instruction"], d["output"], audio_tok, d.get("format")))
                 # NOTE: do NOT pass truncation=True. Gemma4Processor with
                 # truncation enabled clips input_features way below the real
                 # frame count even when input_ids is well under max_length
@@ -461,6 +580,7 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                     "is_vision": False,
                     "is_audio": True,
                     "category": "audio",
+                    "format": d.get("format") or "house",
                 }
                 if "input_features" in processed:
                     inf = processed["input_features"]
@@ -473,6 +593,9 @@ def build_dataset(text_path: str | None, vision_path: str | None,
                 samples.append(sample)
                 audio_count += 1
     log.info("Audio samples: %d", audio_count)
+    if any(held_out.values()):
+        log.info("Held out (--exclude-ids-from): text=%d vision=%d audio=%d",
+                 held_out["text"], held_out["vision"], held_out["audio"])
     if any(skipped.values()):
         log.warning(
             "Skipped %d samples with no scorable answer (truncated past "
@@ -563,8 +686,10 @@ class MultimodalCollator:
         # matches cleanly as a subsequence of the processed input_ids.
         # (build_dataset already skips samples whose answer is truncated
         # away, so a missing marker here should be rare.)
-        self._assistant_ids = list(tok(
-            _assistant_marker_string(), add_special_tokens=False)["input_ids"])
+        # Per sample: the house marker or Gemma 4's stock one
+        # (<|turn>model\n<|channel>thought\n<channel|>), whichever is last.
+        self._marker_ids = _marker_id_lists(tok)
+        self._assistant_ids = self._marker_ids[0]  # the house marker
         # Defensive fallback: image/audio placeholder token ids, masked
         # wherever they appear (they always precede the marker, so the
         # prompt mask already covers them — this is belt-and-suspenders).
@@ -599,7 +724,7 @@ class MultimodalCollator:
             #    turn), so only the assistant's answer is scored.
             real_len = int(mask.sum().item())
             real_ids = ids[:real_len].tolist()
-            answer_start = _last_subseq_end(real_ids, self._assistant_ids)
+            answer_start, which = _answer_start(real_ids, self._marker_ids)
             if answer_start is None:
                 # Marker absent (e.g. answer truncated past max_length) —
                 # score nothing rather than train on prompt/image tokens.
@@ -609,12 +734,13 @@ class MultimodalCollator:
                         "MultimodalCollator: assistant marker %s not found in a "
                         "sample (likely truncation); masking it entirely. If this "
                         "is frequent, check chat template / MAX_SEQ_LENGTH.",
-                        self._assistant_ids,
+                        self._marker_ids,
                     )
                     self._missing_marker_warned = True
             else:
                 blk = self._think_block_ids
-                if HOUSE_NO_THINK_MIX is not None and real_ids[answer_start:answer_start + len(blk)] == blk:
+                if (HOUSE_NO_THINK_MIX is not None and which == 0
+                        and real_ids[answer_start:answer_start + len(blk)] == blk):
                     answer_start += len(blk)
                 labels[:answer_start] = -100
             # 2) Mask padding positions.
@@ -935,6 +1061,83 @@ def save_with_tower_graft(merged_model, base_model_path: str, out_dir: Path,
 
 
 # ── Main training ──────────────────────────────────────────────────────────
+def _load_processor(model_path: str, text_only: bool):
+    """The model dir's processor, or for a text-only run its tokenizer behind
+    a minimal stand-in (AutoProcessor on merged Gemma 4 dirs wants torchvision)."""
+    from transformers import AutoProcessor
+    try:
+        return AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
+    except Exception as _proc_exc:
+        if not text_only:
+            raise
+        from transformers import AutoTokenizer
+        log.warning("AutoProcessor failed (%s); text-only run -> AutoTokenizer fallback",
+                    str(_proc_exc).strip()[:120] or type(_proc_exc).__name__)
+
+        class _TextOnlyProcessor:
+            """Minimal stand-in exposing only what the text path touches:
+            .tokenizer, null image/audio tokens, and save_pretrained."""
+            def __init__(self, tokenizer):
+                self.tokenizer = tokenizer
+                self.image_token = None
+                self.audio_token = None
+                self.image_token_id = None
+                self.audio_token_id = None
+
+            def save_pretrained(self, path):
+                self.tokenizer.save_pretrained(path)
+
+        return _TextOnlyProcessor(AutoTokenizer.from_pretrained(model_path, trust_remote_code=True))
+
+
+def _squash_runs(text: str) -> str:
+    """Collapse long runs of one special token (media soft tokens) for display."""
+    return re.sub(r"((<[^<>\s]{1,24}>))(?:\1){3,}",
+                  lambda m: f"{m.group(1)}x{len(m.group(0)) // len(m.group(1))}", text)
+
+
+def render_sample_boundary(tokenizer, input_ids, labels) -> dict:
+    """The masked prompt and the scored answer of one collated sample, as text."""
+    ids = [int(x) for x in input_ids]
+    lab = [int(x) for x in labels]
+    scored = [i for i, v in enumerate(lab) if v != -100]
+    start = scored[0] if scored else len(ids)
+    contiguous = bool(scored) and scored == list(range(start, scored[-1] + 1))
+    return {
+        "n_tokens": len(ids),
+        "n_scored": len(scored),
+        "contiguous": contiguous,
+        "masked": tokenizer.decode(ids[:start], skip_special_tokens=False),
+        "scored": tokenizer.decode([ids[i] for i in scored], skip_special_tokens=False),
+    }
+
+
+def dry_render(n: int, model_path: str, text_path, vision_path, images_root,
+               audio_path, audios_root, excluded) -> int:
+    """--dry-render N: tokenise N samples of each kind with the processor only
+    (no weights, no GPU) and print the masked/scored boundary of each."""
+    processor = _load_processor(model_path, text_only=not vision_path and not audio_path)
+    tok = processor.tokenizer
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    _always_bos(tok)
+    print(f"dry-render: template={CHAT_TEMPLATE} house_no_think={HOUSE_NO_THINK} "
+          f"mix={HOUSE_NO_THINK_MIX} max_seq={MAX_SEQ_LENGTH}")
+    print("markers:", [(m, ids) for m, ids in zip(_assistant_marker_strings(), _marker_id_lists(tok))])
+    ds = build_dataset(text_path, vision_path, images_root, processor,
+                       audio_path=audio_path, audios_root=audios_root,
+                       limit=n, excluded=excluded)
+    collator = MultimodalCollator(processor, tok.pad_token_id)
+    for i, s in enumerate(ds.data):
+        kind = "audio" if s.get("is_audio") else "vision" if s.get("is_vision") else "text"
+        batch = collator([ds[i]])
+        r = render_sample_boundary(tok, batch["input_ids"][0], batch["labels"][0])
+        print(f"\n===== sample {i} kind={kind} format={s.get('format', 'house')} "
+              f"tokens={r['n_tokens']} scored={r['n_scored']} contiguous={r['contiguous']}")
+        print(_squash_runs(r["masked"]) + "\u27e6SCORED\u27e7" + r["scored"] + "\u27e6END\u27e7")
+    return 0
+
+
 def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(message)s")
@@ -972,6 +1175,18 @@ def main():
                         help="Override audio curriculum dir name under "
                              "knowledge/curricula/ (e.g. 'core-multimodal-v6audio'). "
                              "Loads audio_pairs.jsonl + audio/ from that dir.")
+    parser.add_argument("--audio-curriculum-path", default=None,
+                        help="An audio_pairs.jsonl by path, for a curriculum outside the repo "
+                             "(e.g. /knowledge/curricula/core_ear_v1/audio_pairs.jsonl in gaia-study). "
+                             "Relative audio paths resolve against its directory. Overrides "
+                             "--audio-curriculum-name.")
+    parser.add_argument("--exclude-ids-from", default=None,
+                        help="A curriculum manifest.json: rows whose id (or media file stem) is in "
+                             "its heldout_ids are never trained.")
+    parser.add_argument("--dry-render", type=int, default=None, metavar="N",
+                        help="Load only the processor/tokenizer, render N samples of each kind "
+                             "(text, vision, audio), print each with the masked/scored boundary "
+                             "and exit. No model weights, no GPU, no run record.")
     parser.add_argument("--no-vision", action="store_true",
                         help="Skip vision samples (audio-only or text-only training).")
     parser.add_argument("--lora-r", type=int, default=None,
@@ -1071,7 +1286,14 @@ def main():
     # Audio curriculum — independent of vision so we can train audio-only.
     audio_curriculum = None
     audio_root = None
-    if args.audio_curriculum_name and not args.no_audio:
+    if args.audio_curriculum_path and not args.no_audio:
+        audio_curriculum = args.audio_curriculum_path
+        audio_root = str(Path(args.audio_curriculum_path).parent)
+        if not args.curriculum_name and not args.version_tag:
+            derived = Path(audio_root).name
+            ADAPTER_DIR = f"{_BASE}/lora_adapters/gemma4_e4b_core_multimodal_{derived}"
+            MERGED_DIR = f"{_BASE}/Gemma4-E4B-GAIA-Core-Multimodal-{derived.upper()}"
+    elif args.audio_curriculum_name and not args.no_audio:
         adir = f"{_PROJ}/knowledge/curricula/{args.audio_curriculum_name}"
         audio_curriculum = f"{adir}/audio_pairs.jsonl"
         audio_root = adir
@@ -1096,6 +1318,17 @@ def main():
         CHAT_TEMPLATE = args.chat_template
         log.info("Chat template (explicit): %s", CHAT_TEMPLATE)
 
+    excluded_ids = _load_excluded_ids(args.exclude_ids_from)
+    if args.exclude_ids_from:
+        log.info("Held-out ids from %s: %d", args.exclude_ids_from, len(excluded_ids))
+
+    if args.dry_render is not None:
+        return dry_render(
+            args.dry_render, BASE_MODEL,
+            None if args.no_text else TEXT_CURRICULUM,
+            None if args.no_vision else VISION_CURRICULUM, VISION_IMAGES_ROOT,
+            audio_curriculum, audio_root, excluded_ids)
+
     # RunRecorder: structured run record at /shared/training_runs/<run_id>/
     # GAIA_Project-n0e Phase 1: shared module gaia_common.utils.run_recorder
     # owns the on-disk schema (config.json, curriculum.jsonl, metrics.jsonl,
@@ -1117,6 +1350,10 @@ def main():
         "text_curriculum": TEXT_CURRICULUM,
         "vision_curriculum": VISION_CURRICULUM if not args.no_vision else None,
         "audio_curriculum_name": args.audio_curriculum_name,
+        "audio_curriculum_path": args.audio_curriculum_path,
+        "exclude_ids_from": args.exclude_ids_from,
+        "house_no_think": HOUSE_NO_THINK,
+        "house_no_think_mix": HOUSE_NO_THINK_MIX,
         "target_modules_regex": args.target_modules_regex,
         "lora_r": LORA_R,
         "lora_alpha": LORA_ALPHA,
@@ -1163,35 +1400,10 @@ def main():
     # 1. Processor (Gemma4Processor / Qwen3VLProcessor / etc — auto-routed
     # from config.json's processor_class)
     log.info("Loading processor for %s...", BASE_MODEL)
-    from transformers import AutoProcessor
-    try:
-        processor = AutoProcessor.from_pretrained(BASE_MODEL, trust_remote_code=True)
-    except Exception as _proc_exc:
-        # Text-only runs (--no-vision --no-audio) only need the tokenizer.
-        # Merged Gemma 4 dirs make AutoProcessor pull a video processor that
-        # requires torchvision (absent in gaia-study); fall back to a tokenizer
-        # shim so identity/text refinement doesn't need the vision stack.
-        if args.no_vision and args.no_audio:
-            from transformers import AutoTokenizer
-            log.warning("AutoProcessor failed (%s); text-only run -> AutoTokenizer fallback",
-                        str(_proc_exc).strip()[:120] or type(_proc_exc).__name__)
-
-            class _TextOnlyProcessor:
-                """Minimal stand-in exposing only what the text path touches:
-                .tokenizer, null image/audio tokens, and save_pretrained."""
-                def __init__(self, tokenizer):
-                    self.tokenizer = tokenizer
-                    self.image_token = None
-                    self.audio_token = None
-                    self.image_token_id = None
-                    self.audio_token_id = None
-                def save_pretrained(self, path):
-                    self.tokenizer.save_pretrained(path)
-
-            _tok = AutoTokenizer.from_pretrained(BASE_MODEL, trust_remote_code=True)
-            processor = _TextOnlyProcessor(_tok)
-        else:
-            raise
+    # Text-only runs (--no-vision --no-audio) only need the tokenizer: merged
+    # Gemma 4 dirs make AutoProcessor pull a video processor that requires
+    # torchvision (absent in gaia-study), so _load_processor falls back.
+    processor = _load_processor(BASE_MODEL, text_only=bool(args.no_vision and args.no_audio))
     log.info("Processor: %s", type(processor).__name__)
     if processor.tokenizer.pad_token is None:
         processor.tokenizer.pad_token = processor.tokenizer.eos_token
@@ -1206,6 +1418,7 @@ def main():
     dataset = build_dataset(
         text_curr, vision_curr, VISION_IMAGES_ROOT, processor,
         audio_path=audio_curriculum, audios_root=audio_root,
+        excluded=excluded_ids,
     )
     if len(dataset) == 0:
         log.error("No training samples — add curriculum files and retry")
