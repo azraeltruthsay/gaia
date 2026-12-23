@@ -2504,11 +2504,18 @@ class AgentCore:
             from gaia_core.cognition import finding_grounding as _fg
             from gaia_core.cognition.pre_send_check import source_answers
             _gen = _fg._core_generate(self.model_pool)
-            if _gen is not None and not source_answers(user_input, grounding_text, _gen):
+            # ufm6: with no checker (Core off the GPU, her resting gear) the
+            # regeneration ran unchecked, reopening the 59300 °C case. No
+            # check, no regeneration: her own reply stays.
+            if _gen is None:
+                self.logger.info("Epistemic grounding: no checker on this gear; her reply kept")
+                return initial_response
+            if not source_answers(user_input, grounding_text, _gen):
                 self.logger.info("Epistemic grounding: the results don't answer it; her reply kept")
                 return initial_response
         except Exception:
             self.logger.debug("Epistemic grounding: answer check failed", exc_info=True)
+            return initial_response
 
         # Step 2: Regenerate with grounded context
         try:
