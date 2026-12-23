@@ -180,6 +180,24 @@ def talk_by_reading(packet) -> Optional[bool]:
     return all(a == "talk" for a in acts) and float(conf) >= TALK_FLOOR
 
 
+def _recall_full_prompt_reason(packet, tool_name: str, action, output, text: str) -> str:
+    """Why a routed recall-type result goes to the full prompt instead of the
+    tool-answer shape, or "" (nyaj, see gaia_core.cognition.session_held)."""
+    try:
+        from gaia_core.cognition import session_held as sh
+        if not sh.enabled() or not sh.is_recall(tool_name, action):
+            return ""
+        question = getattr(packet.content, 'original_prompt', '') or ''
+        snippets = getattr(getattr(packet, "context", None), "relevant_history_snippet", None) or []
+        if sh.held_in_session(question, snippets):
+            return "asked about something said in this conversation"
+        if not text.startswith("(no results)") and sh.recall_unrelated(question, output):
+            return "found nothing about the question"
+    except Exception:
+        logger.debug("session-held recall check failed", exc_info=True)
+    return ""
+
+
 def _empty_lookup_text(packet) -> str:
     """A routed search that came back empty, when the knowledge router found
     results for the same question this turn: those, as what she looked up.
@@ -1528,6 +1546,14 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     _text = tool_result_text(output, question=getattr(packet.content, 'original_prompt', '') or '')
                     if _text.startswith("(no results)"):
                         _text = _empty_lookup_text(packet) or _text
+                    # nyaj: a memory recall for something said in this
+                    # conversation, or one that found nothing about the
+                    # question, is answered from the full prompt (which carries
+                    # the conversation), not the recall's bare result.
+                    _why = _recall_full_prompt_reason(packet, tool_name, _action, output, _text)
+                    if _why:
+                        logger.info("PromptBuilder: routed %s %s; full prompt (nyaj)", tool_name, _why)
+                        break
                     _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
                                       else tool_name, _text)
                     # av4l: a result that says {"ok": false} is a failure too
