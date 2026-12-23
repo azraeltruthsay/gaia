@@ -116,7 +116,7 @@ def initial(agent, packet, plan, user_input: str, session_id: str, source, metad
         pid = getattr(packet.header.persona, 'identity_id', None)
         fields = [(getattr(df, 'key', None), getattr(df, 'value', None))
                   for df in getattr(packet.content, 'data_fields', [])]
-        logger.warning("AgentCore: packet persona.identity_id=%s, content.data_fields=%s", pid, fields)
+        logger.debug("AgentCore: packet persona.identity_id=%s, content.data_fields=%s", pid, fields)
     except Exception:
         logger.exception("AgentCore: failed to log packet identity/data_fields")
     # KV prefix: the engine's prefix cache holds the static foundation, so the
@@ -127,7 +127,7 @@ def initial(agent, packet, plan, user_input: str, session_id: str, source, metad
     messages = build(packet, task_instruction_key="recitation" if reciting else "initial_planning",
                      kv_prefix_active=kv_prefix_active)
     _dump(messages)
-    logger.warning("AgentCore: entering planning call with model=%s", selected_model_name)
+    logger.debug("AgentCore: entering planning call with model=%s", selected_model_name)
     try:
         # Release any earlier acquisition so forward_to_model manages the lifecycle.
         try:
@@ -147,7 +147,7 @@ def initial(agent, packet, plan, user_input: str, session_id: str, source, metad
                                           f"Logged for self-diagnosis.")}
         yield {"type": "flush"}
         return None
-    logger.warning("AgentCore: planning call returned type=%s", type(res))
+    logger.debug("AgentCore: planning call returned type=%s", type(res))
     ts_write({"type": "planning_raw_response", "response": str(res)}, session_id, source=source,
              destination_context=metadata)
     try:

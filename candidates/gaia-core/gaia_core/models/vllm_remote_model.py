@@ -880,12 +880,12 @@ class VLLMRemoteModel:
 
     def _post(self, path: str, payload: dict, _allow_clamp_retry: bool = True) -> dict:
         url = f"{self.endpoint}{path}"
-        import json as _json
-        _payload_bytes = len(_json.dumps(payload))
-        _n_msgs = len(payload.get("messages", []))
-        logger.warning("vLLM POST %s model=%s payload=%dB msgs=%d max_tokens=%s",
-                       url, payload.get("model", "?"), _payload_bytes, _n_msgs,
-                       payload.get("max_tokens", "?"))
+        # u4az: a per-request trace line; DEBUG, so it stays out of her log digest.
+        if logger.isEnabledFor(logging.DEBUG):
+            import json as _json
+            logger.debug("vLLM POST %s model=%s payload=%dB msgs=%d max_tokens=%s",
+                         url, payload.get("model", "?"), len(_json.dumps(payload)),
+                         len(payload.get("messages", [])), payload.get("max_tokens", "?"))
         last_exc: Optional[Exception] = None
 
         for attempt in range(1, self._MAX_RETRIES + 1):
