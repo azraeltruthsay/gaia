@@ -2,7 +2,7 @@
 # Embeds CUDA-enabled llama-server for GPU-accelerated Core/Operator inference
 # Both production and candidate gaia-core are GPU-capable; CPU GGUF is a runtime gear, not a build variant
 
-ARG LLAMA_CPP_TAG=b8250
+ARG LLAMA_CPP_TAG=b8770
 ARG CUDA_VERSION=12.8.1
 
 # ── Build llama-server (CUDA) ────────────────────────────────────────────────
@@ -74,7 +74,16 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 # 7lih: was unpinned, silently resolving 5.3.0 (too old for gemma4 model_type
 # support -- KeyError: 'gemma4' at load) while production's Dockerfile and
 # gaia-engine's own pyproject.toml both require >=5.5.0 for Gemma 4.
-RUN pip install --no-cache-dir "transformers>=5.5.0" accelerate
+RUN pip install --no-cache-dir "transformers>=5.5.0" accelerate bitsandbytes peft
+
+# Multimodal prereqs, as in production's Dockerfile (1n06: the candidate image
+# had none of them, so tests/test_tool_images.py could not import PIL).
+# Gemma4Processor needs PIL (images) + torchvision (Gemma4VideoProcessor) +
+# librosa (Gemma4AudioFeatureExtractor); without them AutoProcessor fails,
+# has_vision falls to False and the vision + audio towers are detached.
+# Pillow pinned to production's version (13.0.0, 2026-12-23).
+RUN pip install --no-cache-dir "pillow==13.0.0" librosa
+RUN pip install --no-cache-dir torchvision --index-url https://download.pytorch.org/whl/cu128
 
 # flash-linear-attention for Qwen3.5 hybrid attention (DeltaNet fast path)
 # causal-conv1d is optional — FLA works without it via torch fallback
