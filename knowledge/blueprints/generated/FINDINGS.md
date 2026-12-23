@@ -41,6 +41,7 @@ None.
 - gaia-orchestrator `PRIME_INFERENCE_ENDPOINT`: `'http://gaia-prime:7777'` / `cfg.get_inference_endpoint('prime') or 'http://gai` / `cfg['inference_endpoints'].get('prime', 'http://ga`
 - gaia-orchestrator `PRIME_MODEL_PATH`: `'/models/prime'` / `cfg.model_path('prime', 'merged') or '/models/prim` / `cfg['gpu_models'].get('prime', '/models/prime')`
 - gaia-study `BASE_MODEL_PATH`: `''` / `None`
+- gaia-study `UNSLOTH_COMPILE_LOCATION`: `'unsloth_compiled_cache'` / `UNSLOTH_COMPILE_LOCATION`
 
 ## Writable mounts of the whole repo
 

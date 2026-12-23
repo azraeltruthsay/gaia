@@ -1269,6 +1269,7 @@
    "CFR_STALE_AFTER_HOURS",
    "CFR_STALE_HALFLIFE_HOURS",
    "CHANGELOG_JSONL",
+   "CID",
    "CIL_INDEX_PATH",
    "CODEMIND_ATTEMPTS_DIR",
    "CODEMIND_BLUEPRINT_QUEUE",
@@ -1318,6 +1319,7 @@
    "DELIBERATION_CAPTURE_DIR",
    "DELIBERATION_CAPTURE_MAX",
    "DELIBERATION_THOUGHT_TAIL_CHARS",
+   "DEST",
    "DEV_MATRIX_PATH",
    "DEV_NOTEBOOK_DIR",
    "DISCORD_AMBIENT_CHANNEL_IDS",
@@ -1476,10 +1478,12 @@
    "HEARTBEAT_INTERVAL_SECONDS",
    "HEARTBEAT_MAX_DRIFT_MINUTES",
    "HEARTBEAT_TIMEOUT_SECONDS",
+   "HERE",
    "HOSTNAME",
    "HTTP_PORT",
    "IDLE_HEARTBEAT_IDLE_THRESHOLD",
    "IDLE_HEARTBEAT_INTERVAL",
+   "IMAGE",
    "INBOX_CONTROL_FILE",
    "INBOX_DIR",
    "INBOX_STATUS_FILE",
@@ -1528,6 +1532,7 @@
    "MCP_LLM_TOOL_TIMEOUT",
    "MEMPAL_PALACE_PATH",
    "MODELS_DIR",
+   "MONOREPO",
    "NANO_ENDPOINT",
    "NANO_INFERENCE_ENDPOINT",
    "NANO_MODEL",
@@ -1585,6 +1590,7 @@
    "PROMPTFOO_PYTHON",
    "READING_CORE_ENDPOINT",
    "READING_PRIME_ENDPOINT",
+   "REBUILD",
    "REFLECTION_LLM_TIMEOUT",
    "RESTART_COOLDOWN",
    "SAE_ATLAS_BASE",
@@ -1602,8 +1608,10 @@
    "SIMON_GATE_DELAY",
    "SIMON_GATE_MIN_GAP",
    "SIMON_GATE_WINDOW_H",
+   "SITE",
    "SLEEP_CPU_INFERENCE_TIMEOUT",
    "SOVEREIGN_COOLDOWN",
+   "STAGE",
    "STUDY_CFR_URL",
    "STUDY_DIR",
    "STUDY_ENDPOINT",
@@ -1620,6 +1628,10 @@
    "TRANSMISSION_STATE",
    "TRIAGE_MIN_SEED_CHARS",
    "TRIAGE_STALE_DAYS",
+   "TRL_EXPERIMENTAL_SILENCE",
+   "UNSLOTH_COMPILE_LOCATION",
+   "UNSLOTH_MIXED_PRECISION",
+   "UNSLOTH_MOE_BACKEND",
    "VECTOR_STORE_PATH",
    "VLLM_MAX_MODEL_LEN",
    "VOICE_GATE_MARGIN",
@@ -4935,6 +4947,174 @@
     ],
     "touches": [
      "gear"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_DISABLE_MOE_TRITON": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/moe_utils.py:226"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_ENABLE_FLEX_ATTENTION": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:537",
+     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:544",
+     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:578"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_ENABLE_FULL_FINETUNING": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py:1966",
+     "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py:1751",
+     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:1111",
+     "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py:2165",
+     "gaia-study/unsloth_compiled_cache/UnslothORPOTrainer.py:1675",
+     "gaia-study/unsloth_compiled_cache/UnslothPPOTrainer.py:1459",
+     "gaia-study/unsloth_compiled_cache/UnslothPRMTrainer.py:934",
+     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:1142",
+     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:1452"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_ENABLE_LOGGING": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/moe_utils.py:38"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_FORCE_FLOAT32": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py:1967",
+     "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py:1752",
+     "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py:1112",
+     "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py:2166",
+     "gaia-study/unsloth_compiled_cache/UnslothORPOTrainer.py:1676",
+     "gaia-study/unsloth_compiled_cache/UnslothPPOTrainer.py:1460",
+     "gaia-study/unsloth_compiled_cache/UnslothPRMTrainer.py:935",
+     "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py:1143",
+     "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py:1453"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
+    ],
+    "type": "toggle"
+   },
+   "UNSLOTH_MOE_LORA_MERGED": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-study/unsloth_compiled_cache/moe_utils.py:550"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-study"
+    ],
+    "touches": [
+     "training"
     ],
     "type": "toggle"
    },
@@ -11931,6 +12111,19 @@
     "WARM_POOL_DIR"
    ],
    "env": {
+    "ACCELERATE_MIXED_PRECISION": {
+     "candidate": null,
+     "code": [
+      "(required)"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py"
+     ]
+    },
     "ACTIVATION_STREAM_PATH": {
      "candidate": null,
      "code": [
@@ -12253,6 +12446,145 @@
      "where": [
       "gaia-study/scripts/self_awareness_pipeline.py",
       "gaia-study/scripts/self_awareness_pipeline.py"
+     ]
+    },
+    "TRL_EXPERIMENTAL_SILENCE": {
+     "candidate": null,
+     "code": [
+      "None"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
+     ]
+    },
+    "UNSLOTH_COMPILE_LOCATION": {
+     "candidate": null,
+     "code": [
+      "'unsloth_compiled_cache'",
+      "UNSLOTH_COMPILE_LOCATION"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/moe_utils.py",
+      "gaia-study/unsloth_compiled_cache/moe_utils.py"
+     ]
+    },
+    "UNSLOTH_DISABLE_MOE_TRITON": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/moe_utils.py"
+     ]
+    },
+    "UNSLOTH_ENABLE_FLEX_ATTENTION": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothRewardTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py"
+     ]
+    },
+    "UNSLOTH_ENABLE_FULL_FINETUNING": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
+     ]
+    },
+    "UNSLOTH_ENABLE_LOGGING": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/moe_utils.py"
+     ]
+    },
+    "UNSLOTH_FORCE_FLOAT32": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
+     ]
+    },
+    "UNSLOTH_IGNORED_TOKENIZER_NAMES": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothSFTTrainer.py"
+     ]
+    },
+    "UNSLOTH_MIXED_PRECISION": {
+     "candidate": null,
+     "code": [
+      "'float32'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py"
+     ]
+    },
+    "UNSLOTH_MOE_BACKEND": {
+     "candidate": null,
+     "code": [
+      "None"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/moe_utils.py"
+     ]
+    },
+    "UNSLOTH_MOE_LORA_MERGED": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/moe_utils.py"
+     ]
+    },
+    "UNSLOTH_RETURN_LOGITS": {
+     "candidate": null,
+     "code": [
+      "(required)"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/unsloth_compiled_cache/UnslothBCOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothCPOTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothGKDTrainer.py",
+      "gaia-study/unsloth_compiled_cache/UnslothKTOTrainer.py"
      ]
     },
     "USE_REAL_TRAINING": {
