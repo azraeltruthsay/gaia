@@ -221,7 +221,14 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
     groups = [layers[i:i + layer_group] for i in range(0, len(layers), layer_group)] if layer_group else [layers]
     train_results, record_stats, num_features = {}, {}, 0
     spill = output_dir / "_activations" if layer_group else None
+    # Resumable (hglq): a group already spilled isn't recorded again, and a
+    # layer already trained from this spill isn't trained again, so a run the
+    # GPU drops mid-way (WSL: "device not ready") continues in a new process.
+    done_spill = {int(f.stem.split("_")[1]) for f in spill.glob("layer_*.pt")} if spill and spill.exists() else set()
     for g, group in enumerate(groups, 1):
+        if spill is not None and set(group) <= done_spill:
+            logger.info("Phase 1: layers %s already recorded (resume)", group)
+            continue
         logger.info("Phase 1: Recording activations (layers %s, group %d/%d)...", group, g, len(groups))
         record_stats = trainer.record_activations(
             prompts=prompts,
@@ -248,6 +255,15 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
             logger.info("Model unloaded for SAE training: GPU %.2f GB allocated", torch.cuda.memory_allocated() / 1e9)
 
     todo = [[layer] for layer in layers] if spill is not None else [layers]
+    if spill is not None:
+        trained = [layer for layer in layers if (output_dir / f"layer_{layer}.pt").exists()
+                   and (output_dir / f"layer_{layer}.pt").stat().st_mtime > (spill / f"layer_{layer}.pt").stat().st_mtime]
+        if trained:
+            logger.info("Phase 2: layers %s already trained from this recording (resume)", trained)
+            keep = trainer.saes
+            trainer.load_atlas(str(output_dir))
+            trainer.saes = {k: v.cpu() for k, v in {**trainer.saes, **keep}.items() if k in trained}
+            todo = [[layer] for layer in layers if layer not in trained]
     for group in todo:
         if spill is not None:
             trainer.activations = {group[0]: [torch.load(spill / f"layer_{group[0]}.pt")]}
