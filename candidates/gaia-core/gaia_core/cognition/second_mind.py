@@ -53,6 +53,19 @@ def _plain(reply: str) -> str:
 # markup, read "…-128fddd…" and came back as "I can't back up what I just
 # said about 128" (0kv2).
 _ID_RE = re.compile(r"\S*_\S*\d\S*|\S*\d\S*_\S*|\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{8,}\b")
+# An issue id read as a number: "gi-c27955" came back as "I can't back up what I
+# just said about 27955" (y5x9, 2026-11-23). An identifier is one claim, whole:
+# backed if the text holds it, else the id is what's doubted, not its digits.
+# Hyphenated ids with a part that mixes letters and digits ("gi-c27955",
+# "sv-1a2b3c4d", "Qwen3-8B"), hex hashes ("a1b2c3d"), and versions ("v2.1").
+# Dates ("2026-11-12") and plain figures ("Gear 16", "400 ships") stay numbers.
+_IDENT_RE = re.compile(
+    r"(?<![\w.-])(?:"
+    r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+    r"|[A-Za-z0-9]*(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]+-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+    r"|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}"
+    r"|v\d+(?:\.\d+)+"
+    r")(?![\w-])(?!\.\w)")
 
 
 # 24bs: what isn't a claim about the world (2026-11-25 range battery: 30 of 288
@@ -89,13 +102,19 @@ def unbacked(reply: str, known: str, question: str = "") -> List[str]:
     symbols = {w for ln in reply.splitlines() if "=" in ln
                for w in re.findall(r"[A-Za-z]+", _MARKUP_RE.sub("", ln))}
     # Before the markup strip: it drops "_", which made "…-12_8fddd…" read "128".
-    body = _plain(_ID_RE.sub(" ", reply or ""))
+    body = _ID_RE.sub(" ", reply or "")
+    # y5x9: an identifier counts whole, then leaves the body so its digits
+    # aren't read as a figure.
+    idents = [i for i in dict.fromkeys(_IDENT_RE.findall(_PATH_RE.sub(" ", body)))
+              if i.lower() not in lowered]
+    body = _plain(_IDENT_RE.sub(" ", body))
     # A file path is a claim too ("what I read from /proc/driver/nvidia/gpu/0").
     out = [p for p in dict.fromkeys(x.rstrip("/.") for x in _PATH_RE.findall(reply or ""))
            if p not in (known or "")]
     for f in dict.fromkeys(x.rstrip("/") for x in _FILE_RE.findall(_PATH_RE.sub(" ", reply or ""))):
         if f not in (known or "") and f not in out:
             out.append(f)
+    out += [i for i in idents if i not in out and not any(i in x for x in out)]
     for claim in _CLAIM_RE.findall(body):
         # Also as a substring: "9950" is backed by "9950X3D", "Gemma" by "Gemma4";
         # and run together, as a site's name is in its address: "History Hit"
