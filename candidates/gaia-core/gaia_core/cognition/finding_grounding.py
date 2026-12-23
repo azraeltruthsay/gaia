@@ -290,31 +290,38 @@ def read_direct(answer: str) -> Tuple[Optional[bool], str]:
 def confirm_direct(claim: str, reply: str, evidence: str, question: str, generate) -> str:
     """CONFIRMED (the source has a line on it, and it doesn't support it),
     REJECTED (a line of the source supports it) or UNVERIFIED."""
+    return direct_check(claim, reply, evidence, question, generate)[0]
+
+
+def direct_check(claim: str, reply: str, evidence: str, question: str, generate) -> Tuple[str, str, list]:
+    """confirm_direct with what it read: (status, the line she quoted when it
+    is really in the source, the names and numbers that line doesn't hold).
+    The judge organ (judge.py) needs the line for its scope guard."""
     claim = (claim or "").strip()
     if not claim:
-        return UNVERIFIED
+        return UNVERIFIED, "", []
     if not in_reply(claim, reply):
-        return REJECTED  # a finding about words she didn't say
+        return REJECTED, "", []  # a finding about words she didn't say
     if not (evidence or "").strip():
-        return UNVERIFIED
+        return UNVERIFIED, "", []
     try:
         raw = generate([{"role": "user", "content": _DIRECT_PROMPT.format(page=evidence[:3000], claim=claim[:600])}]) or ""
     except Exception:
         logger.debug("Direct check failed", exc_info=True)
-        return UNVERIFIED
+        return UNVERIFIED, "", []
     supported, quote = read_direct(raw)
     q = _plain(quote)
     real = bool(q) and not q.startswith("none") and len(q.split()) >= 2 and q in _plain(evidence)
     logger.info("Direct check: %s, line %s", {True: "supported", False: "not supported"}.get(supported, "no verdict"),
                 "found" if real else "missing")
     if supported is None or not real:
-        return UNVERIFIED
+        return UNVERIFIED, "", []
+    changed = changed_from_quote(claim, quote)
     if supported and os.environ.get("GROUNDING_QUOTE_CHECK", "1") != "0":
-        changed = changed_from_quote(claim, quote)
         if changed:
             logger.info("Direct check: she called it supported, but the line she quoted doesn't hold %s", changed[:3])
-            return CONFIRMED
-    return REJECTED if supported else CONFIRMED
+            return CONFIRMED, quote, changed
+    return (REJECTED if supported else CONFIRMED), quote, changed
 
 
 def changed_from_quote(claim: str, quote: str) -> list:
@@ -426,17 +433,35 @@ _EXTRACT_PROMPT = (
 MAX_CLAIMS = 4
 
 
+# scope="all" (judge.py): every statement of fact, not only those about her.
+_EXTRACT_ALL_PROMPT = (
+    "Below are a question GAIA was asked and the reply she gave. List the statements of fact in the "
+    "reply: what something is, has or did, names, numbers, places, dates, about her or about the "
+    "world. Quote each one word for word from the reply, one statement per line. Leave out greetings, "
+    "opinions, questions and offers to help. If there are none, write NONE.\n\n"
+    "QUESTION:\n{question}\n\nREPLY:\n{reply}"
+)
+
+
 def extract_self_claims(reply: str, generate, question: str = "") -> list:
     """Her statements about herself, quoted from the reply (a model lists
     them; code keeps only quotes that are really in the reply)."""
+    return extract_claims(reply, generate, question, scope="self") or []
+
+
+def extract_claims(reply: str, generate, question: str = "", scope: str = "self") -> Optional[list]:
+    """Statements quoted from the reply: about her (scope="self") or every
+    statement of fact (scope="all"). None when the model call failed (the
+    caller may fall back to splitting sentences); [] when there are none."""
     if not (reply or "").strip():
         return []
+    prompt = _EXTRACT_ALL_PROMPT if scope == "all" else _EXTRACT_PROMPT
     try:
-        raw = generate([{"role": "user", "content": _EXTRACT_PROMPT.format(
+        raw = generate([{"role": "user", "content": prompt.format(
             question=(question or "(not given)")[:500], reply=reply[:2500])}]) or ""
     except Exception:
         logger.debug("Claim check: extraction failed", exc_info=True)
-        return []
+        return None
     out = []
     for line in raw.splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"“”').strip()
