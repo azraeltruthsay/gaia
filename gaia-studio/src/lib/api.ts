@@ -39,7 +39,11 @@ export const api = {
   getLifecycleState: () => reqJson<Record<string, unknown>>('/api/system/lifecycle/state'),
   getLifecycleTransitions: () => reqJson<{ transitions?: unknown[] }>('/api/system/lifecycle/transitions'),
   doLifecycleTransition: (trigger: string, target?: string) =>
-    postJson<Record<string, unknown>>('/api/system/lifecycle/transition', { trigger, target }),
+    postJson<Record<string, unknown>>('/api/system/lifecycle/transition', {
+      trigger,
+      reason: 'gaia-studio',
+      ...(target ? { target } : {}),
+    }),
   getLifecycleHistory: () => reqJson<{ history?: unknown[] } | unknown[]>('/api/system/lifecycle/history'),
   reconcileLifecycle: () => postJson<Record<string, unknown>>('/api/system/lifecycle/reconcile'),
   releaseGpu: (reason = 'gaia-studio release') =>
@@ -109,15 +113,26 @@ export const api = {
   sleepAction: (action: 'sleep/wake' | 'sleep/force' | 'sleep/deep' | 'sleep/shutdown' | 'gpu/release' | 'gpu/reclaim') =>
     postJson<Record<string, unknown>>(`/api/hooks/${action}`),
   toggleAutoSleep: (enabled: boolean) => postJson<Record<string, unknown>>('/api/hooks/sleep/toggle', { enabled }),
-  getWakeTriggers: () => reqJson<Record<string, boolean>>('/api/hooks/wake-triggers'),
-  setWakeTrigger: (trigger: string, enabled: boolean) =>
-    postJson<Record<string, unknown>>('/api/hooks/wake-triggers', { [trigger]: enabled }),
+  getWakeTriggers: () =>
+    reqJson<{ discord_typing?: boolean; workstation_activity?: boolean }>('/api/hooks/sleep/wake-config'),
+  setWakeTrigger: (trigger: 'discord_typing' | 'workstation_activity', enabled: boolean) =>
+    postJson<{ wake_config?: { discord_typing?: boolean; workstation_activity?: boolean }; error?: string }>(
+      '/api/hooks/sleep/wake-toggle',
+      { trigger, enabled },
+    ),
   getDoctorStatus: () => reqJson<Record<string, unknown>>('/api/system/doctor/status'),
   getIrritations: () => reqJson<unknown>('/api/system/irritations'),
-  getDissonance: () => reqJson<unknown>('/api/system/dissonance'),
-  getSurgeonConfig: () => reqJson<Record<string, unknown>>('/api/system/surgeon/config'),
+  getDissonance: () =>
+    reqJson<{
+      vital_divergent?: Array<{ file: string; status?: string }>;
+      standard_divergent?: Array<{ file: string; status?: string }>;
+      divergent_files?: Array<{ file: string; live_hash?: string; cand_hash?: string; status?: string }>;
+      parity_percent?: number;
+      total_files?: number;
+    }>('/api/system/dissonance'),
+  getSurgeonConfig: () => reqJson<{ approval_required?: boolean }>('/api/system/surgeon/config'),
   setSurgeonConfig: (requireApproval: boolean) =>
-    postJson<Record<string, unknown>>('/api/system/surgeon/config', { human_approval_required: requireApproval }),
+    postJson<{ approval_required?: boolean }>('/api/system/surgeon/config', { approval_required: requireApproval }),
   getSurgeonQueue: () => reqJson<{ queue?: unknown[] } | unknown[]>('/api/system/surgeon/queue'),
   getSurgeonHistory: () => reqJson<{ history?: unknown[] } | unknown[]>('/api/system/surgeon/history'),
   approveSurgeonRepair: (repair_id: string) => postJson<Record<string, unknown>>('/api/system/surgeon/approve', { repair_id }),
@@ -130,11 +145,23 @@ export const api = {
 
   // ── Blueprints ───────────────────────────────────────────────────────
   getBlueprints: () => reqJson<Array<{ id: string; role: string; status: string; genesis?: boolean }>>('/api/blueprints'),
-  getBlueprintGraph: () => reqJson<{ nodes: unknown[]; edges: unknown[] }>('/api/blueprints/graph'),
+  getBlueprintGraph: () =>
+    reqJson<{
+      nodes: Array<{ id: string; role?: string; service_status?: string; blueprint_status?: string; gpu?: boolean; port?: number }>;
+      edges: Array<{ from_service: string; to_service: string; transport_type?: string; status?: string; description?: string }>;
+    }>('/api/blueprints/graph'),
   getBlueprintComponents: (serviceId: string) =>
-    reqJson<{ nodes: unknown[]; edges: unknown[] }>(`/api/blueprints/${encodeURIComponent(serviceId)}/components`),
-  getBlueprintMarkdown: (serviceId: string) =>
-    reqJson<{ markdown?: string; content?: string }>(`/api/blueprints/${encodeURIComponent(serviceId)}/markdown`),
+    reqJson<{
+      service_id: string;
+      components: Array<{ id: string; label?: string; name?: string }>;
+      edges: Array<{ from?: string; to?: string; source?: string; target?: string; from_component?: string; to_component?: string }>;
+    }>(`/api/blueprints/${encodeURIComponent(serviceId)}/components`),
+  getBlueprintMarkdown: async (serviceId: string): Promise<string> => {
+    // gaia-web answers with text/markdown, not JSON
+    const resp = await fetch(`/api/blueprints/${encodeURIComponent(serviceId)}/markdown`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+    return resp.text();
+  },
 
   // ── Conversations & Pool ─────────────────────────────────────────────
   addConversationToPool: (sessionId: string) =>
@@ -170,7 +197,7 @@ export const api = {
     ),
   getCurriculumCandidates: () => reqJson<{ candidates?: unknown[]; batches?: unknown[] } | unknown[]>('/api/curriculum/candidates'),
   approveCurriculum: (filename: string) =>
-    postJson<Record<string, unknown>>(`/api/curriculum/candidates/${encodeURIComponent(filename)}/approve`),
+    postJson<Record<string, unknown>>(`/api/curriculum/candidates/${encodeURIComponent(filename)}/approve`, { approve_all: true }),
   rejectCurriculum: (filename: string) =>
     postJson<Record<string, unknown>>(`/api/curriculum/candidates/${encodeURIComponent(filename)}/reject`),
   getPendingWorldMerges: () => reqJson<unknown>('/api/world_merges/pending'),

@@ -19,6 +19,33 @@ const MIME_TYPES: Record<string, string> = {
   '.woff': 'font/woff',
 };
 
+/**
+ * A browser attaches Origin to cross-site requests. The proxy strips Origin
+ * before forwarding, so gaia-web can't tell a page on some other site from the
+ * Studio UI; refuse such requests here instead. Requests without Origin (curl,
+ * Electron's own fetches, same-origin GETs) pass.
+ */
+export function isCrossSite(req: http.IncomingMessage, extraOrigins: string[] = []): boolean {
+  const origin = req.headers.origin;
+  if (!origin || origin === 'null') return Boolean(origin); // "null" = sandboxed/file page: refuse
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true;
+  }
+  if (originHost === req.headers.host) return false;
+  return !extraOrigins.some((o) => {
+    try {
+      return new URL(o).host === originHost;
+    } catch {
+      return false;
+    }
+  });
+}
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
 export interface StudioServerOptions {
   port?: number;
   host?: string;
@@ -43,11 +70,19 @@ function resolveDefaultDistDir(): string {
 }
 
 export async function startStudioServer(opts: StudioServerOptions = {}): Promise<StudioServerHandle> {
-  const port = opts.port ?? Number(process.env.GAIA_STUDIO_PORT || 6416);
-  const host = opts.host ?? process.env.GAIA_STUDIO_HOST ?? '0.0.0.0';
+  const port = opts.port ?? Number(process.env.GAIA_STUDIO_PORT || 6430);
+  // Loopback by default: this server proxies terminal shells and file writes.
+  // Set GAIA_STUDIO_HOST (e.g. the WireGuard address, or 0.0.0.0) to serve remotely.
+  const host = opts.host ?? process.env.GAIA_STUDIO_HOST ?? '127.0.0.1';
   const gaiaWebUrl = opts.gaiaWebUrl ?? process.env.GAIA_WEB_URL ?? 'http://127.0.0.1:6414';
-  const gaiaAudioUrl = opts.gaiaAudioUrl ?? process.env.GAIA_AUDIO_URL ?? 'http://127.0.0.1:8081';
+  const gaiaAudioUrl = opts.gaiaAudioUrl ?? process.env.GAIA_AUDIO_URL ?? 'http://127.0.0.1:8080';
   const distDir = opts.staticDistDir ?? resolveDefaultDistDir();
+  // The Vite dev UI proxies here from its own origin
+  const trustedOrigins = [
+    process.env.GAIA_STUDIO_DEV_URL || 'http://127.0.0.1:6431',
+    'http://localhost:6431',
+    ...(process.env.GAIA_STUDIO_TRUSTED_ORIGINS || '').split(',').filter(Boolean),
+  ];
 
   const hub = new TelemetryHub({ gaiaWebUrl, gaiaAudioUrl });
   hub.start();
@@ -65,6 +100,12 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
 
   const server = http.createServer((req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
+
+    if (!SAFE_METHODS.has(req.method || 'GET') && isCrossSite(req, trustedOrigins)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Cross-site request refused by gaia-studio' }));
+      return;
+    }
 
     // Studio health endpoint
     if (urlPath === '/studio/health') {
@@ -121,13 +162,17 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
     res.end(
       JSON.stringify({
         service: 'gaia-studio-hub',
-        message: 'Telemetry hub & proxy running. Use Vite dev UI on :6417 or run `npm run build` to serve UI here.',
+        message: 'Telemetry hub & proxy running. Use Vite dev UI on :6431 or run `npm run build` to serve UI here.',
       }),
     );
   });
 
   server.on('upgrade', (req, socket, head) => {
     const urlPath = (req.url || '/').split('?')[0];
+    if (isCrossSite(req, trustedOrigins)) {
+      rejectUpgrade(socket, 403);
+      return;
+    }
     if (urlPath === '/ws/telemetry') {
       telemetryWss.handleUpgrade(req, socket, head, (ws) => {
         telemetryWss.emit('connection', ws, req);
@@ -143,10 +188,15 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
     rejectUpgrade(socket, 404);
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, () => resolve());
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => resolve());
+    });
+  } catch (err) {
+    hub.stop(); // don't leave upstream polls and streams running behind a failed listen
+    throw err;
+  }
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;

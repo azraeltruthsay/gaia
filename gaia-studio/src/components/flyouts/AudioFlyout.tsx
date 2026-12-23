@@ -44,13 +44,20 @@ export const AudioFlyout: React.FC = () => {
   // Discord voice auto-answer
   const [voiceStatus, setVoiceStatus] = useState<Record<string, unknown>>({});
   const [voiceUsers, setVoiceUsers] = useState<Array<{ user_id: string; name: string; whitelisted: boolean }>>([]);
+  // gaia-web answers 503 "Voice manager not initialized" when the Discord voice bridge isn't running
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const refresh = async () => {
+    let vErr: string | null = null;
     const [ls, vs, vu] = await Promise.all([
       api.getListenerStatus().catch(() => ({})),
-      api.getVoiceStatus().catch(() => ({})),
+      api.getVoiceStatus().catch((e: Error) => {
+        vErr = e.message;
+        return {};
+      }),
       api.getVoiceUsers().catch(() => []),
     ]);
+    setVoiceError(vErr);
     setListenerStatus(ls);
     setVoiceStatus(vs);
     setVoiceUsers(Array.isArray(vu) ? vu : []);
@@ -62,7 +69,18 @@ export const AudioFlyout: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  const isCapturing = Boolean(listenerStatus.capturing);
+  // The daemon writes its status file as it runs; one that hasn't changed in
+  // minutes describes a daemon that has stopped, whatever its `running` says.
+  const listenerUpdated = Number(listenerStatus.updated_at || 0) * 1000;
+  const listenerStale = listenerUpdated > 0 && Date.now() - listenerUpdated > 5 * 60_000;
+  const isCapturing = Boolean(listenerStatus.capturing) && !listenerStale;
+  const listenerLabel = listenerStale
+    ? `STALE since ${new Date(listenerUpdated).toLocaleDateString()}`
+    : isCapturing
+      ? 'CAPTURING'
+      : listenerStatus.running
+        ? 'IDLE'
+        : 'STOPPED';
   const vramUsed = audio?.vram_used_mb ?? 0;
   const vramBudget = audio?.vram_budget_mb ?? 5600;
   const vramPct = Math.min(100, Math.round((vramUsed / Math.max(1, vramBudget)) * 100));
@@ -152,7 +170,7 @@ export const AudioFlyout: React.FC = () => {
             Host Audio Listener
           </span>
           <span className="text-[10px] px-2 py-0.5 rounded-full" style={{ background: 'var(--bg-input)', color: isCapturing ? 'var(--accent-ok)' : 'var(--text-muted)' }}>
-            {isCapturing ? 'CAPTURING' : 'STOPPED'}
+            {listenerLabel}
           </span>
         </div>
 
@@ -256,7 +274,7 @@ export const AudioFlyout: React.FC = () => {
         <div className="flex flex-wrap gap-1.5">
           {voiceUsers.length === 0 ? (
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              No Discord users seen yet.
+              {voiceError ? `Voice bridge unavailable: ${voiceError}` : 'No Discord users seen yet.'}
             </span>
           ) : (
             voiceUsers.map((u) => (

@@ -15,6 +15,8 @@ export type GaiaActivity =
 
 export interface ExpressionInputs {
   lifecycleState: string;
+  /** Cognitive sleep cycle from /api/hooks/sleep/status: active | drowsy | asleep */
+  sleepState?: string;
   transitioning: boolean;
   audioState: string;
   audioMuted: boolean;
@@ -25,7 +27,10 @@ export interface ExpressionInputs {
   activationEnergy: number; // 0..1 normalized recent SAE activation energy
   dominantRegion: string | null;
   topConceptLabel: string | null;
+  /** Decayed drive levels from the Affect KG: coherence, competence, novelty, investment */
   affectDrives: Record<string, number>;
+  /** Strongest current curious_about level, if any */
+  affectCuriosity?: number | null;
   serenityScore: number | null;
   serenityThreshold: number | null;
   alarmCount: number;
@@ -105,9 +110,16 @@ export function computeExpressionState(
 ): ExpressionState {
   const lc = (inputs.lifecycleState || '').toLowerCase();
   const audio = (inputs.audioState || 'idle').toLowerCase();
-  const curiosity = clamp01(inputs.affectDrives.curiosity ?? 0.35);
-  const coherence = clamp01(inputs.affectDrives.coherence ?? 0.85);
-  const competence = clamp01(inputs.affectDrives.competence ?? 0.5);
+  // Below GAIA's own prompt threshold (0.15) a decayed drive is noise, not a reading.
+  const drive = (name: string, fallback: number) => {
+    const v = inputs.affectDrives[name];
+    return typeof v === 'number' && v >= 0.15 ? clamp01(v) : fallback;
+  };
+  const novelty = drive('novelty', 0.3);
+  const curiosity = clamp01(Math.max(inputs.affectCuriosity ?? 0, novelty));
+  const coherence = drive('coherence', 0.85);
+  const competence = drive('competence', 0.5);
+  const sleepState = (inputs.sleepState || '').toLowerCase();
   const serenityRatio =
     inputs.serenityScore != null && inputs.serenityThreshold
       ? clamp01(inputs.serenityScore / Math.max(0.1, inputs.serenityThreshold))
@@ -132,7 +144,7 @@ export function computeExpressionState(
         : 'speaking';
   } else if (inputs.transitioning) {
     activity = 'waking';
-  } else if (lc === 'sleep' || lc === 'deep_sleep' || lc === 'parked') {
+  } else if (lc === 'sleep' || lc === 'deep_sleep' || sleepState === 'asleep') {
     activity = 'sleeping';
   } else if (lc === 'listening') {
     activity = 'listening';
@@ -145,7 +157,7 @@ export function computeExpressionState(
   switch (activity) {
     case 'sleeping':
       recommendedStyle = 'zen';
-      moodLabel = lc === 'deep_sleep' ? 'Deep Rest' : 'Resting';
+      moodLabel = lc === 'deep_sleep' ? 'Deep Rest' : sleepState === 'asleep' ? 'Asleep' : 'Resting';
       break;
     case 'waking':
       recommendedStyle = 'prism';
@@ -179,6 +191,9 @@ export function computeExpressionState(
       if (curiosity > 0.65) {
         recommendedStyle = 'nebula';
         moodLabel = 'Curious & Exploring';
+      } else if (sleepState === 'drowsy' || lc === 'parked') {
+        recommendedStyle = 'zen';
+        moodLabel = sleepState === 'drowsy' ? 'Drowsy' : 'Parked & Quiet';
       } else if (lc === 'focusing') {
         recommendedStyle = 'lattice';
         moodLabel = 'Focused (Prime)';

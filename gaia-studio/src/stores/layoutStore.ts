@@ -32,7 +32,7 @@ const STORAGE_KEY = 'gaia_studio_layout_v1';
 
 const DEFAULT_PREFS: PersistedPrefs = {
   theme: 'dark-glass',
-  intensity: 'radiant',
+  intensity: 'balanced',
   orbStyle: 'auto',
   orbTuning: {
     bloom: 1.15,

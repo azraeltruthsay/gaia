@@ -25,6 +25,7 @@ export const LabFlyout: React.FC = () => {
   const [consentResults, setConsentResults] = useState<Array<Record<string, unknown>>>([]);
   const [selectedConsent, setSelectedConsent] = useState<Record<string, unknown> | null>(null);
   const [runningConsent, setRunningConsent] = useState<string | null>(null);
+  const [consentError, setConsentError] = useState<string | null>(null);
 
   const loadTraining = async () => {
     try {
@@ -47,10 +48,19 @@ export const LabFlyout: React.FC = () => {
   };
 
   const loadConsent = async () => {
+    let libErr: string | null = null;
     const [lib, res] = await Promise.all([
-      api.getConsentLibrary().catch(() => ({})),
+      api.getConsentLibrary().catch((e: Error) => {
+        libErr = e.message;
+        return {};
+      }),
       api.getConsentResults().catch(() => []),
     ]);
+    setConsentError(
+      libErr === 'Not Found'
+        ? 'gaia-web does not serve /api/consent: routes/consent.py exists but its router is not included in gaia_web/main.py.'
+        : libErr,
+    );
     const tiersObj = ((lib as Record<string, unknown>).tiers || lib) as Record<string, Array<{ id: string; prompt: string; tags?: string[] }>>;
     setConsentLib(tiersObj || {});
     const keys = Object.keys(tiersObj || {});
@@ -64,6 +74,16 @@ export const LabFlyout: React.FC = () => {
     else if (tab === 'consent') void loadConsent();
   }, [tab]);
 
+  const cogSummary = ((cogResults.summary as Record<string, unknown>) || {}) as Record<string, unknown>;
+  if (cogResults.completed_at && !cogSummary.completed_at) cogSummary.completed_at = cogResults.completed_at;
+  const cogSections = Object.entries(
+    (cogResults.by_section as Record<string, { total: number; passed: number; failed?: number }>) || {},
+  ).sort((a, b) => a[1].passed / Math.max(1, a[1].total) - b[1].passed / Math.max(1, b[1].total));
+  const cogFailures = (Array.isArray(cogResults.failures) ? cogResults.failures : []) as Array<{
+    id: string;
+    prompt?: string;
+    validator?: string;
+  }>;
   const trState = String(training?.state || 'idle');
   const trProgress = Math.round(Number(training?.progress || 0) * 100);
 
@@ -137,8 +157,9 @@ export const LabFlyout: React.FC = () => {
                     <thead>
                       <tr className="border-b text-left" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                         <th className="py-1.5 pr-2">Run ID</th>
+                        <th className="py-1.5 pr-2">Started</th>
+                        <th className="py-1.5 pr-2">Scope</th>
                         <th className="py-1.5 pr-2">Status</th>
-                        <th className="py-1.5 pr-2">Adapter</th>
                         <th className="py-1.5">Final Loss</th>
                       </tr>
                     </thead>
@@ -146,8 +167,11 @@ export const LabFlyout: React.FC = () => {
                       {runs.slice(0, 20).map((r, i) => (
                         <tr key={String(r.run_id || i)} className="border-b last:border-b-0" style={{ borderColor: 'var(--border-subtle)' }}>
                           <td className="py-1.5 pr-2 font-mono">{String(r.run_id || r.id || i)}</td>
-                          <td className="py-1.5 pr-2">{String(r.status || '--')}</td>
-                          <td className="py-1.5 pr-2">{String(r.adapter || r.name || '--')}</td>
+                          <td className="py-1.5 pr-2 whitespace-nowrap">{r.started_at ? new Date(String(r.started_at)).toLocaleDateString() : '--'}</td>
+                          <td className="py-1.5 pr-2">{String(r.scope_label || r.base_model || '--')}</td>
+                          <td className="py-1.5 pr-2" title={r.completed_at ? `completed ${String(r.completed_at)}` : 'No completion was recorded for this run'}>
+                            {String(r.status || (r.completed_at ? 'done' : 'no end record'))}
+                          </td>
                           <td className="py-1.5 font-mono">{r.final_loss != null ? Number(r.final_loss).toFixed(4) : '--'}</td>
                         </tr>
                       ))}
@@ -169,11 +193,46 @@ export const LabFlyout: React.FC = () => {
                 </span>
               </div>
               <div className="text-[11px] space-y-1" style={{ color: 'var(--text-secondary)' }}>
-                <div>Status: <strong>{cogStatus.running ? 'Running…' : 'Idle'}</strong></div>
-                {cogResults.pass_rate != null && (
-                  <div>Pass Rate: <strong>{Math.round(Number(cogResults.pass_rate) * 100)}%</strong> ({String(cogResults.passed || 0)}/{String(cogResults.total || 0)})</div>
+                <div>Status: <strong>{cogStatus.running ? 'Running…' : 'Idle'}</strong>
+                  {cogSummary.completed_at != null && <> · last run {new Date(String(cogSummary.completed_at)).toLocaleString()}</>}
+                </div>
+                {cogSummary.pass_rate != null && (
+                  <div>
+                    Pass Rate: <strong>{Math.round(Number(cogSummary.pass_rate) * 100)}%</strong> ({String(cogSummary.passed ?? 0)}/
+                    {String(cogSummary.total ?? 0)}){Number(cogSummary.errors) > 0 && <> · {String(cogSummary.errors)} errors</>}
+                  </div>
                 )}
               </div>
+              {cogSections.length > 0 && (
+                <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+                  {cogSections.map(([name, sec]) => {
+                    const pct = sec.total ? sec.passed / sec.total : 0;
+                    return (
+                      <div key={name} className="flex items-center gap-2 text-[10px]">
+                        <span className="w-28 truncate font-mono" title={name}>{name}</span>
+                        <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-input)' }}>
+                          <div className="h-full" style={{ width: `${pct * 100}%`, background: pct === 1 ? 'var(--accent-ok)' : pct >= 0.7 ? 'var(--accent-warn)' : 'var(--accent-danger)' }} />
+                        </div>
+                        <span className="w-10 text-right font-mono">{sec.passed}/{sec.total}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {cogFailures.length > 0 && (
+                <details className="text-[10px]">
+                  <summary className="cursor-pointer" style={{ color: 'var(--accent-danger)' }}>{cogFailures.length} failed tests</summary>
+                  <div className="mt-1 space-y-1 max-h-40 overflow-y-auto">
+                    {cogFailures.map((f) => (
+                      <div key={f.id} className="p-1.5 rounded" style={{ background: 'var(--bg-input)' }}>
+                        <div className="font-mono font-semibold">{f.id}</div>
+                        <div style={{ color: 'var(--text-secondary)' }}>{f.prompt}</div>
+                        {f.validator && <div style={{ color: 'var(--accent-warn)' }}>{f.validator}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               <div className="flex items-center gap-2">
                 <select
                   value={cogSection}
@@ -182,8 +241,8 @@ export const LabFlyout: React.FC = () => {
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
                 >
                   <option value="">All Sections</option>
-                  {['architecture', 'self_repair', 'epistemic', 'identity', 'personality', 'tool_routing', 'safety', 'knowledge_retrieval', 'loop_resistance'].map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                  {cogSections.map(([name]) => (
+                    <option key={name} value={name}>{name}</option>
                   ))}
                 </select>
                 <button
@@ -204,9 +263,20 @@ export const LabFlyout: React.FC = () => {
 
             <div className="glass-panel p-3.5 space-y-2.5">
               <div className="font-semibold">Training &amp; Validation Pipeline</div>
-              <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                Status: <strong>{String(pipeStatus.status || 'idle')}</strong>
-                {Boolean(pipeStatus.stage) && <> · Stage: <strong>{String(pipeStatus.stage)}</strong></>}
+              <div className="text-[11px] space-y-1" style={{ color: 'var(--text-secondary)' }}>
+                <div>
+                  {pipeStatus.current_stage ? <>Running: <strong>{String(pipeStatus.current_stage)}</strong></> : <>Idle</>}
+                  {pipeStatus.alignment_status != null && <> · Alignment: <strong>{String(pipeStatus.alignment_status)}</strong></>}
+                </div>
+                {pipeStatus.pipeline_id != null && (
+                  <div>
+                    Last: <span className="font-mono">{String(pipeStatus.pipeline_id)}</span> · {String(pipeStatus.stages_completed ?? 0)}/
+                    {String(pipeStatus.stages_total ?? 0)} stages
+                  </div>
+                )}
+                {Array.isArray(pipeStatus.failed_stages) && pipeStatus.failed_stages.length > 0 && (
+                  <div style={{ color: 'var(--accent-danger)' }}>Failed: {(pipeStatus.failed_stages as string[]).join(', ')}</div>
+                )}
               </div>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
@@ -240,6 +310,11 @@ export const LabFlyout: React.FC = () => {
 
         {tab === 'consent' && (
           <div className="space-y-3">
+            {consentError && (
+              <div className="px-3 py-2 rounded-lg text-[11px]" style={{ background: 'rgba(245,158,11,0.14)', color: 'var(--accent-warn)' }}>
+                {consentError}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-1.5">
               {Object.keys(consentLib).map((k) => (
                 <button

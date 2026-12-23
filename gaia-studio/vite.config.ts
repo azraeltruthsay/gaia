@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 
-const HUB_PORT = Number(process.env.GAIA_STUDIO_PORT || 6416);
+const HUB_PORT = Number(process.env.GAIA_STUDIO_PORT || 6430);
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 6417,
+    port: 6431,
     strictPort: true,
     proxy: {
       '/api': {

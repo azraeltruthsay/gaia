@@ -28,12 +28,13 @@ cd /gaia/GAIA_Project/gaia-studio
 npm install
 npm run build
 npm start
-# Open http://localhost:6416
+# Open http://localhost:6430
+# Remote over WireGuard: GAIA_STUDIO_HOST=<wg-address> npm start
 ```
 For live hot-reload development:
 ```bash
 npm run dev
-# UI on http://localhost:6417  |  Hub/Proxy on http://localhost:6416
+# UI on http://localhost:6431  |  Hub/Proxy on http://localhost:6430
 ```
 
 ### 2. Windows Native Desktop App (targeting GAIA running in WSL2)
@@ -41,7 +42,7 @@ From PowerShell on Windows:
 ```powershell
 .\scripts\launch-windows.ps1
 ```
-*(Uses WSL2 localhost forwarding to `http://127.0.0.1:6414` and `http://127.0.0.1:8081` with full native Windows GPU acceleration and multi-monitor windows.)*
+*(Uses WSL2 localhost forwarding to `http://127.0.0.1:6414` and `http://127.0.0.1:8080` with full native Windows GPU acceleration and multi-monitor windows.)*
 
 ### 3. Arch Native / GAIA-OS (KDE Plasma Wayland/X11)
 ```bash
@@ -60,6 +61,11 @@ cp -f scripts/gaia-studio.desktop ~/.local/share/applications/
 | Variable | Default | Purpose |
 |---|---|---|
 | `GAIA_WEB_URL` | `http://127.0.0.1:6414` | Upstream `gaia-web` gateway URL |
-| `GAIA_AUDIO_URL` | `http://127.0.0.1:8081` | Upstream `gaia-audio` status/control URL |
-| `GAIA_STUDIO_PORT` | `6416` | Port for the local Telemetry Hub & web server |
-| `GAIA_STUDIO_HOST` | `0.0.0.0` | Bind address for web/WireGuard mode |
+| `GAIA_AUDIO_URL` | `http://127.0.0.1:8080` | Upstream `gaia-audio` status/control URL |
+| `GAIA_STUDIO_PORT` | `6430` | Port for the local Telemetry Hub & web server |
+| `GAIA_STUDIO_HOST` | `127.0.0.1` | Bind address. Loopback by default because the server proxies container shells and file writes; set it to the WireGuard address (or `0.0.0.0`) to reach the Studio remotely |
+| `GAIA_STUDIO_TRUSTED_ORIGINS` | *(none)* | Extra comma-separated origins allowed to send writes / open WebSockets (cross-site requests are refused) |
+
+Ports 6416/6417 are taken by `gaia-core-candidate` and `gaia-web-candidate`, hence 6430 (hub) and 6431 (Vite dev UI).
+
+**Electron in WSL2:** `npm install` here may skip Electron's binary download (`node_modules/electron/dist` missing). Run `node node_modules/electron/install.js`, or use browser mode from WSL and the Windows launcher for the desktop app.

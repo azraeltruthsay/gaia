@@ -98,7 +98,7 @@ export interface LifecycleState {
   vram_tenant?: VramTenantInfo | null;
   vram_tenants?: VramTenantInfo[];
   gpu_holders?: string[];
-  single_holder_ok?: boolean;
+  gpu_single_holder_ok?: boolean;
   transitioning?: boolean;
   transition_phase?: string;
   tiers?: Record<string, LifecycleTierInfo>;
@@ -117,11 +117,12 @@ export interface ServiceHealth {
 }
 
 export interface DoctorStatus {
-  irritations_count?: number;
-  alarms?: string[];
+  irritation_count?: number;
+  /** Names of services currently in alarm */
+  active_alarms?: string[];
   maintenance_mode?: boolean;
-  dissonance_count?: number;
-  remediations?: unknown[];
+  recent_remediations?: Array<{ service?: string; time?: string; success?: boolean; output?: string }>;
+  recent_irritations?: Array<{ service?: string; time?: string; pattern?: string; message?: string }>;
   [key: string]: unknown;
 }
 
@@ -132,10 +133,29 @@ export interface SerenityStatus {
 }
 
 export interface AffectSnapshot {
+  /** Drive name → current (decayed) level 0..1, e.g. coherence, competence, novelty */
   drives: Record<string, number>;
+  /** Strongest curiosity topics, highest first */
   curious_about: string[];
+  /** Strongest feelings, highest first */
   feels: string[];
+  feelsLevels?: Record<string, number>;
+  /** Strongest single curiosity level 0..1 */
+  curiosity?: number;
   updatedAt: number;
+}
+
+export interface TrainingSnapshot {
+  state: 'idle' | 'training' | 'completed' | 'failed' | string;
+  progress: number;
+  step: number;
+  total_steps: number;
+  loss: number | null;
+  adapter: string;
+  message: string;
+  error: string;
+  updated_at: string | null;
+  loss_history: number[];
 }
 
 export interface TelemetrySnapshot {
@@ -152,7 +172,7 @@ export interface TelemetrySnapshot {
   sleep: Record<string, unknown> | null;
   doctor: DoctorStatus | null;
   serenity: SerenityStatus | null;
-  training: Record<string, unknown> | null;
+  training: TrainingSnapshot | null;
   audio: AudioSnapshot | null;
   affect: AffectSnapshot;
   recentGenerations: GenerationRecord[];

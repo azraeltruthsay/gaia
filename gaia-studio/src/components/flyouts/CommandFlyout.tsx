@@ -80,8 +80,7 @@ export const CommandFlyout: React.FC = () => {
   const selectBlueprint = async (id: string) => {
     setSelectedBp(id);
     try {
-      const res = await api.getBlueprintMarkdown(id);
-      const md = res.markdown || res.content || '';
+      const md = await api.getBlueprintMarkdown(id);
       setBpHtml(DOMPurify.sanitize(marked.parse(md, { async: false }) as string));
     } catch (e) {
       setBpHtml(`<p>Could not load blueprint: ${(e as Error).message}</p>`);
@@ -97,11 +96,32 @@ export const CommandFlyout: React.FC = () => {
     let cancelled = false;
     void (async () => {
       try {
-        const data = graphService ? await api.getBlueprintComponents(graphService) : await api.getBlueprintGraph();
+        let nodes: GraphNode[];
+        let edges: GraphEdge[];
+        if (graphService) {
+          const data = await api.getBlueprintComponents(graphService);
+          nodes = (data.components || []).map((c) => ({ id: c.id, label: c.label || c.name }));
+          const ids = new Set(nodes.map((n) => n.id));
+          edges = (data.edges || [])
+            .map((e) => ({
+              source: String(e.from_component ?? e.from ?? e.source ?? ''),
+              target: String(e.to_component ?? e.to ?? e.target ?? ''),
+            }))
+            .filter((e) => ids.has(e.source) && ids.has(e.target));
+        } else {
+          const data = await api.getBlueprintGraph();
+          nodes = (data.nodes || []).map((n) => ({ id: n.id, role: n.role, status: n.service_status }));
+          const ids = new Set(nodes.map((n) => n.id));
+          // 281 interface edges collapse to one link per service pair
+          const seen = new Map<string, GraphEdge>();
+          for (const e of data.edges || []) {
+            if (!ids.has(e.from_service) || !ids.has(e.to_service) || e.from_service === e.to_service) continue;
+            const key = `${e.from_service}→${e.to_service}`;
+            if (!seen.has(key)) seen.set(key, { source: e.from_service, target: e.to_service, label: e.transport_type });
+          }
+          edges = [...seen.values()];
+        }
         if (cancelled || !svgEl) return;
-
-        const nodes: GraphNode[] = (data.nodes || []).map((n) => ({ ...(n as GraphNode) }));
-        const edges: GraphEdge[] = (data.edges || []).map((e) => ({ ...(e as GraphEdge) }));
 
         const svg = d3.select(svgEl);
         svg.selectAll('*').remove();
@@ -110,6 +130,17 @@ export const CommandFlyout: React.FC = () => {
         svg.attr('viewBox', `0 0 ${width} ${height}`);
 
         const g = svg.append('g');
+        if (nodes.length === 0) {
+          svg
+            .append('text')
+            .attr('x', width / 2)
+            .attr('y', height / 2)
+            .attr('text-anchor', 'middle')
+            .attr('fill', '#94a3b8')
+            .attr('font-size', '11px')
+            .text(graphService ? `No component map recorded for ${graphService} yet` : 'No blueprint graph available');
+          return;
+        }
         svg.call(
           d3.zoom<SVGSVGElement, unknown>().scaleExtent([0.4, 4]).on('zoom', (ev) => g.attr('transform', ev.transform)),
         );
@@ -123,8 +154,13 @@ export const CommandFlyout: React.FC = () => {
               .id((d) => (d as GraphNode).id)
               .distance(78),
           )
-          .force('charge', d3.forceManyBody().strength(-220))
-          .force('center', d3.forceCenter(width / 2, height / 2));
+          .force('charge', d3.forceManyBody().strength(-260))
+          .force('center', d3.forceCenter(width / 2, height / 2))
+          // 16 services with ~70 links: pull toward the middle so the graph fills the box
+          // instead of spilling past its top edge
+          .force('x', d3.forceX(width / 2).strength(0.06))
+          .force('y', d3.forceY(height / 2).strength(0.1))
+          .force('collide', d3.forceCollide(26));
 
         const link = g
           .append('g')
@@ -166,6 +202,10 @@ export const CommandFlyout: React.FC = () => {
           .text((d) => d.label || d.id.replace('gaia-', ''));
 
         sim.on('tick', () => {
+          for (const n of nodes) {
+            n.x = Math.max(18, Math.min(width - 18, n.x ?? width / 2));
+            n.y = Math.max(16, Math.min(height - 26, n.y ?? height / 2));
+          }
           link
             .attr('x1', (d) => ((d.source as GraphNode).x ?? 0))
             .attr('y1', (d) => ((d.source as GraphNode).y ?? 0))
@@ -381,11 +421,11 @@ export const CommandFlyout: React.FC = () => {
                   <span
                     className="text-[10px] px-2 py-0.5 rounded-full"
                     style={{
-                      background: lifecycle.single_holder_ok !== false ? 'rgba(52,211,153,0.16)' : 'rgba(244,63,94,0.2)',
-                      color: lifecycle.single_holder_ok !== false ? 'var(--accent-ok)' : 'var(--accent-danger)',
+                      background: lifecycle.gpu_single_holder_ok !== false ? 'rgba(52,211,153,0.16)' : 'rgba(244,63,94,0.2)',
+                      color: lifecycle.gpu_single_holder_ok !== false ? 'var(--accent-ok)' : 'var(--accent-danger)',
                     }}
                   >
-                    {lifecycle.single_holder_ok !== false
+                    {lifecycle.gpu_single_holder_ok !== false
                       ? lifecycle.gpu_holders?.length
                         ? `holder: ${lifecycle.gpu_holders[0]}`
                         : 'GPU free'

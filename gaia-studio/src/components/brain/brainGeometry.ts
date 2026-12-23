@@ -288,6 +288,9 @@ export function mapSynapseGraphToEdges(
       dst?: string;
       kind?: string;
       weight?: number;
+      /** coactivation edges carry co-fire overlap instead of a weight */
+      jaccard?: number;
+      cofire?: number;
       polarity?: number | string;
     }>;
   },
@@ -302,7 +305,15 @@ export function mapSynapseGraphToEdges(
     nodeMap.set(key, n);
   }
 
-  const sorted = [...graph.edges].sort((a, b) => Math.abs(b.weight || 0) - Math.abs(a.weight || 0)).slice(0, maxEdges);
+  // Causal edges carry `weight`; coactivation edges carry `jaccard`. Rank each kind
+  // on its own scale and keep both, so 200 causal edges can't crowd out the
+  // 2800-edge coactivation backbone (or the reverse).
+  const strength = (e: (typeof graph.edges)[number]) => Math.abs(e.weight ?? e.jaccard ?? 0);
+  const byStrength = (a: (typeof graph.edges)[number], b: (typeof graph.edges)[number]) => strength(b) - strength(a);
+  const causal = graph.edges.filter((e) => e.kind === 'causal').sort(byStrength);
+  const coact = graph.edges.filter((e) => e.kind !== 'causal').sort(byStrength);
+  const causalQuota = Math.min(causal.length, Math.round(maxEdges * 0.4));
+  const sorted = [...causal.slice(0, causalQuota), ...coact.slice(0, maxEdges - causalQuota)];
   const out: StructuralSynapseEdge[] = [];
 
   for (let i = 0; i < sorted.length; i++) {
@@ -328,7 +339,7 @@ export function mapSynapseGraphToEdges(
       id: `${tier}_sg_${i}`,
       tier,
       kind: e.kind === 'causal' ? 'causal' : 'coactivation',
-      weight: Math.abs(e.weight ?? 0.5),
+      weight: Math.min(1, strength(e) || 0.5),
       polarity: pol,
       x1: bA.x,
       y1: bA.y,

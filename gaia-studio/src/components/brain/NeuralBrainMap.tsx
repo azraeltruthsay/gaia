@@ -1,3 +1,4 @@
+import { featureLevel } from '@/lib/activationScale';
 import React, { useEffect, useRef, useState } from 'react';
 import { Brain, ExternalLink, Layers, Maximize2, Minimize2, Pause, Play, RotateCcw } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -20,7 +21,10 @@ import {
 
 interface ActiveNeuronState {
   label: string;
+  /** raw SAE strength, shown in the inspector */
   strength: number;
+  /** strength against this tier's recent peaks, 0..1, used for drawing */
+  level: number;
   layer: number;
   featureIdx: number;
   tier: 'core' | 'prime' | 'study';
@@ -74,9 +78,10 @@ function getConceptColor(label: string): string | null {
   return c;
 }
 
-function strengthColor(str: number): string {
-  if (str < 5) return '#38bdf8';
-  if (str < 12) return '#fbbf24';
+/** level: strength relative to the tier's recent peaks (see lib/activationScale), 0..1 */
+function strengthColor(level: number): string {
+  if (level < 0.45) return '#38bdf8';
+  if (level < 0.8) return '#fbbf24';
   return '#f43f5e';
 }
 
@@ -245,11 +250,13 @@ export const NeuralBrainMap: React.FC<NeuralBrainMapProps> = ({
         const neuron = mapFeatureToNeuron(sim.neurons, tier, feat.layer ?? 0, feat.idx);
         if (!neuron) continue;
 
-        const color = getConceptColor(label) || strengthColor(feat.strength);
+        const level = featureLevel(rec.tier, feat.strength);
+        const color = getConceptColor(label) || strengthColor(level);
         frameActiveIds.push(neuron.id);
         sim.activeNeurons.set(neuron.id, {
           label,
           strength: feat.strength,
+          level,
           layer: feat.layer ?? 0,
           featureIdx: feat.idx,
           tier,
@@ -258,12 +265,12 @@ export const NeuralBrainMap: React.FC<NeuralBrainMapProps> = ({
         });
 
         const prevReg = frameByRegion.get(neuron.region);
-        if (!prevReg || feat.strength > prevReg.str) {
-          frameByRegion.set(neuron.region, { id: neuron.id, str: feat.strength });
+        if (!prevReg || level > prevReg.str) {
+          frameByRegion.set(neuron.region, { id: neuron.id, str: level });
         }
 
         const list = frameByFeature.get(feat.idx) || [];
-        list.push({ id: neuron.id, layer: feat.layer ?? 0, str: feat.strength });
+        list.push({ id: neuron.id, layer: feat.layer ?? 0, str: level });
         frameByFeature.set(feat.idx, list);
       }
 
@@ -554,7 +561,7 @@ export const NeuralBrainMap: React.FC<NeuralBrainMapProps> = ({
           ctx.lineTo(pts[i][0], pts[i][1]);
         }
         ctx.strokeStyle = act.color;
-        ctx.lineWidth = Math.min(2.3, 0.9 + act.strength * 0.06);
+        ctx.lineWidth = 0.9 + act.level * 1.4;
         ctx.globalAlpha = (0.15 + 0.78 * decay) * cBright;
         ctx.stroke();
 

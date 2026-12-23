@@ -117,6 +117,7 @@ export function bridgeTerminalWebSocket(
 }
 
 export function rejectUpgrade(socket: Duplex, statusCode = 404): void {
-  socket.write(`HTTP/1.1 ${statusCode} Not Found\r\nConnection: close\r\n\r\n`);
+  const reason = statusCode === 403 ? 'Forbidden' : 'Not Found';
+  socket.write(`HTTP/1.1 ${statusCode} ${reason}\r\nConnection: close\r\n\r\n`);
   socket.destroy();
 }

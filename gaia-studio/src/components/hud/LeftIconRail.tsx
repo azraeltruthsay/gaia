@@ -31,11 +31,11 @@ export const LeftIconRail: React.FC = () => {
   const training = useTelemetryStore((s) => s.training);
   const audio = useTelemetryStore((s) => s.audio);
 
-  const alarms = Array.isArray(doctor?.alarms) ? doctor!.alarms.length : 0;
-  const irritations = Number(doctor?.irritations_count || 0);
+  const alarms = Array.isArray(doctor?.active_alarms) ? doctor!.active_alarms.length : 0;
+  const irritations = Number(doctor?.irritation_count || 0);
 
   const commandStatus: Severity =
-    lifecycle?.single_holder_ok === false
+    lifecycle?.gpu_single_holder_ok === false
       ? 'alarm'
       : lifecycle?.transitioning || (lifecycle?.vram_external_mb || 0) > 1500
         ? 'attention'

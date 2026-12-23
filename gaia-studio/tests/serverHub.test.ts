@@ -108,4 +108,32 @@ describe('GAIA Studio Server & Multiplexed Telemetry Hub', () => {
     expect(snap).toBeDefined();
     expect(act).toBeDefined();
   });
+
+  it('refuses cross-site writes and WebSocket upgrades, allows same-origin and originless', async () => {
+    const base = `http://127.0.0.1:${studio.port}`;
+    const evil = await fetch(`${base}/api/files/write/project/x.txt`, {
+      method: 'PUT',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: '{"content":"x"}',
+    });
+    expect(evil.status).toBe(403);
+
+    const same = await fetch(`${base}/api/chaos/inject`, { method: 'POST', headers: { Origin: base } });
+    expect(same.status).toBe(200);
+    const originless = await fetch(`${base}/api/chaos/inject`, { method: 'POST' });
+    expect(originless.status).toBe(200);
+    const crossGet = await fetch(`${base}/api/palace/overview`, { headers: { Origin: 'https://evil.example' } });
+    expect(crossGet.status).toBe(200); // reads stay open; browsers block cross-site reads without CORS
+
+    const refused = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${studio.port}/api/terminal/ws`, { origin: 'https://evil.example' });
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode === 403));
+      ws.on('open', () => {
+        ws.close();
+        resolve(false);
+      });
+      ws.on('error', () => {});
+    });
+    expect(refused).toBe(true);
+  });
 });

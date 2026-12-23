@@ -1,7 +1,7 @@
-# Launch GAIA Studio on Windows talking to GAIA running in WSL2 (localhost:6414 & :8081)
+# Launch GAIA Studio on Windows talking to GAIA running in WSL2 (localhost:6414 & :8080)
 param(
   [string]$GaiaWebUrl = "http://127.0.0.1:6414",
-  [string]$GaiaAudioUrl = "http://127.0.0.1:8081",
+  [string]$GaiaAudioUrl = "http://127.0.0.1:8080",
   [switch]$BrowserOnly
 )
 
@@ -24,8 +24,8 @@ try {
   }
 
   if ($BrowserOnly) {
-    Write-Host "[GAIA Studio] Starting web hub on http://127.0.0.1:6416 ..." -ForegroundColor Green
-    Start-Process "http://127.0.0.1:6416"
+    Write-Host "[GAIA Studio] Starting web hub on http://127.0.0.1:6430 ..." -ForegroundColor Green
+    Start-Process "http://127.0.0.1:6430"
     npm run start
   } else {
     Write-Host "[GAIA Studio] Launching native desktop app..." -ForegroundColor Green

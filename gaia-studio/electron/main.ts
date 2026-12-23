@@ -10,7 +10,7 @@ if (process.platform === 'linux') {
 }
 
 const isDev = process.argv.includes('--dev') || process.env.GAIA_STUDIO_DEV === '1';
-const DEV_UI_URL = process.env.GAIA_STUDIO_DEV_URL || 'http://127.0.0.1:6417';
+const DEV_UI_URL = process.env.GAIA_STUDIO_DEV_URL || 'http://127.0.0.1:6431';
 
 let serverHandle: StudioServerHandle | null = null;
 let windowManager: StudioWindowManager | null = null;
@@ -19,11 +19,17 @@ async function bootstrap(): Promise<void> {
   let baseUrl = DEV_UI_URL;
 
   if (!isDev) {
-    serverHandle = await startStudioServer({
-      port: Number(process.env.GAIA_STUDIO_PORT || 6416),
+    const serverOpts = {
       host: '127.0.0.1',
       staticDistDir: path.resolve(__dirname, '..', 'dist'),
-    });
+    };
+    try {
+      serverHandle = await startStudioServer({ ...serverOpts, port: Number(process.env.GAIA_STUDIO_PORT || 6430) });
+    } catch (err) {
+      // e.g. a browser-mode Studio already on 6430 (WSL2 forwards it to Windows): take any free port
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err;
+      serverHandle = await startStudioServer({ ...serverOpts, port: 0 });
+    }
     baseUrl = `http://127.0.0.1:${serverHandle.port}`;
   }
 

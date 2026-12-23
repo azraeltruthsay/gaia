@@ -26,12 +26,15 @@ export const ImmuneFlyout: React.FC = () => {
   const [surgeonHistory, setSurgeonHistory] = useState<SurgeonProposal[]>([]);
   const [expandedRepair, setExpandedRepair] = useState<string | null>(null);
   const [irritations, setIrritations] = useState<Array<Record<string, string>>>([]);
-  const [dissonance, setDissonance] = useState<Array<Record<string, string> | string>>([]);
+  const [dissonance, setDissonance] = useState<Array<{ file: string; status?: string; vital?: boolean }>>([]);
+  const [parity, setParity] = useState<number | null>(null);
   const [chaosConfig, setChaosConfig] = useState<{ mode: string; schedule_interval_hours: number; drill_types: string[] }>({
     mode: 'triggered',
     schedule_interval_hours: 6,
     drill_types: ['container'],
   });
+  // Full config as gaia-monkey returned it, so a save doesn't drop enabled/targets/cooldowns
+  const chaosRaw = React.useRef<Record<string, unknown>>({});
   const [injecting, setInjecting] = useState(false);
   const [actionLog, setActionLog] = useState<Array<{ id: number; time: string; text: string; err?: boolean }>>([]);
 
@@ -46,19 +49,27 @@ export const ImmuneFlyout: React.FC = () => {
       api.getSurgeonQueue().catch(() => []),
       api.getSurgeonHistory().catch(() => []),
       api.getIrritations().catch(() => []),
-      api.getDissonance().catch(() => []),
+      api.getDissonance().catch(() => null),
       api.getChaosConfig().catch(() => null),
     ]);
     setWakeTriggers(wt as typeof wakeTriggers);
-    if (typeof (sc as Record<string, unknown>).human_approval_required === 'boolean') {
-      setSurgeonApproval(Boolean((sc as Record<string, unknown>).human_approval_required));
-    }
+    const approval = (sc as { approval_required?: unknown }).approval_required;
+    if (typeof approval === 'boolean') setSurgeonApproval(approval);
     setSurgeonQueue(Array.isArray(sq) ? (sq as SurgeonProposal[]) : ((sq as { queue?: SurgeonProposal[] })?.queue || []));
     setSurgeonHistory(Array.isArray(sh) ? (sh as SurgeonProposal[]) : ((sh as { history?: SurgeonProposal[] })?.history || []));
     setIrritations(Array.isArray(irr) ? (irr as Array<Record<string, string>>) : (((irr as Record<string, unknown>)?.irritations as Array<Record<string, string>>) || []));
-    setDissonance(Array.isArray(diss) ? diss : (((diss as Record<string, unknown>)?.files as Array<string>) || []));
+    if (diss) {
+      const vital = new Set((diss.vital_divergent || []).map((d) => d.file));
+      const all = diss.divergent_files || [...(diss.vital_divergent || []), ...(diss.standard_divergent || [])];
+      setDissonance(all.map((d) => ({ file: d.file, status: d.status, vital: vital.has(d.file) })));
+      setParity(typeof diss.parity_percent === 'number' ? diss.parity_percent : null);
+    } else {
+      setDissonance([]);
+      setParity(null);
+    }
     if (cc && typeof cc === 'object') {
       const c = cc as Record<string, unknown>;
+      chaosRaw.current = c;
       setChaosConfig({
         mode: String(c.mode || 'triggered'),
         schedule_interval_hours: Number(c.schedule_interval_hours || 6),
@@ -84,7 +95,7 @@ export const ImmuneFlyout: React.FC = () => {
   const serScore = serenity?.score ?? 0;
   const serThreshold = serenity?.threshold ?? 10;
   const serPct = Math.min(100, Math.round((serScore / Math.max(0.1, serThreshold)) * 100));
-  const alarms = Array.isArray(doctor?.alarms) ? doctor.alarms : [];
+  const alarms = Array.isArray(doctor?.active_alarms) ? doctor.active_alarms : [];
 
   return (
     <div className="h-full overflow-y-auto p-4 space-y-4">
@@ -150,7 +161,16 @@ export const ImmuneFlyout: React.FC = () => {
                 onChange={(e) => {
                   const v = e.target.checked;
                   setWakeTriggers((p) => ({ ...p, discord_typing: v }));
-                  void api.setWakeTrigger('discord_typing', v).then(() => log(`Discord typing trigger: ${v}`));
+                  void api
+                    .setWakeTrigger('discord_typing', v)
+                    .then((r) => {
+                      if (r.wake_config) setWakeTriggers((p) => ({ ...p, ...r.wake_config }));
+                      log(`Discord typing trigger: ${v}`);
+                    })
+                    .catch((e: Error) => {
+                      setWakeTriggers((p) => ({ ...p, discord_typing: !v }));
+                      log(`Discord typing trigger: ${e.message}`, true);
+                    });
                 }}
               />
             </label>
@@ -162,7 +182,16 @@ export const ImmuneFlyout: React.FC = () => {
                 onChange={(e) => {
                   const v = e.target.checked;
                   setWakeTriggers((p) => ({ ...p, workstation_activity: v }));
-                  void api.setWakeTrigger('workstation_activity', v).then(() => log(`Workstation trigger: ${v}`));
+                  void api
+                    .setWakeTrigger('workstation_activity', v)
+                    .then((r) => {
+                      if (r.wake_config) setWakeTriggers((p) => ({ ...p, ...r.wake_config }));
+                      log(`Workstation trigger: ${v}`);
+                    })
+                    .catch((e: Error) => {
+                      setWakeTriggers((p) => ({ ...p, workstation_activity: !v }));
+                      log(`Workstation trigger: ${e.message}`, true);
+                    });
                 }}
               />
             </label>
@@ -195,7 +224,13 @@ export const ImmuneFlyout: React.FC = () => {
               onChange={(e) => {
                 const next = { ...chaosConfig, mode: e.target.value };
                 setChaosConfig(next);
-                void api.saveChaosConfig(next).then(() => log(`Chaos mode: ${next.mode}`));
+                void api
+                  .saveChaosConfig({ ...chaosRaw.current, ...next })
+                  .then(() => {
+                    chaosRaw.current = { ...chaosRaw.current, ...next };
+                    log(`Chaos mode: ${next.mode}`);
+                  })
+                  .catch((err: Error) => log(`Chaos config save failed: ${err.message}`, true));
               }}
               className="px-2 py-1 rounded text-xs"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
@@ -235,7 +270,10 @@ export const ImmuneFlyout: React.FC = () => {
           </span>
           <div className="flex items-center gap-3 text-[11px]">
             <span>Irritations: <strong>{irritations.length}</strong></span>
-            <span>Dissonance: <strong>{dissonance.length}</strong></span>
+            <span title={parity != null ? `Live vs candidate parity ${parity}%` : undefined}>
+              Dissonance: <strong>{dissonance.length}</strong>
+              {parity != null && <span style={{ color: 'var(--text-muted)' }}> ({parity}% parity)</span>}
+            </span>
             <span style={{ color: alarms.length > 0 ? 'var(--accent-danger)' : 'var(--accent-ok)' }}>
               Alarms: <strong>{alarms.length}</strong>
             </span>
@@ -247,6 +285,19 @@ export const ImmuneFlyout: React.FC = () => {
             {alarms.map((a, i) => (
               <div key={i} className="px-2.5 py-1.5 rounded-lg text-[11px]" style={{ background: 'rgba(244,63,94,0.16)', color: 'var(--accent-danger)' }}>
                 {a}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {dissonance.length > 0 && (
+          <div className="max-h-24 overflow-y-auto space-y-1">
+            {dissonance.map((d) => (
+              <div key={d.file} className="flex items-center gap-2 px-2 py-1 rounded text-[11px]" style={{ background: 'var(--bg-input)' }}>
+                <span className="font-semibold" style={{ color: d.vital ? 'var(--accent-danger)' : 'var(--accent-warn)' }}>
+                  {d.vital ? 'VITAL' : 'drift'}
+                </span>
+                <span className="truncate flex-1 font-mono" title={d.file}>{d.file}</span>
               </div>
             ))}
           </div>
@@ -275,8 +326,15 @@ export const ImmuneFlyout: React.FC = () => {
             onClick={async () => {
               const next = !surgeonApproval;
               setSurgeonApproval(next);
-              await api.setSurgeonConfig(next).catch(() => {});
-              log(`Surgeon human approval: ${next ? 'ON' : 'OFF'}`);
+              try {
+                const r = await api.setSurgeonConfig(next);
+                const actual = typeof r.approval_required === 'boolean' ? r.approval_required : next;
+                setSurgeonApproval(actual);
+                log(`Surgeon human approval: ${actual ? 'ON' : 'OFF'}`);
+              } catch (e) {
+                setSurgeonApproval(!next);
+                log(`Surgeon approval toggle failed: ${(e as Error).message}`, true);
+              }
             }}
             className="px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
             style={{

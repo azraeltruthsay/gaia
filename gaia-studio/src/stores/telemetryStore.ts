@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  TrainingSnapshot,
   ActivationRecord,
   AffectSnapshot,
   AudioEventRecord,
@@ -16,6 +17,7 @@ import type {
 } from '../../server/types';
 import { computeExpressionState, type ExpressionState } from './expressionStore';
 import { useLayoutStore } from './layoutStore';
+import { observePeak, peakEnergy } from '@/lib/activationScale';
 
 export interface GenerationEntry {
   id: string;
@@ -63,7 +65,7 @@ export interface TelemetryStoreState {
   sleep: Record<string, unknown> | null;
   doctor: DoctorStatus | null;
   serenity: SerenityStatus | null;
-  training: Record<string, unknown> | null;
+  training: TrainingSnapshot | null;
   audio: AudioSnapshot | null;
   affect: AffectSnapshot;
 
@@ -100,14 +102,34 @@ let nextAudioId = 1;
 let recentTokenTimestamps: number[] = [];
 let lastExprUpdate = 0;
 
+function audioLogItem(ev: AudioEventRecord): AudioLogItem {
+  const time = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
+  const kind = ev.event_type.startsWith('stt')
+    ? 'stt'
+    : ev.event_type.startsWith('tts')
+      ? 'tts'
+      : ev.event_type.startsWith('gpu')
+        ? 'gpu'
+        : ev.event_type === 'error'
+          ? 'error'
+          : 'info';
+  return {
+    id: nextAudioId++,
+    time,
+    kind,
+    text: `[${ev.event_type}] ${ev.detail || ''}${ev.latency_ms ? ` (${Math.round(ev.latency_ms)}ms)` : ''}`,
+  };
+}
+
 function deriveExpression(s: TelemetryStoreState): ExpressionState {
   const intensity = useLayoutStore.getState().intensity;
-  const alarms = Array.isArray(s.doctor?.alarms) ? s.doctor!.alarms.length : 0;
-  const trainingState = String((s.training as Record<string, unknown> | null)?.state || 'idle');
+  const alarms = Array.isArray(s.doctor?.active_alarms) ? s.doctor!.active_alarms.length : 0;
+  const trainingState = String(s.training?.state || 'idle');
   return computeExpressionState(
     {
       lifecycleState: s.lifecycle?.state || 'awake',
-      transitioning: Boolean(s.lifecycle?.transitioning),
+      sleepState: String((s.sleep as Record<string, unknown> | null)?.state || ''),
+      transitioning: Boolean(s.lifecycle?.transitioning) || s.lifecycle?.state === 'transitioning',
       audioState: s.audio?.state || 'idle',
       audioMuted: Boolean(s.audio?.muted),
       inThink: s.inThink,
@@ -118,6 +140,7 @@ function deriveExpression(s: TelemetryStoreState): ExpressionState {
       dominantRegion: s.dominantRegion,
       topConceptLabel: s.topConceptLabel,
       affectDrives: s.affect.drives,
+      affectCuriosity: s.affect.curiosity ?? null,
       serenityScore: s.serenity?.score ?? null,
       serenityThreshold: s.serenity?.threshold ?? null,
       alarmCount: alarms,
@@ -336,6 +359,10 @@ export const useTelemetryStore = create<TelemetryStoreState>((set, get) => ({
             affect: snap.affect || curr.affect,
             sttLatencies: snap.audio?.stt_latencies?.slice(-20) || curr.sttLatencies,
             ttsLatencies: snap.audio?.tts_latencies?.slice(-20) || curr.ttsLatencies,
+            audioEvents:
+              curr.audioEvents.length === 0 && Array.isArray(snap.audio?.events)
+                ? snap.audio!.events!.filter((e) => e.event_type !== 'keepalive').slice(-30).map(audioLogItem)
+                : curr.audioEvents,
             ...genPatch,
           };
           return { ...merged, expression: deriveExpression(merged) };
@@ -356,6 +383,11 @@ export const useTelemetryStore = create<TelemetryStoreState>((set, get) => ({
           return { ...patch, expression: deriveExpression(next) };
         });
       } else if (msg.type === 'activation') {
+        // Feed the per-tier strength scale before any subscriber reads it
+        const peak = Array.isArray(msg.data.features)
+          ? msg.data.features.reduce((m, f) => Math.max(m, f.strength || 0), 0)
+          : 0;
+        observePeak(msg.data.tier, peak);
         // Fan out directly to 60fps Brain & Orb subscribers without React re-render
         for (const fn of activationListeners) {
           try {
@@ -368,8 +400,7 @@ export const useTelemetryStore = create<TelemetryStoreState>((set, get) => ({
         const now = Date.now();
         if (now - lastExprUpdate > 160 && Array.isArray(msg.data.features) && msg.data.features.length > 0) {
           lastExprUpdate = now;
-          const maxStr = Math.max(...msg.data.features.map((f) => f.strength || 0));
-          const energy = Math.min(1, maxStr / 22);
+          const energy = peakEnergy(msg.data.tier, peak);
           const topFeat = msg.data.features[0];
           const topLabel =
             topFeat?.label && !topFeat.label.startsWith('neuron_') && !topFeat.label.startsWith('feature_')
@@ -405,9 +436,15 @@ export const useTelemetryStore = create<TelemetryStoreState>((set, get) => ({
             audio: msg.data,
             sttLatencies: msg.data.stt_latencies?.slice(-20) || curr.sttLatencies,
             ttsLatencies: msg.data.tts_latencies?.slice(-20) || curr.ttsLatencies,
+            // gaia-audio's snapshot carries its recent history: show it until live events arrive
+            audioEvents:
+              curr.audioEvents.length === 0 && Array.isArray(msg.data.events)
+                ? msg.data.events.filter((e) => e.event_type !== 'keepalive').slice(-30).map(audioLogItem)
+                : curr.audioEvents,
           };
           return {
             audio: next.audio,
+            audioEvents: next.audioEvents,
             sttLatencies: next.sttLatencies,
             ttsLatencies: next.ttsLatencies,
             expression: deriveExpression(next),
@@ -415,23 +452,8 @@ export const useTelemetryStore = create<TelemetryStoreState>((set, get) => ({
         });
       } else if (msg.type === 'audio_event') {
         const ev = msg.data;
-        const time = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
-        const kind = ev.event_type.startsWith('stt')
-          ? 'stt'
-          : ev.event_type.startsWith('tts')
-            ? 'tts'
-            : ev.event_type.startsWith('gpu')
-              ? 'gpu'
-              : ev.event_type === 'error'
-                ? 'error'
-                : 'info';
-        const item: AudioLogItem = {
-          id: nextAudioId++,
-          time,
-          kind,
-          text: `[${ev.event_type}] ${ev.detail || ''}${ev.latency_ms ? ` (${Math.round(ev.latency_ms)}ms)` : ''}`,
-        };
-
+        const item = audioLogItem(ev);
+        const time = item.time;
         set((curr) => {
           const events = [...curr.audioEvents, item].slice(-60);
           const transcripts =

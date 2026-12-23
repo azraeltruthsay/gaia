@@ -13,6 +13,7 @@ import type {
   ServiceHealth,
   TelemetryMessage,
   TelemetrySnapshot,
+  TrainingSnapshot,
 } from './types.js';
 
 export interface TelemetryHubConfig {
@@ -321,7 +322,7 @@ export class TelemetryHub {
       this.fetchJson<LifecycleState>('/api/system/lifecycle/state'),
       this.fetchJson<Record<string, ConsciousnessTierState>>('/api/system/consciousness'),
       this.fetchJson<ServiceHealth[] | { services?: ServiceHealth[] }>('/api/system/services'),
-      this.fetchJson<Record<string, unknown>>('/api/system/sleep'),
+      this.fetchJson<Record<string, unknown>>('/api/hooks/sleep/status'),
     ]);
 
     const anyOk = Boolean(lifecycle || consciousness || servicesResp || sleep);
@@ -350,15 +351,28 @@ export class TelemetryHub {
     }
   }
 
+  /**
+   * GAIA's own affect lives in the KG as subject=self triples, one fact_type per
+   * class (affect_drive, affect_feels, ...). The level is the triple's
+   * confidence; the name (drive, emotion, topic) is the predicate's suffix.
+   */
+  private async fetchAffect(): Promise<AffectTriple[] | null> {
+    const pages = await Promise.all(
+      AFFECT_FACT_TYPES.map((ft) =>
+        this.fetchJson<{ items?: AffectTriple[] }>(`/api/palace/graph?fact_type=${ft}&limit=100`),
+      ),
+    );
+    if (pages.every((p) => p === null)) return null;
+    return pages.flatMap((p) => p?.items ?? []);
+  }
+
   private async pollSlow(): Promise<void> {
     if (!this.running) return;
     const [doctor, serenity, training, graphAffect] = await Promise.all([
       this.fetchJson<DoctorStatus>('/api/system/doctor/status'),
       this.fetchJson<SerenityStatus>('/api/chaos/serenity'),
       this.fetchJson<Record<string, unknown>>('/api/system/training/progress'),
-      this.fetchJson<{ items?: Array<{ subject?: string; predicate?: string; object?: string; fact_type?: string }> }>(
-        '/api/palace/graph?q=affect&limit=50',
-      ),
+      this.fetchAffect(),
     ]);
 
     if (doctor) {
@@ -370,44 +384,134 @@ export class TelemetryHub {
       this.broadcast({ type: 'state_update', key: 'serenity', data: serenity });
     }
     if (training) {
-      this.snapshot.training = training;
-      this.broadcast({ type: 'state_update', key: 'training', data: training });
+      this.snapshot.training = normalizeTraining(training);
+      this.broadcast({ type: 'state_update', key: 'training', data: this.snapshot.training });
     }
-    if (graphAffect?.items) {
-      const affect = parseAffectTriples(graphAffect.items);
+    if (graphAffect) {
+      const affect = parseAffectTriples(graphAffect);
       this.snapshot.affect = affect;
       this.broadcast({ type: 'state_update', key: 'affect', data: affect });
     }
   }
 }
 
-export function parseAffectTriples(
-  items: Array<{ subject?: string; predicate?: string; object?: string; fact_type?: string }>,
-): AffectSnapshot {
+export const AFFECT_FACT_TYPES = ['affect_drive', 'affect_feels', 'affect_curious_about', 'affect_trait'] as const;
+
+export interface AffectTriple {
+  subject?: string;
+  predicate?: string;
+  object?: string;
+  confidence?: number | null;
+  valid_from?: string | null;
+  fact_type?: string;
+}
+
+const HOUR_S = 3600;
+/** Same half-lives as gaia_common.utils.fact_types, so levels match what GAIA reads. */
+const AFFECT_HALFLIFE_S: Record<string, number> = {
+  affect_feels: 12 * HOUR_S,
+  affect_drive: 24 * HOUR_S,
+  affect_curious_about: 18 * HOUR_S,
+  affect_trait: 7 * 24 * HOUR_S,
+};
+const PREFIX_FACT_TYPE: Array<[string, string]> = [
+  ['feels_', 'affect_feels'],
+  ['drive_', 'affect_drive'],
+  ['curious_about_', 'affect_curious_about'],
+  ['trait_', 'affect_trait'],
+];
+
+/** Stored confidence × 0.5^(age / half-life), like recency.decayed_relevance. */
+export function decayedLevel(t: AffectTriple, now = Date.now()): number | null {
+  if (typeof t.confidence !== 'number' || !Number.isFinite(t.confidence)) return null;
+  const conf = Math.max(0, Math.min(1, t.confidence));
+  const pred = (t.predicate || '').toLowerCase();
+  const ft = t.fact_type || PREFIX_FACT_TYPE.find(([p]) => pred.startsWith(p))?.[1];
+  const hl = ft ? AFFECT_HALFLIFE_S[ft] : undefined;
+  const from = t.valid_from ? Date.parse(t.valid_from) : Number.NaN;
+  if (!hl || Number.isNaN(from)) return conf;
+  const ageS = Math.max(0, (now - from) / 1000);
+  return conf * Math.pow(0.5, ageS / hl);
+}
+
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+
+/** Turn GAIA's affect triples into named levels. Only her own (subject=self) count. */
+export function parseAffectTriples(items: AffectTriple[], now = Date.now()): AffectSnapshot {
   const drives: Record<string, number> = {};
-  const curious_about: string[] = [];
-  const feels: string[] = [];
+  const feelsLevels: Record<string, number> = {};
+  const curiousLevels: Record<string, number> = {};
 
   for (const t of items) {
+    if ((t.subject || 'self').toLowerCase() !== 'self') continue;
     const pred = (t.predicate || '').toLowerCase();
-    const obj = String(t.object || '');
-    const num = Number.parseFloat(obj);
-    if (pred.startsWith('drive_') || pred.includes('drive')) {
-      const key = pred.replace(/^drive_/, '').replace(/^has_drive_/, '');
-      if (!Number.isNaN(num)) {
-        drives[key] = Math.max(0, Math.min(1, num));
-      }
-    } else if (pred.includes('curious_about') && obj) {
-      curious_about.push(obj);
-    } else if (pred.includes('feels') && obj) {
-      feels.push(obj);
+    const raw = decayedLevel(t, now);
+    const level = raw === null ? null : clamp01(raw);
+    if (level === null) continue;
+    if (pred.startsWith('drive_')) {
+      drives[pred.slice('drive_'.length)] = level;
+    } else if (pred.startsWith('feels_')) {
+      const name = pred.slice('feels_'.length);
+      feelsLevels[name] = Math.max(feelsLevels[name] ?? 0, level);
+    } else if (pred.startsWith('curious_about_')) {
+      const topic = pred.slice('curious_about_'.length).replace(/_/g, ' ').trim();
+      if (topic) curiousLevels[topic] = Math.max(curiousLevels[topic] ?? 0, level);
     }
   }
 
+  const top = (m: Record<string, number>, n: number) =>
+    Object.entries(m)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, n)
+      .map(([k]) => k);
+
   return {
     drives,
-    curious_about: curious_about.slice(0, 6),
-    feels: feels.slice(0, 6),
-    updatedAt: Date.now(),
+    feels: top(feelsLevels, 6),
+    feelsLevels,
+    curious_about: top(curiousLevels, 6),
+    curiosity: Object.values(curiousLevels).reduce((m, v) => Math.max(m, v), 0),
+    updatedAt: now,
+  };
+}
+
+const STALE_TRAINING_MS = 24 * 3600 * 1000;
+
+/**
+ * /api/system/training/progress splits state between the manager and the
+ * trainer's progress file. Merge them the way the legacy dashboard does, but
+ * let a failure or completion older than a day read as idle, so a run from
+ * weeks ago doesn't keep the Lab rail in alarm.
+ */
+export function normalizeTraining(raw: Record<string, unknown>, now = Date.now()): TrainingSnapshot {
+  const mgr = (raw.manager || {}) as Record<string, unknown>;
+  const pf = (raw.progress_file || {}) as Record<string, unknown>;
+  const mgrState = String(mgr.state || '');
+  const pfState = String(pf.state || '');
+  let state: string;
+  if (mgrState === 'training' || pfState === 'training') state = 'training';
+  else if (mgrState === 'complete' && pfState === 'failed') state = 'failed';
+  else if (mgrState === 'complete' || pfState === 'completed') state = 'completed';
+  else state = pfState || mgrState || 'idle';
+
+  const ts = typeof pf.timestamp === 'number' ? pf.timestamp * 1000 : null;
+  if (state !== 'training' && ts !== null && now - ts > STALE_TRAINING_MS) state = 'idle';
+
+  const step = Number(pf.step || mgr.subprocess_step || 0);
+  const total = Number(pf.total_steps || 0);
+  const rawLoss = (pf.loss ?? mgr.subprocess_loss) as number | undefined;
+  const loss = typeof rawLoss === 'number' && (rawLoss !== 0 || state === 'training') ? rawLoss : null;
+  const adapterDir = String(pf.adapter_dir || '');
+  return {
+    state,
+    progress: typeof mgr.progress === 'number' && mgr.progress > 0 ? mgr.progress : total > 0 ? step / total : 0,
+    step,
+    total_steps: total,
+    loss,
+    adapter: String(mgr.current_adapter || adapterDir.split('/').pop() || ''),
+    message: String(mgr.message || ''),
+    error: String(pf.error || ''),
+    updated_at: typeof pf.timestamp_iso === 'string' ? pf.timestamp_iso : null,
+    loss_history: Array.isArray(pf.loss_history) ? (pf.loss_history as number[]).filter((n) => typeof n === 'number') : [],
   };
 }

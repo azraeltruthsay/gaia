@@ -6,7 +6,7 @@ import {
   mapSynapseGraphToEdges,
 } from '@/components/brain/brainGeometry';
 import { parseNdjsonChunk } from '@/stores/chatStore';
-import { parseAffectTriples } from '../server/telemetryHub';
+import { decayedLevel, normalizeTraining, parseAffectTriples } from '../server/telemetryHub';
 
 describe('Neural Brain Geometry & Synapse Graph Mapping', () => {
   it('generates deterministic Core and Prime neuron bundles including shared Somatosensory', () => {
@@ -38,29 +38,61 @@ describe('Neural Brain Geometry & Synapse Graph Mapping', () => {
         ],
         edges: [
           { source: '35:100', target: '12:200', kind: 'causal', weight: 0.85, polarity: 'inhibitory' },
+          { source: '12:200', target: '35:100', kind: 'coactivation', jaccard: 0.4, cofire: 12 },
         ],
       },
       neurons,
     );
-    expect(edges).toHaveLength(1);
+    expect(edges).toHaveLength(2);
     expect(edges[0].kind).toBe('causal');
+    expect(edges[1].kind).toBe('coactivation');
+    expect(edges[1].weight).toBeCloseTo(0.4); // coactivation strength comes from jaccard
     expect(edges[0].polarity).toBe(-1);
     expect(edges[0].srcLabel).toBe('deliberation');
   });
 });
 
 describe('Telemetry Affect & NDJSON Parsers', () => {
-  it('extracts Affect KG drives, curiosities, and feels cleanly', () => {
-    const snap = parseAffectTriples([
-      { predicate: 'drive_curiosity', object: '0.72' },
-      { predicate: 'drive_coherence', object: '0.94' },
-      { predicate: 'curious_about', object: 'shader_morphing' },
-      { predicate: 'feels', object: 'serene' },
-    ]);
-    expect(snap.drives.curiosity).toBeCloseTo(0.72);
-    expect(snap.drives.coherence).toBeCloseTo(0.94);
-    expect(snap.curious_about).toContain('shader_morphing');
-    expect(snap.feels).toContain('serene');
+  // Shapes below are copied from live /api/palace/graph?fact_type=affect_* rows.
+  const NOW = Date.parse('2026-12-22T14:19:13Z');
+  it('reads drive levels from confidence and names from the predicate', () => {
+    const snap = parseAffectTriples(
+      [
+        { subject: 'self', predicate: 'drive_novelty', object: 'drive_state', confidence: 0.35, valid_from: '2026-12-22T14:19:13+00:00', fact_type: 'affect_drive' },
+        { subject: 'self', predicate: 'drive_competence', object: 'drive_state', confidence: 0.6, valid_from: '2026-12-21T14:19:13+00:00', fact_type: 'affect_drive' },
+        { subject: 'self', predicate: 'curious_about_shader_morphing', object: 'attention_state', confidence: 0.55, valid_from: '2026-12-22T14:19:13+00:00', fact_type: 'affect_curious_about' },
+        { subject: 'self', predicate: 'feels_calm', object: 'affect_state', confidence: 0.5, valid_from: '2026-12-22T14:19:13+00:00', fact_type: 'affect_feels' },
+        { subject: 'azrael', predicate: 'drive_novelty', object: 'drive_state', confidence: 0.99, fact_type: 'affect_drive' },
+      ],
+      NOW,
+    );
+    expect(snap.drives.novelty).toBeCloseTo(0.35); // fresh: no decay; someone else's triple ignored
+    expect(snap.drives.competence).toBeCloseTo(0.3); // one 24h half-life old
+    expect(snap.curious_about).toEqual(['shader morphing']);
+    expect(snap.curiosity).toBeCloseTo(0.55);
+    expect(snap.feels).toEqual(['calm']);
+  });
+
+  it('decays like recency.decayed_relevance', () => {
+    const t = { predicate: 'feels_irritation', confidence: 0.8, valid_from: '2026-12-22T02:19:13Z' };
+    expect(decayedLevel(t, NOW)).toBeCloseTo(0.4); // 12h = one affect_feels half-life
+    expect(decayedLevel({ predicate: 'drive_x', confidence: 0.4 }, NOW)).toBeCloseTo(0.4); // no timestamp, no decay
+    expect(decayedLevel({ predicate: 'drive_x', object: '0.9' }, NOW)).toBeNull();
+  });
+
+  it('merges training manager and progress file, letting old failures go idle', () => {
+    const raw = {
+      manager: { state: 'idle', progress: 0, subprocess_step: 0, subprocess_loss: 0 },
+      progress_file: { state: 'failed', step: 0, total_steps: 0, loss: 0, adapter_dir: '/m/gaia_persona_v1', error: 'Failed to setup QLoRA trainer', timestamp: 1796154375 },
+    };
+    const weeksLater = normalizeTraining(raw, 1796154375_000 + 21 * 86400_000);
+    expect(weeksLater.state).toBe('idle');
+    expect(weeksLater.error).toContain('QLoRA');
+    expect(weeksLater.adapter).toBe('gaia_persona_v1');
+    expect(weeksLater.loss).toBeNull();
+    expect(normalizeTraining(raw, 1796154375_000 + 60_000).state).toBe('failed');
+    const live = normalizeTraining({ manager: { state: 'training', progress: 0.25 }, progress_file: { state: 'training', step: 50, total_steps: 200, loss: 1.2 } });
+    expect(live).toMatchObject({ state: 'training', progress: 0.25, step: 50, total_steps: 200, loss: 1.2 });
   });
 
   it('parses valid NDJSON chat chunks and ignores empty/malformed lines', () => {
