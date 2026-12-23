@@ -1953,13 +1953,15 @@ async def process_packet(packet_data: Dict[str, Any]):
             # meaningless noise for a tool that was never real, and it's
             # exactly what showed up as a bare "failed tool call" with no
             # actual poem (live repro, 2026-09-02).
-            _META_VERBS = {"search", "do", "learn", "remember", "ask"}
-            _tool_allowlist_active = bool(getattr(packet.context, "available_mcp_tools", None))
-            _valid_tool_names = (
-                {n.lower() for n in (packet.context.available_mcp_tools or [])}
-                | _META_VERBS | {"expand_context"}
-            )
+            # nxxl (2026-12-23): a packet without a list (Discord's) used to
+            # skip this check, and so did a real tool with an action it doesn't
+            # have (worldbuild(poe)); both went to MCP with their status shown.
+            # call_problem checks both, against every tool gaia-mcp knows when
+            # the packet names none.
+            from gaia_common.utils.domain_tools import call_problem as _call_problem
+            _turn_allowlist = list(getattr(packet.context, "available_mcp_tools", None) or [])
             _invalid_tool_ids: set = set()
+            _unknown_action_ids: set = set()  # of those, a real tool's made-up action
 
             # Degenerate-repetition guard (live repro, 2026-09-02): Core
             # occasionally never closes a single <tool_call>/<tool_calling:>
@@ -2080,9 +2082,20 @@ async def process_packet(packet_data: Dict[str, Any]):
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
                                         continue
 
-                                    if _tool_allowlist_active and pe.tool_name.lower() not in _valid_tool_names:
+                                    _problem = _call_problem(pe.tool_name, pe.tool_action or "", _turn_allowlist)
+                                    if _problem == "unknown_action":
+                                        # The tool is real: the failure path below
+                                        # plants 72sk's action-gap seed, not vp52's.
                                         logger.warning(
-                                            "Hallucinated tool call (not in available_mcp_tools): %s(%s) — "
+                                            "Hallucinated action on a real tool: %s(%s) — "
+                                            "skipping MCP round-trip, no plumbing shown to user",
+                                            pe.tool_name, pe.tool_action,
+                                        )
+                                        _invalid_tool_ids.add(id(pe))
+                                        _unknown_action_ids.add(id(pe))
+                                    elif _problem:
+                                        logger.warning(
+                                            "Hallucinated tool call (no such tool): %s(%s) — "
                                             "skipping MCP round-trip, no plumbing shown to user",
                                             pe.tool_name, pe.tool_action,
                                         )
@@ -2248,7 +2261,9 @@ async def process_packet(packet_data: Dict[str, Any]):
                             # return the same "not a valid, implemented tool" error).
                             rpc_result = {
                                 "ok": False,
-                                "error": f"Tool '{tc.tool_name}' is not a valid, implemented tool.",
+                                "error": (f"Unknown action '{tc.tool_action}' for domain '{tc.tool_name}'."
+                                          if id(tc) in _unknown_action_ids
+                                          else f"Tool '{tc.tool_name}' is not a valid, implemented tool."),
                             }
                         elif tc.tool_name == "expand_context":
                             # CFR Phase 2b page-fault: resolve a BLURred turn's full
@@ -2436,8 +2451,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                                 # hallucinated attempt in production (2026-09-02
                                 # live repro) — name the false belief directly
                                 # instead of a vague failure acknowledgment.
+                                _false_belief = (
+                                    f"The tool '{tc.tool_name}' has no action '{tc.tool_action}'"
+                                    if id(tc) in _unknown_action_ids else
+                                    f"There is no tool named '{tc.tool_name}'")
                                 _hint = (
-                                    f"There is no tool named '{tc.tool_name}' — you do not have that "
+                                    f"{_false_belief} — you do not have that "
                                     "capability and never did. Do not attempt any other tool call for "
                                     "this request. Write the content the user asked for yourself, "
                                     "directly, in plain text, right now."

@@ -544,6 +544,15 @@ def offers_tools(intent: str, packet=None) -> bool:
     """
     if (intent or "").lower() in TOOL_FREE_INTENTS:
         return False
+    if packet is not None:
+        # nxxl: a plain creative ask ("make a haiku") gets no tool schema; with
+        # it in front of her she called poetry(rhyme) instead of writing.
+        try:
+            from gaia_core.cognition.nlu.intent_detection import needs_no_tool
+            if needs_no_tool(getattr(getattr(packet, "content", None), "original_prompt", "") or ""):
+                return False
+        except Exception:
+            logger.debug("creative-request check failed (non-fatal)", exc_info=True)
     return not (packet is not None and tool_already_executed(packet))
 
 

@@ -1323,6 +1323,26 @@ def is_recent_recall(text: str) -> bool:
     return bool(stripped) and len(stripped) <= 200 and bool(_RECENT_RECALL_RE.search(stripped))
 
 
+# nxxl: "Can you please make a haiku for me?" is answered by writing one. Her
+# selector was still asked whether it needed a tool, the tool schema was in
+# the prompt, and she reached for poetry(rhyme) and worldbuild(poe). Narrower
+# than is_creative_request (which only skips grounding): a lookup, a tool, or
+# her own things leave the tool decision where it was.
+_TOOL_SIGNAL_RE = re.compile(
+    r"://|\b(?:recite|quote|read\s+me|lyrics|look\s+up|search|find|google|famous|existing|"
+    r"real|the\s+(?:poem|story|song)|(?-i:by\s+[A-Z]\w*)|save|file|notebook|notes|palace|remember|"
+    r"post|send|discord|channel|my|our|your)\b|\.(?:md|txt|json|py)\b", re.I)
+
+
+def needs_no_tool(text: str) -> bool:
+    """A plain ask for new writing she makes herself ("make a haiku", "tell me
+    a joke about penguins"): nothing to look up, no tool to call. Not a request
+    for an existing work ("a poem by Frost"), nor one about her own things or
+    theirs ("a story about my campaign"), which may need a lookup."""
+    ask = asking_text(text or "").strip()
+    return is_creative_request(ask) and not _TOOL_SIGNAL_RE.search(ask)
+
+
 # 2026-11-17: names the person made up are theirs, not the web's. "The nation
 # is called Llasak and the capital city is called Leshen. The ruling family
 # are the Neraly family." searched the web for all three; "Leshen" is a

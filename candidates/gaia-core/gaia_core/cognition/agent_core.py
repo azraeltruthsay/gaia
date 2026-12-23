@@ -6996,6 +6996,12 @@ Start your response with the first line of the file."""
         text = asking_text(user_input or "").strip()
         if not text:
             return False
+        # nxxl: new writing she makes herself needs no lookup; asked anyway,
+        # the selector's answer was the place a made-up tool got started.
+        from gaia_core.cognition.nlu.intent_detection import needs_no_tool
+        if needs_no_tool(text):
+            logger.info("Tool routing: no selector — a creative request, she writes it herself")
+            return False
         # d3px.5: the turn's one reading decides; the label only without it.
         from gaia_core.cognition.intent_shadow import minds_say_just_talk
         _talk = minds_say_just_talk(minds)

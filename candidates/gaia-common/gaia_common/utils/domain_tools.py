@@ -1028,6 +1028,43 @@ def validate_domain_call(domain: str, action: str) -> str:
     return ACTION_TO_LEGACY[key]
 
 
+# Her meta-verbs (build_meta_verb_catalog) and the local CFR recall: names that
+# are real without being an MCP domain.
+META_VERBS = frozenset({"search", "do", "learn", "remember", "ask"})
+LOCAL_TOOLS = frozenset({"expand_context"})
+
+
+def known_tool_names() -> Set[str]:
+    """Every tool name gaia-mcp will run: the domains and the legacy names they
+    map to. The fallback allowlist when a packet carries none (nxxl: Discord's
+    packets don't, so a made-up poetry() call went to MCP and its
+    "[calling]"/"[failed]" status went to the chat)."""
+    return {d.lower() for d in DOMAIN_TOOLS} | {n.lower() for n in LEGACY_TO_DOMAIN}
+
+
+def call_problem(tool: str, action: str = "", allowlist=None) -> Optional[str]:
+    """Why a call she wrote can't run, or None if it can (nxxl).
+
+    "unknown_tool": no such tool (poetry(rhyme), poet()). "unknown_action": a
+    real tool, an action it doesn't have, not even as a near-miss
+    (worldbuild(poe)). `allowlist` is the turn's available_mcp_tools; without
+    one every tool gaia-mcp knows counts. A call with no action is left to
+    gaia-mcp, which says what's missing."""
+    name = (tool or "").strip().lower()
+    if not name:
+        return "unknown_tool"
+    if name in META_VERBS or name in LOCAL_TOOLS:
+        return None
+    valid = {str(n).lower() for n in allowlist} if allowlist else known_tool_names()
+    if name not in valid:
+        return "unknown_tool"
+    spec = DOMAIN_TOOLS.get(name)
+    act = (action or "").strip()
+    if spec and not spec.get("dynamic") and act and _canonical(name, act) is None:
+        return "unknown_action"
+    return None
+
+
 def is_sensitive(domain: str, action: str) -> bool:
     """Check if a domain+action requires approval. A near-miss or synonym is
     judged as the action it resolves to: "mark_trusted" is trust_domain."""
