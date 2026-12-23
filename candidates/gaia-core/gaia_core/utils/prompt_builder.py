@@ -1092,7 +1092,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # Inject the current time at the top of the persona anchor so models
     # always see it early — prevents "I don't know the time" responses.
     import time as _time
-    _current_time = _time.strftime('%Y-%m-%d %H:%M:%S UTC', _time.gmtime())
+    _current_time = _time.strftime('%Y-%m-%d %H:%M UTC', _time.gmtime())
     # For planning/brainstorming/code intents, add depth instruction
     _intent_val = ""
     try:
@@ -1643,7 +1643,10 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     elif kv_prefix_active or _use_compact:
         # Minimal context marker so the model knows its foundation is loaded
         import time as _time
-        _current_time = _time.strftime('%Y-%m-%d %H:%M:%S UTC', _time.gmtime())
+        # Minute resolution (yj81): this line sits ~15 tokens into the prompt,
+        # and a seconds clock made every turn's prefix differ there, so the
+        # engine's KV prefix reuse re-read everything after it.
+        _current_time = _time.strftime('%Y-%m-%d %H:%M UTC', _time.gmtime())
         # "Persona: prime" (the persona file's name) on a Core turn reads as
         # "you are Prime" (8ebr): a tier name isn't shown as a persona.
         _persona_line = ("" if str(persona_id).lower() in ("prime", "core", "cpu_prime")
@@ -1823,7 +1826,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             from gaia_common.utils.locality import local_now
             _clock = local_now().strftime("%-I:%M %p %Z, %A %B %d, %Y")
         except Exception:
-            _clock = _tc_time.strftime("%Y-%m-%d %H:%M:%S UTC", _tc_time.gmtime())
+            _clock = _tc_time.strftime("%Y-%m-%d %H:%M UTC", _tc_time.gmtime())
 
         # ── Compact Prompt (~200 tokens) ─────────────────────────────
         # The identity-baked model knows who it is, its rules, and its

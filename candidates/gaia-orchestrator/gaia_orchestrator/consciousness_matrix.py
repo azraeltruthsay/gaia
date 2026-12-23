@@ -52,8 +52,11 @@ class TierState:
     loading: bool = False  # uxfh: the engine reports a load in progress
     error: str = ""
     # gqqd: the last Neural Handoff across a gear shift: {"at", "result",
-    # "tokens"}; result is replayed / capture_failed / replay_failed. The
-    # doctor alarms on a failure (it failed silently for three weeks).
+    # "tokens", "cached_prefix_tokens", "live_kv_tokens", "text_age_s", ...};
+    # result is replayed / own_prefix / nothing_held / skipped_stale /
+    # capture_failed / replay_failed. "tokens" is the carried text's own
+    # length as the replay read it (yj81). The doctor alarms on a failure (it
+    # failed silently for three weeks); skipped_stale is not one.
     last_handoff: Optional[dict] = None
 
     @property
@@ -912,22 +915,85 @@ class ConsciousnessMatrix:
     # Shared path for context handoff files (inside gaia-shared Docker volume)
     _HANDOFF_DIR = "/shared/kvcache"
 
+    # yj81: the carried text is skipped, not replayed, when it is older
+    # than this. Its age is the text's own (when that prompt last ran, as
+    # far as can be told), not the capture file's.
+    _MAX_TEXT_AGE_S = float(os.environ.get("NEURAL_HANDOFF_MAX_TEXT_AGE_S", "600"))
+    # Where gaia_cpp saves each model's last prompt on release (engine
+    # GAIA_CPP_CONTINUITY_DIR); read only, to date a restored text.
+    _CONTINUITY_DIR = os.environ.get("GAIA_CPP_CONTINUITY_DIR", "/shared/kv_states/continuity")
+    _TEXT_SEEN_MAX = 32
+
     @staticmethod
     def _note_handoff(state: "TierState", captured: Optional[dict], result: dict,
-                      replayed: str) -> None:
+                      replayed) -> None:
         """Record how the Neural Handoff across this gear shift went (gqqd).
-        replayed: what _replay_context returned."""
+        replayed: what _replay_context returned: a dict with "result" and the
+        replay's usage, or (older callers) the bare result string.
+
+        yj81: "tokens" is the carried text's own length, as the replay read it
+        (usage.prompt_tokens), and "cached_prefix_tokens" how much of it the
+        new model already held; the capture's prefix_tokens is the old
+        model's live KV (seq 0), kept as "live_kv_tokens" for what it is."""
+        info = dict(replayed) if isinstance(replayed, dict) else {"result": replayed or ""}
         if captured is None:
             outcome = "capture_failed"
         elif not captured:
             outcome = "nothing_held"
         else:
-            outcome = replayed or "replay_failed"
+            outcome = info.get("result") or "replay_failed"
         result["neural_handoff"] = outcome
-        state.last_handoff = {"at": time.time(), "result": outcome,
-                              "tokens": int((captured or {}).get("prefix_tokens", 0) or 0)}
-        log = logger.info if outcome in ("replayed", "nothing_held", "own_prefix") else logger.warning
-        log("Neural Handoff for %s: %s", state.tier, outcome)
+        rec = {"at": time.time(), "result": outcome,
+               "tokens": info.get("prompt_tokens"),
+               "cached_prefix_tokens": info.get("cached_prefix_tokens"),
+               "live_kv_tokens": int((captured or {}).get("prefix_tokens", 0) or 0)}
+        for k in ("text_age_s", "text_age_from", "source", "backend", "elapsed_s"):
+            if info.get(k) is not None:
+                rec[k] = info[k]
+        state.last_handoff = rec
+        log = logger.info if outcome in ("replayed", "nothing_held", "own_prefix",
+                                         "skipped_stale") else logger.warning
+        log("Neural Handoff for %s: %s (text %s tok, %s already cached, text age %s)",
+            state.tier, outcome, rec["tokens"], rec["cached_prefix_tokens"],
+            f"{rec['text_age_s']:.0f}s" if rec.get("text_age_s") is not None else "?")
+
+    @staticmethod
+    def _text_hash(text: str) -> str:
+        import hashlib
+        return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+    def _text_last_ran(self, text: str, data: dict, seen: Dict[str, float],
+                       now: float) -> tuple:
+        """When the carried text last ran, as far as can be told (yj81, bug 1).
+
+        The engine's export doesn't say (gaia_cpp keeps the prompt, not its
+        time, and restores days-old .prompt.txt as if current), so:
+        1. the export's own "prompt_at", if an engine sends one;
+        2. the first time this exact text was captured before (kept in the
+           handoff file): it existed then, so it is at least that old;
+        3. the mtime of a saved continuity .prompt.txt holding this exact text
+           (read before the unload rewrites it): it existed when saved.
+        Returns (timestamp, which). New text with no engine time counts as
+        current: a conversation prompt changes every turn."""
+        at = data.get("prompt_at")
+        if isinstance(at, (int, float)) and at > 0:
+            return float(at), "engine"
+        best, which = now, "new_text"
+        h = self._text_hash(text)
+        if h in seen and seen[h] < best:
+            best, which = float(seen[h]), "seen_before"
+        try:
+            d = Path(self._CONTINUITY_DIR)
+            if d.is_dir():
+                size = len(text.encode("utf-8", "replace"))
+                for f in d.glob("*.prompt.txt"):
+                    st = f.stat()
+                    if st.st_size == size and st.st_mtime < best \
+                            and f.read_text(encoding="utf-8", errors="replace") == text:
+                        best, which = st.st_mtime, "continuity_file"
+        except OSError:
+            pass
+        return best, which
 
     async def _capture_context(self, tier: str, endpoint: str) -> Optional[dict]:
         """Capture the engine's context before a gear shift unloads it.
@@ -948,12 +1014,29 @@ class ConsciousnessMatrix:
                         # Persist to shared volume for the CPU backend to pick up
                         handoff_path = Path(self._HANDOFF_DIR) / tier / "handoff_context.json"
                         handoff_path.parent.mkdir(parents=True, exist_ok=True)
+                        now = time.time()
+                        text = data.get("prefix_text") or ""
+                        seen: Dict[str, float] = {}
+                        try:   # texts captured before, and when first seen (yj81)
+                            seen = {k: float(v) for k, v in (json.loads(
+                                handoff_path.read_text()).get("text_seen") or {}).items()}
+                        except Exception:
+                            seen = {}
+                        text_at, text_from = self._text_last_ran(text, data, seen, now) \
+                            if text else (now, "no_text")
+                        if text:
+                            h = self._text_hash(text)
+                            seen[h] = min(seen.get(h, now), text_at)
+                            seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-self._TEXT_SEEN_MAX:])
                         handoff_path.write_text(json.dumps({
                             "segments": data["segments"],
                             "prefix_text": data["prefix_text"],
                             "prefix_tokens": data["prefix_tokens"],
-                            "captured_at": time.time(),
+                            "captured_at": now,
+                            "text_at": text_at,
+                            "text_at_from": text_from,
                             "from_backend": data.get("source", "gaia_engine"),
+                            "text_seen": seen,
                         }, indent=2))
                         logger.info(
                             "Neural Handoff: captured %d tokens (%d segments) from %s → %s",
@@ -970,7 +1053,7 @@ class ConsciousnessMatrix:
             logger.warning("Neural Handoff: context capture failed for %s: %s", tier, e)
         return None
 
-    async def _replay_context(self, tier: str, endpoint: str) -> str:
+    async def _replay_context(self, tier: str, endpoint: str) -> dict:
         """Carry the captured context into the newly loaded model.
 
         gaia_cpp (and llama-server): the context text is prefilled with a
@@ -980,50 +1063,89 @@ class ConsciousnessMatrix:
         set with /cache/update; text from gaia_cpp has nothing it can use,
         so its own restored prefix stands ("own_prefix", not a failure).
 
-        Returns "replayed", "own_prefix" or "replay_failed".
+        Returns a dict: "result" is "replayed", "own_prefix", "skipped_stale"
+        or "replay_failed"; after a text replay it carries the replay's usage
+        (prompt_tokens = the carried text's own length, cached_prefix_tokens =
+        how much of it the new model already held; yj81), and the text's age.
         """
+        out: dict = {"result": "replay_failed"}
         handoff_path = Path(self._HANDOFF_DIR) / tier / "handoff_context.json"
         if not handoff_path.exists():
             logger.warning("Neural Handoff: no context file for %s at %s", tier, handoff_path)
-            return "replay_failed"
+            return out
         try:
             context = json.loads(handoff_path.read_text())
             prefix_text = context.get("prefix_text", "")
             segments = context.get("segments") or {}
-            age = time.time() - context.get("captured_at", 0)
-            if age > 600:   # don't replay stale context
-                logger.info("Neural Handoff: context for %s is %.0fs old, skipping replay", tier, age)
-                return "replay_failed"
+            now = time.time()
+            out["source"] = context.get("from_backend")
+            age = now - context.get("captured_at", 0)
+            if age > 600:   # the capture file itself is left over from another shift
+                logger.info("Neural Handoff: capture for %s is %.0fs old, skipping replay", tier, age)
+                out["result"] = "skipped_stale"
+                out["text_age_from"] = "capture_file"
+                out["text_age_s"] = round(age, 1)
+                return out
+            # yj81 (bug 1): the text's own age, not the capture's. A capture
+            # file written a second ago can hold a prompt that last ran days
+            # ago (gaia_cpp restores .prompt.txt at load).
+            text_age = now - float(context.get("text_at") or context.get("captured_at") or 0)
+            out["text_age_s"] = round(text_age, 1)
+            out["text_age_from"] = context.get("text_at_from") or "capture_file"
+            if prefix_text.strip() and text_age > self._MAX_TEXT_AGE_S:
+                logger.info("Neural Handoff: %s's carried text last ran %.0fs ago (> %.0fs, by %s), "
+                            "skipping replay", tier, text_age, self._MAX_TEXT_AGE_S,
+                            out["text_age_from"])
+                out["result"] = "skipped_stale"
+                return out
             async with httpx.AsyncClient(timeout=60.0) as client:
                 backend = ""
                 try:
                     backend = (await client.get(f"{endpoint}/health")).json().get("backend", "")
                 except Exception:
                     pass
+                out["backend"] = backend or None
                 if backend == "engine":   # torch worker: segments or its own prefix
                     if not segments:
                         logger.info("Neural Handoff: %s's torch engine keeps its own persisted prefix", tier)
-                        return "own_prefix"
+                        out["result"] = "own_prefix"
+                        return out
                     resp = await client.post(f"{endpoint}/cache/update", json=segments)
                     ok = resp.status_code == 200
                     logger.info("Neural Handoff: %s %d segment(s) into %s's torch engine",
                                 "set" if ok else "could not set", len(segments), tier)
-                    return "replayed" if ok else "replay_failed"
+                    out["result"] = "replayed" if ok else "replay_failed"
+                    return out
                 if not prefix_text.strip():
-                    return "replay_failed"
+                    return out
+                t0 = time.monotonic()
                 resp = await client.post(
                     f"{endpoint}/v1/completions",
                     json={"prompt": prefix_text, "max_tokens": 1, "temperature": 0.0},
                 )
+                out["elapsed_s"] = round(time.monotonic() - t0, 2)
                 if resp.status_code == 200:
-                    logger.info("Neural Handoff: replayed %d tokens into %s (%s, %.1fs old)",
-                                context.get("prefix_tokens", 0), tier, backend or "?", age)
-                    return "replayed"
+                    usage = {}
+                    try:
+                        usage = (resp.json() or {}).get("usage") or {}
+                    except Exception:
+                        usage = {}
+                    for k in ("prompt_tokens", "cached_prefix_tokens"):
+                        if isinstance(usage.get(k), (int, float)):
+                            out[k] = int(usage[k])
+                    logger.info("Neural Handoff: replayed into %s (%s): prompt_tokens=%s "
+                                "cached_prefix_tokens=%s in %.1fs; text %.0fs old (%s)",
+                                tier, backend or "?", out.get("prompt_tokens"),
+                                out.get("cached_prefix_tokens"), out["elapsed_s"],
+                                text_age, out["text_age_from"])
+                    out["result"] = "replayed"
+                    return out
                 logger.warning("Neural Handoff: replay failed for %s (HTTP %d): %s",
                                tier, resp.status_code, resp.text[:200])
         except Exception as e:
             logger.warning("Neural Handoff: replay failed for %s: %s", tier, e)
-        return "replay_failed"
+        out["result"] = "replay_failed"
+        return out
 
     async def _notify_core_refresh_pool(self):
         """Tell gaia-core to clear stale GPU model entries from its pool.
