@@ -670,11 +670,13 @@ services:
       - EMBEDDING_MODEL=all-MiniLM-L6-v2
       # Training limits + GPU memory optimization
       - MAX_TRAINING_CONTENT_KB=500
+      # Expandable segments alone (ngsd, 2026-12-22): a second entry here added
+      # max_split_size_mb:256, which fragmented the pool and on WSL filled the
+      # card to 16 GB during SAE training ("CUDA driver error: device not ready").
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
       # Training uses bf16 base + BnB NF4 quantization (proper gradient flow)
       # AWQ model is for inference only (GEMM kernels lack backward pass)
       - BASE_MODEL_PATH=${BASE_MODEL_PATH:-/models/prime}
-      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:256
       # Logging
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
 
