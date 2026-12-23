@@ -2590,7 +2590,14 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     _system_tokens = count_tokens(_system_text)
     _SYSTEM_BUDGET = 2000 if _small_context else 3000  # tokens
 
-    if _system_tokens > _SYSTEM_BUDGET:
+    # PROMPT_BUDGET_TRIM ships off (staged enable): the old trim matched
+    # almost nothing, so turning this on changes ~37% of Core's prompts and
+    # drops the conversation timeline first. Measure before enabling.
+    _trim_on = os.getenv("PROMPT_BUDGET_TRIM", "0").strip().lower() in ("1", "true", "yes", "on")
+    if _system_tokens > _SYSTEM_BUDGET and not _trim_on:
+        logger.info("System prompt over budget: %d tokens (budget: %d); trim off (PROMPT_BUDGET_TRIM=0)",
+                    _system_tokens, _SYSTEM_BUDGET)
+    elif _system_tokens > _SYSTEM_BUDGET:
         logger.warning("System prompt over budget: %d tokens (budget: %d). Trimming.",
                         _system_tokens, _SYSTEM_BUDGET)
         system_content_parts, _removed = trim_to_budget(system_content_parts, _SYSTEM_BUDGET)

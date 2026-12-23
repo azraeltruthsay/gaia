@@ -73,6 +73,7 @@ def _over_budget_packet():
 
 
 def test_built_prompt_over_budget_trims_timeline_keeps_protected(_offline, monkeypatch):
+    monkeypatch.setenv("PROMPT_BUDGET_TRIM", "1")
     calls = []
 
     def spy(parts, budget, count=None):
@@ -90,3 +91,13 @@ def test_built_prompt_over_budget_trims_timeline_keeps_protected(_offline, monke
     # Higher sections stay once it fits.
     assert "marker-grounding" in system
     assert prompt_builder.count_tokens(system) <= 2000
+
+
+def test_trim_ships_off(_offline, monkeypatch):
+    monkeypatch.delenv("PROMPT_BUDGET_TRIM", raising=False)
+    calls = []
+    monkeypatch.setattr(prompt_builder, "trim_to_budget",
+                        lambda *a, **k: calls.append(a) or (a[0], []))
+    system = prompt_builder.build_from_packet(_over_budget_packet())[0]["content"]
+    assert calls == []
+    assert "CONVERSATION TIMELINE" in system
