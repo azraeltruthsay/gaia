@@ -296,7 +296,30 @@ def confirm_direct(claim: str, reply: str, evidence: str, question: str, generat
                 "found" if real else "missing")
     if supported is None or not real:
         return UNVERIFIED
+    if supported and os.environ.get("GROUNDING_QUOTE_CHECK", "1") != "0":
+        changed = changed_from_quote(claim, quote)
+        if changed:
+            logger.info("Direct check: she called it supported, but the line she quoted doesn't hold %s", changed[:3])
+            return CONFIRMED
     return REJECTED if supported else CONFIRMED
+
+
+def changed_from_quote(claim: str, quote: str) -> list:
+    """Names and numbers in the claim that the line she quoted doesn't hold.
+
+    She reads well and compares badly (hglq.3, 2026-12-22): quoting "Cognitive
+    Focus and Resolution" she called "Cognitive Storage and Resolution"
+    supported, and the atlas showed no sign she registered the change. Code
+    compares. A number counts only where her line has numbers: a list's item
+    number ("... deployments 4.") isn't a change. On pool 2 this took the vote
+    from 86 to 130 of 148 swaps caught (alarms on true rewordings 24 -> 46 of
+    511); on pool 1, swaps 34 -> 39 of 44, exact claims flagged 1 -> 3 of 78.
+    """
+    from gaia_core.cognition.second_mind import unbacked
+    out = unbacked(claim, quote)
+    if not re.search(r"\d", quote or ""):
+        out = [x for x in out if not re.fullmatch(r"[\d.,]+", x)]
+    return out
 
 
 def confirm_lexical(claim: str, reply: str, evidence: str, question: str = "") -> str:
