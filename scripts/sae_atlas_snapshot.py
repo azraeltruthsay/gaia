@@ -19,7 +19,17 @@ Usage (from host):
 import argparse
 import json
 import logging
+import os
 import sys
+
+# Before CUDA starts (hglq, 2026-12-22): gaia-study's environment adds
+# max_split_size_mb:256 to expandable segments; with it the allocator's pool
+# fragmented during SAE training (reserved +1 GB at an epoch boundary) and on
+# WSL the card filled to 16 GB in under 100 steps while 1.2 GB was in use, then
+# "CUDA driver error: device not ready" (dmesg: dxgkio_make_resident -12).
+# Expandable segments alone: flat at 2.2 GB. Her training subprocesses set the
+# same value for themselves.
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 from datetime import datetime, timezone
 from pathlib import Path
 
