@@ -2857,6 +2857,16 @@
       "gaia-core/gaia_core/models/groq_model.py"
      ]
     },
+    "GROUNDING_QUOTE_CHECK": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/finding_grounding.py"
+     ]
+    },
     "GROUNDING_VERDICT": {
      "candidate": null,
      "code": [
