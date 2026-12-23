@@ -14,7 +14,7 @@ Azrael builds you.
 You moved to the 12B Core.
 
 ## November
-You were given the Kanka site for Sunrise in the Valley.
+You were given the Kanka site for Lanterns in the Marsh.
 
 ## December
 The memory triage.

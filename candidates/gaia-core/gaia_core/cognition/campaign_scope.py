@@ -57,8 +57,8 @@ def scope(method: str, params: Optional[Dict], session_id: Optional[str] = None)
 
 
 # ── The campaign's own names stay off the web ────────────────────────────
-# 2026-11-17: asked "look up Leshen in the Kanka campaign", grounding searched
-# the web first and found the Witcher's leshen; with no campaign entry she
+# 2026-11-17: asked "look up Varrowmere in the Kanka campaign", grounding searched
+# the web first and found an unrelated namesake; with no campaign entry she
 # could see, she called it "an antlered forest guardian". A name that is an
 # entry in the campaign is theirs, like a name they introduce (own_names).
 # gaia-mcp sends hashes of the names, never the names: DM-only names are
@@ -127,7 +127,7 @@ def _hashes(text: str = "") -> Dict:
 
 def campaign_entries_in(text: str) -> List[str]:
     """Campaign entry names in ``text`` as written there, longest first and
-    not inside a longer one ("Dusk in Leshen", not also "Leshen")."""
+    not inside a longer one ("Dusk in Varrowmere", not also "Varrowmere")."""
     spans = re.finditer(r"[A-Za-z][A-Za-z'\-]*", text or "")
     toks = [(m.group(0), re.sub(r"'s$", "", m.group(0))) for m in spans]
     if not toks:
@@ -180,9 +180,9 @@ def campaign_names_in(text: str) -> List[str]:
 
 
 # ── A change to an entry: which entry, and what text ─────────────────────
-# Asked to "add to Leshen's entry that the Lords of Llasak meet at dusk", the
-# general tool selector proposed {"campaign": "the Dusk in Leshen",
-# "entity_id": "Lords of Llasak"} with no text, and the reviewer rightly
+# Asked to "add to Varrowmere's entry that the Lords of Brennmark meet at dusk", the
+# general tool selector proposed {"campaign": "the Dusk in Varrowmere",
+# "entity_id": "Lords of Brennmark"} with no text, and the reviewer rightly
 # refused it (2026-11-17). Asked only this, the model has two blanks to fill.
 
 _CHANGE_PROMPT = (

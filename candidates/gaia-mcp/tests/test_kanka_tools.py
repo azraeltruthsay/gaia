@@ -179,20 +179,20 @@ class TestKankaListCampaigns:
 
 # Shapes as Kanka API 1.0 returns them (2026-11-17): search and /entities give
 # ENTITY ids; the module id is only in urls.api.
-_LESHEN = {"id": 10154654, "name": "Leshen", "type": "location", "type_field": "Capital city",
+_VARROWMERE = {"id": 1000001, "name": "Varrowmere", "type": "location", "type_field": "Capital city",
            "module": {"code": "location", "plural": "Locations"}, "is_private": True,
-           "parent_id": 10154652, "child_id": 2288193,
-           "urls": {"view": "https://app.kanka.io/w/162151/entities/10154654",
-                    "api": "https://api.kanka.io/1.0/campaigns/162151/locations/2288193"},
-           "child": {"id": 2288193, "name": "Leshen",
-                     "entry": "<p>Capital of Llasak.</p><ul><li>Palaces &amp; slums</li></ul>"}}
-_PRIMER = {"id": 10155000, "name": "Session Zero: Player Primer", "type": "note", "type_field": "",
+           "parent_id": 1000002, "child_id": 2000001,
+           "urls": {"view": "https://app.kanka.io/w/162151/entities/1000001",
+                    "api": "https://api.kanka.io/1.0/campaigns/162151/locations/2000001"},
+           "child": {"id": 2000001, "name": "Varrowmere",
+                     "entry": "<p>Capital of Brennmark.</p><ul><li>Palaces &amp; slums</li></ul>"}}
+_PRIMER = {"id": 1000003, "name": "Session Zero: Player Primer", "type": "note", "type_field": "",
            "module": {"code": "note", "plural": "Notes"}, "is_private": False, "parent_id": None,
            "child_id": 777, "urls": {"view": "v", "api": "https://api.kanka.io/1.0/campaigns/162151/notes/777"},
            "child": {"entry": "<p>Welcome, players.</p>"}}
-_HITS = [{"id": 10154654, "name": "Leshen", "type": "Capital city", "entity_type": "location",
+_HITS = [{"id": 1000001, "name": "Varrowmere", "type": "Capital city", "entity_type": "location",
           "is_private": True, "url": "u1"},
-         {"id": 10155000, "name": "Session Zero: Player Primer", "type": "", "entity_type": "note",
+         {"id": 1000003, "name": "Session Zero: Player Primer", "type": "", "entity_type": "note",
           "is_private": False, "url": "u2"}]
 
 
@@ -209,16 +209,16 @@ class FakeKanka:
         if "/search/" in path:
             q = path.rsplit("/", 1)[1].lower()
             return {"data": [h for h in _HITS if q in h["name"].lower()]}
-        if path.endswith("/entities/10154654"):
-            return {"data": _LESHEN}
-        if path.endswith("/entities/10155000"):
+        if path.endswith("/entities/1000001"):
+            return {"data": _VARROWMERE}
+        if path.endswith("/entities/1000003"):
             return {"data": _PRIMER}
-        if path.endswith("/entities/10154652"):
-            return {"data": {"id": 10154652, "name": "Llasak", "type": "location", "child_id": 2288190}}
-        if path.endswith("/locations/2288193"):
-            return {"data": {"id": 2288193, "entity_id": 10154654}}
+        if path.endswith("/entities/1000002"):
+            return {"data": {"id": 1000002, "name": "Brennmark", "type": "location", "child_id": 2000002}}
+        if path.endswith("/locations/2000001"):
+            return {"data": {"id": 2000001, "entity_id": 1000001}}
         if path.endswith("/locations"):
-            return {"data": [{"entity_id": 10154654, "name": "Leshen", "is_private": True},
+            return {"data": [{"entity_id": 1000001, "name": "Varrowmere", "is_private": True},
                              {"entity_id": 1, "name": "Market", "is_private": False}],
                     "meta": {"total": 2, "last_page": 1}, "links": {"next": None}}
         return {"ok": False, "error": f"Not found: {path}"}
@@ -229,7 +229,7 @@ class FakeKanka:
 
     def patch(self, path, body):
         self.patches.append((path, body))
-        return {"data": {"name": "Leshen"}}
+        return {"data": {"name": "Varrowmere"}}
 
     def invalidate_cache(self):
         pass
@@ -252,24 +252,24 @@ class TestPrivacy:
         assert "public entries" in r["note"]
 
     def test_nothing_shareable_is_said_and_reveals_nothing(self, fake):
-        hidden = kanka_search({"query": "Leshen"})          # a DM-only entry matches
+        hidden = kanka_search({"query": "Varrowmere"})          # a DM-only entry matches
         absent = kanka_search({"query": "Zzyzx"})           # nothing matches at all
         assert hidden["count"] == absent["count"] == 0
         assert "Nothing in the campaign matches" in hidden["note"]
-        assert hidden["note"].replace("Leshen", "Q") == absent["note"].replace("Zzyzx", "Q")
+        assert hidden["note"].replace("Varrowmere", "Q") == absent["note"].replace("Zzyzx", "Q")
 
     def test_search_shows_all_in_dm_view(self, fake):
         r = kanka_search({"query": "e", "_dm_view": True})
         assert r["count"] == 2 and "public entries" not in r.get("note", "")
-        assert r["results"][0]["entity_id"] == 10154654 and r["results"][0]["kind"] == "location"
+        assert r["results"][0]["entity_id"] == 1000001 and r["results"][0]["kind"] == "location"
 
     def test_get_private_refused_without_dm_view(self, fake):
-        r = kanka_get_entity({"entity_id": 10154654})
+        r = kanka_get_entity({"entity_id": 1000001})
         assert r["ok"] is False and "DM-only" in r["error"]
-        assert "Llasak" not in str(r)
+        assert "Brennmark" not in str(r)
 
     def test_get_public_entry_anywhere(self, fake):
-        r = kanka_get_entity({"entity_id": 10155000})
+        r = kanka_get_entity({"entity_id": 1000003})
         assert r["ok"] and r["entry"] == "Welcome, players."
 
     def test_list_hides_private_and_total(self, fake):
@@ -278,21 +278,21 @@ class TestPrivacy:
 
     def test_writes_refused_outside_dm_view(self, fake):
         assert not kanka_create_entity({"entity_type": "notes", "name": "x"})["ok"]
-        assert not kanka_update_entity({"entity_id": 10154654, "append_entry": "x"})["ok"]
+        assert not kanka_update_entity({"entity_id": 1000001, "append_entry": "x"})["ok"]
         assert not fake.posts and not fake.patches
 
 
 class TestKankaSearch:
 
     def test_exact_name_comes_with_its_text(self, fake):
-        r = kanka_search({"query": "leshen", "_dm_view": True})
-        assert r["title"].endswith("Leshen (Capital city)") and r["content"].startswith("Capital of Llasak")
+        r = kanka_search({"query": "varrowmere", "_dm_view": True})
+        assert r["title"].endswith("Varrowmere (Capital city)") and r["content"].startswith("Capital of Brennmark")
         from gaia_common.utils.tool_call_parser import tool_result_text
-        assert "Capital of Llasak" in tool_result_text(r, question="what is Leshen?")
+        assert "Capital of Brennmark" in tool_result_text(r, question="what is Varrowmere?")
 
     def test_no_text_without_dm_view_for_private(self, fake):
-        r = kanka_search({"query": "Leshen"})
-        assert "content" not in r and "Llasak" not in str(r)
+        r = kanka_search({"query": "Varrowmere"})
+        assert "content" not in r and "Brennmark" not in str(r)
 
     def test_missing_query_raises(self):
         with pytest.raises(ValueError, match="query is required"):
@@ -306,14 +306,14 @@ class TestKankaGetEntity:
             kanka_get_entity({})
 
     def test_reads_entry_as_text(self, fake):
-        r = kanka_get_entity({"entity_id": 10154654, "_dm_view": True})
-        assert r["name"] == "Leshen" and r["kind"] == "locations" and r["type"] == "Capital city"
-        assert r["entry"] == "Capital of Llasak.\n- Palaces & slums"
-        assert r["parent_entity_id"] == 10154652
+        r = kanka_get_entity({"entity_id": 1000001, "_dm_view": True})
+        assert r["name"] == "Varrowmere" and r["kind"] == "locations" and r["type"] == "Capital city"
+        assert r["entry"] == "Capital of Brennmark.\n- Palaces & slums"
+        assert r["parent_entity_id"] == 1000002
 
     def test_module_id_with_type_still_works(self, fake):
-        r = kanka_get_entity({"entity_id": 2288193, "entity_type": "locations", "_dm_view": True})
-        assert r["ok"] and r["name"] == "Leshen"
+        r = kanka_get_entity({"entity_id": 2000001, "entity_type": "locations", "_dm_view": True})
+        assert r["ok"] and r["name"] == "Varrowmere"
 
 
 class TestKankaListEntities:
@@ -321,11 +321,11 @@ class TestKankaListEntities:
     def test_no_entity_type_gives_overview(self, fake):
         # 2026-11-20: "can you find the character entries?" -> worldbuild(list) with no type.
         r = kanka_list_entities({"_dm_view": True})
-        assert r["ok"] and "Leshen" in r["content"] and "Kanka" in r["content"]
+        assert r["ok"] and "Varrowmere" in r["content"] and "Kanka" in r["content"]
 
     def test_overview_hides_private_without_dm_view(self, fake):
         r = kanka_list_entities({})
-        assert "Market" in r["content"] and "Leshen" not in r["content"]
+        assert "Market" in r["content"] and "Varrowmere" not in r["content"]
 
     def test_kind_aliases(self, fake):
         r = kanka_list_entities({"entity_type": "Location", "_dm_view": True})
@@ -353,15 +353,15 @@ class TestKankaCreateEntity:
     def test_location_parent_is_entity_id(self, fake):
         # 1iq0: a location's parent is parent_id = the parent's ENTITY id.
         kanka_create_entity({"entity_type": "locations", "name": "Old Quarter",
-                             "parent": "Leshen", "_dm_view": True})
-        assert fake.posts[0][1]["parent_id"] == 10154654
+                             "parent": "Varrowmere", "_dm_view": True})
+        assert fake.posts[0][1]["parent_id"] == 1000001
 
     def test_character_location_is_module_id_list(self, fake):
         # 1iq0: characters take locations: [location MODULE ids].
         kanka_create_entity({"entity_type": "characters", "name": "Mira",
-                             "location": 10154654, "_dm_view": True})
+                             "location": 1000001, "_dm_view": True})
         body = fake.posts[0][1]
-        assert body["locations"] == [2288193] and "location_id" not in body
+        assert body["locations"] == [2000001] and "location_id" not in body
 
     def test_unknown_parent_raises(self, fake):
         with pytest.raises(ValueError, match="parent"):
@@ -373,18 +373,18 @@ class TestKankaUpdateEntity:
 
     def test_nothing_to_change_raises(self, fake):
         with pytest.raises(ValueError, match="nothing to change"):
-            kanka_update_entity({"entity_id": 10154654, "_dm_view": True})
+            kanka_update_entity({"entity_id": 1000001, "_dm_view": True})
 
     def test_append_keeps_existing_entry(self, fake):
-        r = kanka_update_entity({"entity_id": 10154654, "append_entry": "The lords meet at dusk.",
+        r = kanka_update_entity({"entity_id": 1000001, "append_entry": "The lords meet at dusk.",
                                  "_dm_view": True})
         path, body = fake.patches[0]
-        assert r["ok"] and path.endswith("/locations/2288193")
-        assert body["entry"].startswith("<p>Capital of Llasak.</p>")
+        assert r["ok"] and path.endswith("/locations/2000001")
+        assert body["entry"].startswith("<p>Capital of Brennmark.</p>")
         assert body["entry"].endswith("<p>The lords meet at dusk.</p>")
 
     def test_fields_by_entity_id(self, fake):
-        kanka_update_entity({"entity_id": 10154654, "fields": {"type": "City"}, "_dm_view": True})
+        kanka_update_entity({"entity_id": 1000001, "fields": {"type": "City"}, "_dm_view": True})
         assert fake.patches[0][1] == {"type": "City"}
 
 
@@ -392,32 +392,32 @@ class TestWriteProblem:
     """A malformed change is refused before anyone is asked to approve it."""
 
     def test_her_bad_proposal_is_refused(self, fake):
-        p = {"entity_id": None, "campaign": "Kanka", "key": "Lords_of_Llasak_meeting_time",
+        p = {"entity_id": None, "campaign": "Kanka", "key": "Lords_of_Brennmark_meeting_time",
              "value": "dusk in the Obsidian Spire", "_dm_view": True, "_allow_pending": True}
         msg = kt.write_problem("kanka_update_entity", p)
         assert "doesn't take key, value" in msg
 
     def test_good_update_by_name_passes(self, fake):
-        assert kt.write_problem("kanka_update_entity", {"entity": "Leshen", "append_entry": "x",
+        assert kt.write_problem("kanka_update_entity", {"entity": "Varrowmere", "append_entry": "x",
                                                          "_dm_view": True}) is None
 
     def test_unknown_entry_and_empty_change(self, fake):
         assert "no single" in kt.write_problem("kanka_update_entity",
                                                {"entity": "Nowhere", "append_entry": "x", "_dm_view": True})
         assert "nothing to change" in kt.write_problem("kanka_update_entity",
-                                                       {"entity": "Leshen", "_dm_view": True})
+                                                       {"entity": "Varrowmere", "_dm_view": True})
 
     def test_not_in_a_shared_conversation(self, fake):
         assert "direct message" in kt.write_problem("kanka_create_entity", {"entity_type": "notes", "name": "x"})
 
     def test_preflight_uses_it(self, fake):
         from gaia_mcp.tools import preflight
-        assert "doesn't take" in preflight("worldbuild", {"action": "update", "entity": "Leshen",
+        assert "doesn't take" in preflight("worldbuild", {"action": "update", "entity": "Varrowmere",
                                                           "value": "x", "_dm_view": True})
 
     def test_update_by_name(self, fake):
-        r = kanka_update_entity({"entity": "Leshen", "append_entry": "Dusk.", "_dm_view": True})
-        assert r["ok"] and fake.patches[0][0].endswith("/locations/2288193")
+        r = kanka_update_entity({"entity": "Varrowmere", "append_entry": "Dusk.", "_dm_view": True})
+        assert r["ok"] and fake.patches[0][0].endswith("/locations/2000001")
 
 
 class TestValidEntityTypes:
@@ -438,30 +438,30 @@ class TestSourceAndRestrictions:
     def test_results_name_kanka_as_the_source(self, fake):
         from gaia_common.utils.tool_call_parser import tool_result_text
         for r in (kanka_search({"query": "e", "_dm_view": True}),
-                  kanka_get_entity({"entity_id": 10154654, "_dm_view": True}),
+                  kanka_get_entity({"entity_id": 1000001, "_dm_view": True}),
                   kanka_list_entities({"_dm_view": True})):
             assert "Kanka API connection" in tool_result_text(r)
 
     def test_permission_restricted_entry_is_not_public(self, fake):
-        fake.perms["10155000"] = [{"user_id": 432165, "action": 1, "access": True}]
+        fake.perms["1000003"] = [{"user_id": 400001, "action": 1, "access": True}]
         assert kanka_search({"query": "e"})["count"] == 0
-        assert kanka_get_entity({"entity_id": 10155000})["ok"] is False
-        assert kanka_get_entity({"entity_id": 10155000, "_dm_view": True})["ok"]
+        assert kanka_get_entity({"entity_id": 1000003})["ok"] is False
+        assert kanka_get_entity({"entity_id": 1000003, "_dm_view": True})["ok"]
 
     def test_role_denied_entry_is_not_public(self, fake):
-        fake.perms["10155000"] = [{"campaign_role_id": 7, "action": 1, "access": False}]
-        assert kanka_get_entity({"entity_id": 10155000})["ok"] is False
+        fake.perms["1000003"] = [{"campaign_role_id": 7, "action": 1, "access": False}]
+        assert kanka_get_entity({"entity_id": 1000003})["ok"] is False
 
     def test_posts_dm_sees_all_others_only_shared(self, fake):
-        fake.post_rows["10155000"] = [
+        fake.post_rows["1000003"] = [
             {"name": "Background", "visibility_id": 1, "entry": "<p>Shared lore.</p>"},
             {"name": "DM secrets", "visibility_id": 2, "entry": "<p>Hidden truth.</p>"}]
-        dm = kanka_get_entity({"entity_id": 10155000, "_dm_view": True})["entry"]
-        pub = kanka_get_entity({"entity_id": 10155000})["entry"]
+        dm = kanka_get_entity({"entity_id": 1000003, "_dm_view": True})["entry"]
+        pub = kanka_get_entity({"entity_id": 1000003})["entry"]
         assert "Shared lore" in dm and "Hidden truth" in dm
         assert "Shared lore" in pub and "Hidden truth" not in pub
 
     def test_typed_list_reads_as_lines(self, fake):
         from gaia_common.utils.tool_call_parser import tool_result_text
         t = tool_result_text(kanka_list_entities({"entity_type": "locations", "_dm_view": True}))
-        assert "- Leshen" in t and "- Market" in t and "{" not in t
+        assert "- Varrowmere" in t and "- Market" in t and "{" not in t

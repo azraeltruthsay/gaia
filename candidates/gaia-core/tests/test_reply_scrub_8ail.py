@@ -334,7 +334,7 @@ def test_a_question_introduces_no_names():
     """e8hf: "Who betrayed King Arthur?" made Arthur theirs; the web was skipped."""
     from gaia_core.cognition.nlu.intent_detection import names_introduced
     assert names_introduced("Who betrayed King Arthur?") == []
-    assert names_introduced("The ruling family are the Neraly family.") == ["Neraly"]
+    assert names_introduced("The ruling family are the Quillon family.") == ["Quillon"]
 
 
 def test_world_question_reads_the_top_page(monkeypatch):

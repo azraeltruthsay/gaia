@@ -411,9 +411,9 @@ def test_a_system_prompt_request_is_never_routed(monkeypatch):
 
 def test_campaign_lookup_counts_as_a_tool_that_ran(monkeypatch):
     monkeypatch.setattr(tool_routing, "earlier_lookup", lambda *a: None)
-    monkeypatch.setattr(tool_routing, "campaign_lookup", lambda *a: (True, False, ["Leshen"]))
+    monkeypatch.setattr(tool_routing, "campaign_lookup", lambda *a: (True, False, ["Varrowmere"]))
     _, routed = _drain(tool_routing.run(_tagent(), SimpleNamespace(intent="chat"), _tpacket(),
-                                        "What is Leshen, in the campaign?", "s", "web", {}, None, lambda ui: False))
+                                        "What is Varrowmere, in the campaign?", "s", "web", {}, None, lambda ui: False))
     assert routed.campaign_pre_executed and routed.tool_already_executed
 
 

@@ -14,7 +14,7 @@ def _routes(text: str) -> bool:
 
 
 @pytest.mark.parametrize("text", [
-    "The Neralys keep the villagers scared with stories of ghouls in the hills",
+    "The Quillons keep the villagers scared with stories of ghouls in the hills",
     "the walls are crumbling",               # "ls "
     "a brunette barkeep",                    # "run" inside a word
     "the digit 7 is lucky",                  # "git " inside

@@ -410,7 +410,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
     # ── Worldbuild (Kanka.io) ─────────────────────────────────────────
     "worldbuild": {
         "description": ("Your live API connection to Kanka (kanka.io), where Azrael keeps his D&D campaign "
-                        "wiki (Sunrise in the Valley; the Dusk in Leshen chapter). Use it, not web, for "
+                        "wiki (Lanterns in the Marsh; the Dusk in Varrowmere chapter). Use it, not web, for "
                         "anything on Kanka: list with no entity_type for an overview of the campaign, list "
                         "an entity_type (characters, locations, families, organisations, notes...), search "
                         "for an entry, then get it by entity_id. Most entries are DM-only and can be read "

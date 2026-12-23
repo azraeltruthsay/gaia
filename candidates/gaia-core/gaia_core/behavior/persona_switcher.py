@@ -270,7 +270,7 @@ def get_persona_for_request(
 
 
 # 2026-11-17: in a campaign conversation, "There are native humanoids all over
-# the place... the nation is called Llasak" names no D&D keyword and scores
+# the place... the nation is called Brennmark" names no D&D keyword and scores
 # under the classifier's threshold, so the persona fell back to "dev" one turn
 # after "D&D" picked the campaign one. Once a knowledge-base persona is chosen
 # in a session it stays for STICKY_PERSONA_MINUTES on any message whose top

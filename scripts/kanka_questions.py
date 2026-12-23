@@ -107,14 +107,14 @@ def _forms(word: str) -> set:
 
 
 def family_names(entries: dict) -> dict:
-    """family -> the surnames its members go by (Thelan: Thelanay): names
+    """family -> the surnames its members go by (Corvel: Corvelay): names
     change over time, and the snapshot shows how its own people use them."""
     out: dict = defaultdict(set)
     for name, e in entries.items():
         fam = e.get("Family")
         if e["kind"] == "Characters" and fam and " " in name:
             last = name.split()[-1]
-            if last != fam and _same_name(last, fam):      # Thelanay for Thelan, not "the Immolator"
+            if last != fam and _same_name(last, fam):      # Corvelay for Corvel, not "the Cinderwright"
                 out[fam].add(last)
     return out
 
@@ -152,8 +152,8 @@ ASK = {
 
 
 def given_away(name: str, answer: str) -> bool:
-    """The answer is in the name, or nearly (Braedus Neraly / Neraly, Stoella
-    Thelanay / Thelan, Cato Stoke / Stokk): no lookup needed."""
+    """The answer is in the name, or nearly (Corwen Quillon / Quillon, Maressa
+    Corvelay / Corvel, Bram Halde / Haldd): no lookup needed."""
     import difflib
     words = [w.casefold() for w in re.findall(r"[\w']+", name) if len(w) > 2]
     for a in (w.casefold() for w in re.findall(r"[\w']+", answer) if len(w) > 2):

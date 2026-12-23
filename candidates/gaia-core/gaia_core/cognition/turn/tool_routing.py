@@ -3,7 +3,7 @@
 In order: an earlier search answers a question about it (bxzc); an explicit
 "search the web" runs the search directly (the LLM selector failed on GGUF
 models); a campaign entry named in the message is looked up in the campaign
-(she once invented a Fey Pact familiar for "Leshen"). Otherwise, unless a
+(she once invented a Fey Pact familiar for "Varrowmere"). Otherwise, unless a
 gate says the conversation, the people lines or a coded check answers it,
 the routing loop picks a tool (or she decides, aidw.1).
 
@@ -46,7 +46,7 @@ class Routed:
     @property
     def tool_already_executed(self) -> bool:
         """Tool results need the full pipeline; the slim path never reads them
-        (the campaign lookup's included: she invented Leshen, 2026-11-17)."""
+        (the campaign lookup's included: she invented Varrowmere, 2026-11-17)."""
         tr = self.packet.tool_routing
         return bool((tr and tr.execution_status == ToolExecutionStatus.EXECUTED)
                     or self.campaign_pre_executed)

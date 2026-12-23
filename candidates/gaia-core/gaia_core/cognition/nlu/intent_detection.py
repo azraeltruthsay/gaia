@@ -1344,9 +1344,9 @@ def needs_no_tool(text: str) -> bool:
 
 
 # 2026-11-17: names the person made up are theirs, not the web's. "The nation
-# is called Llasak and the capital city is called Leshen. The ruling family
-# are the Neraly family." searched the web for all three; "Leshen" is a
-# monster in The Witcher.
+# is called Brennmark and the capital city is called Varrowmere. The ruling family
+# are the Quillon family." searched the web for all three; "Varrowmere" is
+# something else on the web.
 _NAME_WORD = r"[A-Z][A-Za-z'\-]+"
 _INTRODUCED_RES = (
     re.compile(rf"\b(?:called|named|known as|name is|named it)\s+(?:the\s+)?({_NAME_WORD}(?:\s+{_NAME_WORD})*)"),
@@ -1358,8 +1358,8 @@ _NOT_OWN = frozenset({"The", "A", "An", "I", "GAIA", "Gaia", "My", "Our", "This"
 
 
 def names_introduced(text: str) -> List[str]:
-    """Names the speaker introduces as theirs: "is called Llasak", "the Neraly
-    family", "House Neraly"."""
+    """Names the speaker introduces as theirs: "is called Brennmark", "the Quillon
+    family", "House Quillon"."""
     names: List[str] = []
     # e8hf: a question asks about a name, it doesn't introduce one: "Who
     # betrayed King Arthur?" made Arthur theirs, and the web was skipped.
@@ -1395,10 +1395,10 @@ def _name_key(name: str) -> str:
 
 def is_own_name(phrase: str, names) -> bool:
     """True when every capitalized word of ``phrase`` is one of ``names``
-    (plural and possessive forms count: "Neralys" is "Neraly")."""
+    (plural and possessive forms count: "Quillons" is "Quillon")."""
     keys = {_name_key(n) for n in names or ()}
     words = [w for w in re.findall(r"[A-Za-z'\-]+", phrase or "")
-             if w[:1].isupper() and w not in _NOT_OWN]   # "The Neralys" is theirs
+             if w[:1].isupper() and w not in _NOT_OWN]   # "The Quillons" is theirs
     return bool(words) and bool(keys) and all(_name_key(w) in keys for w in words)
 
 

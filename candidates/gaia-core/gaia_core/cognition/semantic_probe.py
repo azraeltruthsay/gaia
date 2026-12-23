@@ -1111,7 +1111,7 @@ def run_semantic_probe(
     # Only fires for proper-noun-like phrases that look like specific concepts.
     ungrounded = _find_ungrounded_entities(phrases, cil_hits, result)
     # Names the person made up in this conversation ("the nation is called
-    # Llasak") aren't on the web; searching found other things by that name.
+    # Brennmark") aren't on the web; searching found other things by that name.
     if ungrounded and own_names:
         from gaia_core.cognition.nlu.intent_detection import is_own_name
         _theirs = [e for e in ungrounded if is_own_name(e, own_names)]

@@ -150,14 +150,14 @@ class SessionsWithHistory(Sessions):
 
 
 CARD = ("That needs your approval first: `worldbuild(update)` "
-        '{"action": "update", "entity": "Leshen", "append_entry": "x"}. '
+        '{"action": "update", "entity": "Varrowmere", "append_entry": "x"}. '
         "Reply with your current 6-digit authenticator code to approve, or say cancel.")
 
 
 def test_card_is_kept_as_one_line():
     out = ar.compact("Sure. " + CARD)
     assert out == "Sure. (I asked for approval to run `worldbuild(update)`.)"
-    assert "authenticator" not in out and "Leshen" not in out
+    assert "authenticator" not in out and "Varrowmere" not in out
 
 
 def test_other_requests_for_a_code_are_dropped():
@@ -168,7 +168,7 @@ def test_other_requests_for_a_code_are_dropped():
 
 def test_code_right_after_the_card_approves():
     s = SessionsWithHistory()
-    ar.remember(s, "dm1", "a-1", "worldbuild(update)", {"entity": "Leshen"})
+    ar.remember(s, "dm1", "a-1", "worldbuild(update)", {"entity": "Varrowmere"})
     s.say("dm1", "assistant", CARD)
     seen = []
     reply = ar.handle(s, "dm1", "123456",
@@ -178,7 +178,7 @@ def test_code_right_after_the_card_approves():
 
 def test_code_after_she_spoke_again_reconfirms_first():
     s = SessionsWithHistory()
-    ar.remember(s, "dm1", "a-1", "worldbuild(update)", {"entity": "Leshen"})
+    ar.remember(s, "dm1", "a-1", "worldbuild(update)", {"entity": "Varrowmere"})
     s.say("dm1", "assistant", CARD)
     s.say("dm1", "user", "add it again")
     s.say("dm1", "assistant", CARD)          # copied, no new action behind it
@@ -190,7 +190,7 @@ def test_code_after_she_spoke_again_reconfirms_first():
 
     reply = ar.handle(s, "dm1", "123456", approve=approve)
     assert seen == [] and "didn't use that code" in reply
-    assert "worldbuild(update)" in reply and "Leshen" in reply
+    assert "worldbuild(update)" in reply and "Varrowmere" in reply
     s.say("dm1", "assistant", reply)         # agent_core stores the reconfirmation
     reply = ar.handle(s, "dm1", "654321", approve=approve)
     assert seen == ["a-1"] and reply.startswith("Approved.")
