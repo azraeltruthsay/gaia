@@ -77,7 +77,8 @@ def _resting_gear() -> str:
     try:
         return json.loads(RESTING_GEAR_FILE.read_text()).get("state", "")
     except (OSError, ValueError):
-        return os.environ.get("GAIA_RESTING_GEAR", "focusing")
+        from gaia_common.lifecycle.states import RESTING_STATE
+        return RESTING_STATE.value
 
 
 def _current_gear() -> str:

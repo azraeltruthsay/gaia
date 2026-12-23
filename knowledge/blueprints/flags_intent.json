@@ -338,6 +338,16 @@
    "interacts_with": [],
    "measured_cost": null
   },
+  "GAIA_ALLOW_MISSING_MODELS": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 lets it start with prime or core missing.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
   "GAIA_ALLOW_PRIME_LOAD": {
    "does": "gaia-core may load or reach Prime (the guard against an unplanned Prime load).",
    "kind": "spine",
@@ -401,6 +411,22 @@
     "audio"
    ]
   },
+  "GAIA_AUTOLOAD_MODEL": {
+   "does": "Core's entrypoint POSTs /model/load to its managed engine at container start; 0 (live) waits for the orchestrator's gear shift. Not GAIA_AUTOLOAD_MODELS (the Python model pool).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "Core's weights on CORE_DEVICE at start (GPU if cuda)"
+   },
+   "interacts_with": [
+    "GAIA_AUTOLOAD_MODELS",
+    "CORE_DEVICE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
   "GAIA_AUTOLOAD_MODELS": {
    "does": "gaia-core loads its models at start rather than on first use.",
    "kind": "spine",
@@ -413,6 +439,16 @@
    "touches": [
     "routing"
    ]
+  },
+  "GAIA_AUTO_SHUTDOWN": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 shuts the agent down when the interactive shell exits.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
   },
   "GAIA_BACKEND": {
    "does": "Which model answers; auto follows the gear (the mind on the GPU generates).",
@@ -428,6 +464,16 @@
    "touches": [
     "routing"
    ]
+  },
+  "GAIA_CAPABILITY_SNAPSHOT": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 returns before the interactive shell (the capability mapper runs it under trace).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
   },
   "GAIA_COMPILE_MODE": {
    "does": "torch.compile mode for Core's torch engine (reduce-overhead).",
@@ -512,6 +558,21 @@
    "measured_cost": null,
    "touches": [
     "memory"
+   ]
+  },
+  "GAIA_ENABLE_OBSERVER_LLM": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 sets OBSERVER_USE_LLM true in constants for the session (duplicates OBSERVER_USE_LLM).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "OBSERVER_USE_LLM"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "observer"
    ]
   },
   "GAIA_ENGINE_AWARENESS": {
@@ -599,6 +660,30 @@
     "gear"
    ]
   },
+  "GAIA_ENV": {
+   "does": "development makes uvicorn auto-reload gaia-mcp and gaia-study on code changes; production doesn't. Compose sets development for both.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "file watcher"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "tools",
+    "training"
+   ]
+  },
+  "GAIA_FAIL_ON_MISSING_MODELS": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 exits when prime or core is missing.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
   "GAIA_FORCE_CPU": {
    "does": "gaia-core's HF model path loads on the CPU.",
    "kind": "tuning",
@@ -642,6 +727,16 @@
     "prompt"
    ]
   },
+  "GAIA_FORCE_SPAWN": {
+   "does": "legacy: the old ModelManager uses a spawn-based loader process (CUDA-in-fork guard); used by gaia_rescue.py.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
   "GAIA_FORCE_THINKER": {
    "does": "Every turn goes to the thinker (Prime) model.",
    "kind": "tuning",
@@ -676,6 +771,29 @@
    "resources": {
     "model_calls_per_turn": "0",
     "hardware": "CPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_GRACEFUL_SHUTDOWN": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; registers SIGINT/SIGTERM/atexit shutdown hooks (0 skips them).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "GAIA_GRIT_MODE": {
+   "does": "=1 enables grit mode on every turn: the immune system reports not irritated whatever its score, so irritation-gated behaviour doesn't kick in. Meant per turn; set in env it is permanent.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
    },
    "interacts_with": [],
    "measured_cost": null,
@@ -769,6 +887,42 @@
     "gear"
    ]
   },
+  "GAIA_SKIP_PRIME_LOAD": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 skips ensure_prime_loaded at start.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "GAIA_SLIM_PROMPT": {
+   "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 answers --prompt through the slim-prompt path.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "prompt"
+   ]
+  },
+  "GAIA_THINKER_POLISH": {
+   "does": "legacy: after Core answers, Prime rewrites the reply as a polish pass (pre-Duality Operator/Thinker idea). Off unless set.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "+1 Prime call per Core turn",
+    "hardware": "Prime GPU or CPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
   "GAIA_TOOL_IMAGES": {
    "does": "Images a tool returns are shown to the minds (both load a projector).",
    "kind": "organ",
@@ -782,6 +936,29 @@
     "vision",
     "tools"
    ]
+  },
+  "GAIA_USE_ENV_MODELS": {
+   "does": "legacy: the model pool takes model overrides from env (GAIA_PRIME_HF_MODEL, GAIA_PRIME_GGUF, GAIA_CORE_GGUF, GAIA_OBSERVER_HF_MODEL); 0 ignores them. None of those is set in compose.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_VLLM_SAFE_MODE": {
+   "does": "legacy: the in-process vLLM model class (VLLMChatModel) loads eager, without stats, at <=40% GPU memory. No served tier uses vLLM in gaia-core now.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU memory cap"
+   },
+   "interacts_with": [],
+   "measured_cost": null
   },
   "GROUNDING_QUOTE_CHECK": {
    "does": "A supported verdict must quote a line that is really in the evidence.",
@@ -964,6 +1141,19 @@
     "observer"
    ]
   },
+  "ORCHESTRATOR_DEBUG": {
+   "does": "Orchestrator settings debug field: runs uvicorn with auto-reload.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "file watcher"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
   "OUTCOME_LEDGER_ENABLED": {
    "does": "Each turn's outcome is recorded for sleep-time pattern mining.",
    "kind": "organ",
@@ -1044,6 +1234,21 @@
    "measured_cost": null,
    "touches": [
     "judge"
+   ]
+  },
+  "PRIME_AUTOLOAD": {
+   "does": "gaia-prime's entrypoint loads Prime's model at container start (standalone use); 0 (live) waits for the orchestrator.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "Prime's weights on PRIME_DEVICE at start"
+   },
+   "interacts_with": [
+    "PRIME_DEVICE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "gear"
    ]
   },
   "PRIME_DEVICE": {
@@ -1273,6 +1478,19 @@
    "measured_cost": null,
    "touches": [
     "gear"
+   ]
+  },
+  "USE_REAL_TRAINING": {
+   "does": "gaia-study trains real QLoRA adapters; false runs the simulated trainer (tests only). A real run without a base model fails rather than fakes success.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU (~12 GB) during training"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "training"
    ]
   },
   "VOICE_GATE_ENABLED": {

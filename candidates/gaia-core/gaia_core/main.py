@@ -373,7 +373,8 @@ def initialize_cognitive_system():
         model_pool = get_model_pool()
 
         # Check if models should be auto-loaded
-        autoload = os.getenv("GAIA_AUTOLOAD_MODELS", "0") == "1"
+        from gaia_common.utils.flag_defaults import autoload_models
+        autoload = autoload_models()
         allow_prime = os.getenv("GAIA_ALLOW_PRIME_LOAD", "0") == "1"
 
         if autoload:

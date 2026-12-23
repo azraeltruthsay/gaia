@@ -34,7 +34,10 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("GAIA_PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
 OUT = ROOT / "knowledge" / "blueprints" / "generated"
-SKIP_DIRS = {"tests", "test", "__pycache__", "scratch", "node_modules", ".git", "venv", "build", "dist"}
+# unsloth_compiled_cache: unsloth writes it at train time (git-ignored); its
+# UNSLOTH_* reads are the library's, and a checkout without it got other counts.
+SKIP_DIRS = {"tests", "test", "__pycache__", "scratch", "node_modules", ".git", "venv", "build", "dist",
+             "unsloth_compiled_cache"}
 SECRETISH = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
 URL_RE = re.compile(r"https?://([a-z0-9][a-z0-9_.-]*):(\d+)(/[^\s\"'{}?#]*)?", re.I)
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "websocket", "api_route"}
@@ -88,6 +91,26 @@ def code_roots(name: str, svc: dict) -> tuple[list[Path], list[str]]:
                     if p.suffix == ".py" or (p.is_dir() and any(p.rglob("*.py"))):
                         own.append(p)
     return own, libs
+
+
+def build_scripts(svc: dict) -> list[Path]:
+    """Shell scripts the service's Dockerfile copies in (its entrypoint): they
+    read env too. gaia-prime's code is the engine, but its container runs
+    gaia-prime/entrypoint.sh (PRIME_PORT, PRIME_AUTOLOAD; s762)."""
+    build = svc.get("build") or {}
+    if not build:
+        return []
+    ctx = Path(build.get("context") or ROOT)
+    df = ctx / (build.get("dockerfile") or "Dockerfile")
+    out = []
+    if df.exists():
+        for line in df.read_text(errors="ignore").splitlines():
+            m = re.match(r"\s*COPY\s+(?!--from)(?:--\S+\s+)*(.+?)\s+\S+\s*$", line)
+            for src in (m.group(1).split() if m else []):
+                p = (ctx / src).resolve()
+                if p.suffix == ".sh" and p.is_file() and p not in out:
+                    out.append(p)
+    return out
 
 
 def lib_root(lib: str) -> Path:
@@ -411,7 +434,7 @@ def build(prod: dict, cand: dict | None) -> dict:
                         "compose": _shown(k, cenv.get(k)), "candidate": _shown(k, candenv.get(k)) if cand else None}
                     for k, v in sorted(env.items())},
             "compose_only_env": sorted(k for k in cenv if k not in env),
-            "_scans": scans, "_port": port_of.get(name),
+            "_scans": scans, "_port": port_of.get(name), "_shell": build_scripts(svc),
         }
     for lib, scans in lib_scans.items():
         inv["libraries"][lib] = {"_scans": scans}
@@ -480,6 +503,7 @@ def build(prod: dict, cand: dict | None) -> dict:
     inv["flags"] = build_flags(inv, prod, cand)
     for d in list(inv["services"].values()) + list(inv["libraries"].values()):
         d.pop("_scans", None)
+        d.pop("_shell", None)
     return inv
 
 
@@ -671,19 +695,39 @@ def build_flags(inv: dict, prod: dict, cand: dict | None) -> dict:
     for n, d in inv["services"].items():
         dirs = {ROOT / Path(c).parts[0] for c in d["code"] if not c.startswith(("/", "candidates"))}
         dirs |= {ROOT / Path(*Path(c).parts[:2]) for c in d["code"] if c.startswith("candidates/")}
+        scripts = []
         for base in sorted(dirs):
             for sh in sorted(base.rglob("*.sh")) if base.is_dir() else []:
-                if set(sh.relative_to(base).parts) & SKIP_DIRS:
+                if not set(sh.relative_to(base).parts) & SKIP_DIRS:
+                    scripts.append(sh)
+        scripts += [sh for sh in d.get("_shell", []) if sh not in scripts]
+        for sh in scripts:
+            # NAME="${NAME:-d}" gives NAME its default once; a later $NAME in the
+            # same script reads that value, not an unset one (s762: CORE_DEVICE,
+            # GAIA_ENGINE_DIRECT and GAIA_AUTOLOAD_MODEL showed as two defaults).
+            # NAME=... from anything else makes NAME the script's own variable
+            # (AUTOLOAD="${PRIME_AUTOLOAD:-0}"): a later $NAME isn't an env read.
+            assigned: dict = {}
+            local: set = set()
+            for i, line in enumerate(sh.read_text(errors="ignore").splitlines(), 1):
+                if line.lstrip().startswith("#"):
                     continue
-                for i, line in enumerate(sh.read_text(errors="ignore").splitlines(), 1):
-                    if line.lstrip().startswith("#"):
+                la = re.match(r"\s*(?:export\s+|local\s+|readonly\s+)?([A-Z][A-Z0-9_]+)=(.*)", line)
+                if la and f"${{{la.group(1)}" not in la.group(2) and f"${la.group(1)}" not in la.group(2):
+                    local.add(la.group(1))
+                for m in re.finditer(r"\$\{([A-Z][A-Z0-9_]+)(?::?-([^}]*))?\}|\$([A-Z][A-Z0-9_]{2,})\b", line):
+                    name = m.group(1) or m.group(3)
+                    if re.match(rf"\s*(?:export\s+)?{name}=", line) and m.group(1) is None:
                         continue
-                    for m in re.finditer(r"\$\{([A-Z][A-Z0-9_]+)(?::?-([^}]*))?\}|\$([A-Z][A-Z0-9_]{2,})\b", line):
-                        name = m.group(1) or m.group(3)
-                        if re.match(rf"\s*(?:export\s+)?{name}=", line) and m.group(1) is None:
-                            continue
-                        add({"name": name, "default": m.group(2), "where": rel(str(sh)), "line": i,
-                             "text": line.strip()}, n, [n])
+                    default = m.group(2)
+                    if name in local and name not in assigned:
+                        continue
+                    if default is not None and re.match(rf"""\s*(?:export\s+)?{name}=["']?\$\{{{name}:?-""", line):
+                        assigned[name] = default
+                    elif default is None and name in assigned:
+                        default = assigned[name]
+                    add({"name": name, "default": default, "where": rel(str(sh)), "line": i,
+                         "text": line.strip()}, n, [n])
     # Candidates' mirrors, once: only what production doesn't read.
     cand_reads: dict = defaultdict(list)
     for m in CANDIDATE_MIRRORS:

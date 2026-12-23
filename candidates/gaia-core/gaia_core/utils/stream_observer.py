@@ -7,6 +7,7 @@ from gaia_core.config import Config
 from gaia_core.ethics.core_identity_guardian import CoreIdentityGuardian
 from gaia_common.protocols.cognition_packet import CognitionPacket, ReflectionLog
 from gaia_common.utils.string_tools import trim_text
+from gaia_common.utils.flag_defaults import OBSERVER_USE_LLM_DEFAULT, observer_use_llm
 from typing import Any, List, Dict, Optional
 
 logger = logging.getLogger("GAIA.StreamObserver")
@@ -88,7 +89,12 @@ class StreamObserver:
             except Exception:
                 return bool(default)
 
-        self._use_llm_config = _const_bool("OBSERVER_USE_LLM", False)
+        # One reader and one default for OBSERVER_USE_LLM (s762): env, then the
+        # constants file, then true (what production runs with).
+        try:
+            self._use_llm_config = observer_use_llm(self.config.constants)
+        except Exception:
+            self._use_llm_config = OBSERVER_USE_LLM_DEFAULT
         self._force_llm = _const_bool("OBSERVER_FORCE_LLM", False)
         self.post_stream_only = False
 
@@ -371,9 +377,7 @@ class StreamObserver:
         # behavior is easier to diagnose in rescue logs.
         try:
             logger.debug(
-                "StreamObserver: flags -> ENV_OBSERVER_USE_LLM=%s CONST_OBSERVER_USE_LLM=%s parsed_use_llm=%s force_llm=%s",
-                os.getenv("OBSERVER_USE_LLM"),
-                self.config.constants.get("OBSERVER_USE_LLM"),
+                "StreamObserver: flags -> use_llm=%s force_llm=%s",
                 self._use_llm_config,
                 self._force_llm,
             )

@@ -5,10 +5,11 @@ from gaia_core.cognition.agent_core import AgentCore
 
 @pytest.fixture(autouse=True)
 def _pin_backend(monkeypatch):
-    """The mock pool holds gpu_prime. Production runs GAIA_BACKEND=auto, which
+    """The mock pool holds prime (gpu_prime, the old name, now maps to prime:
+    s762). Production runs GAIA_BACKEND=auto, which
     follows the live gear: parked or awake, it picked Core, absent from the
     mock pool, and the test failed or passed with GAIA's state (2026-11-17)."""
-    monkeypatch.setenv("GAIA_BACKEND", "gpu_prime")
+    monkeypatch.setenv("GAIA_BACKEND", "prime")
 
 @pytest.fixture
 def mock_agent_core():
@@ -29,7 +30,7 @@ def mock_agent_core():
             # Pin backend to a model that exists in the mock pool — otherwise
             # selection falls through to core/prime/cpu_prime (none present)
             # and run_turn yields the "primary model unavailable" apology.
-            self.llm_backend = "gpu_prime"
+            self.llm_backend = "prime"
             self.constants = {
                 "KNOWLEDGE_BASES": {},
                 "COGNITIVE_AUDIT": {"enabled": False},
@@ -37,7 +38,7 @@ def mock_agent_core():
                 "LOOP_DETECTION_ENABLED": False,
                 "MODELS": {
                     "lite": {"name": "lite"},
-                    "gpu_prime": {"name": "prime"}
+                    "prime": {"name": "prime"}
                 }
             }
 
@@ -68,8 +69,8 @@ def mock_agent_core():
         core = AgentCore(config)
         core.logger = MagicMock()
         core.model_pool = MagicMock()
-        core.model_pool.models = {"lite": MagicMock(), "gpu_prime": MagicMock()}
-        core.model_pool.get_idle_model.return_value = "gpu_prime"
+        core.model_pool.models = {"lite": MagicMock(), "prime": MagicMock()}
+        core.model_pool.get_idle_model.return_value = "prime"
         core.model_pool._gpu_released = False
         
         # Explicitly mock identity_guardian to PASS

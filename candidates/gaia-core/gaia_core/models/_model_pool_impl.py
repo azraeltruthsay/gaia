@@ -779,14 +779,10 @@ class ModelPool:
                 self.models["prime"] = self.models[legacy]
                 self.model_status["prime"] = self.model_status.get(legacy, "idle")
                 break
-        try:
-            import torch
-            if torch.cuda.is_available() and "prime" in self.models:
-                setattr(self.config, "llm_backend", "prime")
-                os.environ.setdefault("GAIA_BACKEND", "prime")
-                logger.info("GAIA backend set to 'prime' by default because CUDA is available")
-        except Exception as _exc:
-            logger.debug("ModelPool: backend env assignment failed: %s", _exc)
+        # s762: this used to set GAIA_BACKEND=prime in the environment when CUDA
+        # was visible, a third default beside compose's auto and Config's. The
+        # default is auto everywhere now (gaia_common.utils.flag_defaults), which
+        # gives Prime whenever Prime holds the GPU.
 
     def wait_for_embed(self, timeout: float = None):
         """Block up to `timeout` seconds for the embed model to finish loading.

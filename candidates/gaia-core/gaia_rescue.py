@@ -96,6 +96,7 @@ from gaia_core.cognition import topic_manager
 from gaia_common.protocols.cognition_packet import CognitionPacket
 from gaia_core.config import Config
 from gaia_common.utils.logging_setup import setup_logging
+from gaia_common.utils.flag_defaults import autoload_models, gaia_backend
 from gaia_core.ethics.core_identity_guardian import CoreIdentityGuardian
 from gaia_core.ethics.ethical_sentinel import EthicalSentinel
 from gaia_core.utils import gaia_rescue_helper as helper
@@ -115,7 +116,7 @@ _startup_logger = _logging.getLogger("GAIA.Rescue.startup")
 # session should prefer explicitly loading Prime from the shell so it can
 # be done with full spawn/isolation semantics.
 try:
-    autoload = os.getenv("GAIA_AUTOLOAD_MODELS", "0") == "1"
+    autoload = autoload_models()
     if not autoload:
         _startup_logger.warning("[startup-diagnostic] autoload disabled (GAIA_AUTOLOAD_MODELS!=1); skipping automatic prime/core autoload to avoid CUDA/fork hazards")
     else:
@@ -526,7 +527,7 @@ def rescue_chat_loop(ai: MinimalAIManager, session_id: str, initial_mode: str = 
     try:
         if not getattr(model_pool, 'models', {}):
             import os as _os
-            if _os.getenv('GAIA_AUTOLOAD_MODELS', '0') == '1':
+            if autoload_models():
                 logger.info("Model pool empty at interactive loop start; attempting synchronous load_models() because GAIA_AUTOLOAD_MODELS=1")
                 try:
                     model_pool.load_models()
@@ -687,7 +688,7 @@ def rescue_chat_loop(ai: MinimalAIManager, session_id: str, initial_mode: str = 
             # ─────────────────────────────────────────────────────────────
 
             intent_str = "other"
-            if os.getenv("GAIA_BACKEND") != "azrael":
+            if gaia_backend(None) != "azrael":
                 from gaia_core.cognition.nlu.intent_service import detect_intent
                 # Prefer using ai.lite_llm if present; otherwise try to acquire an idle 'core' model
                 lite_model = ai.lite_llm
@@ -1043,7 +1044,7 @@ def main():
     # provide local model binaries (common in development or when models are
     # provided via external mounts).
     models_dir = os.environ.get("MODELS_DIR", "/models")
-    autoload = os.environ.get("GAIA_AUTOLOAD_MODELS", "0") == "1"
+    autoload = autoload_models()
     models_present = False
     try:
         if os.path.isdir(models_dir):
@@ -1071,7 +1072,7 @@ def main():
         # avoids the multiprocessing bootstrap race.
         # Skip prime autoload when operator forces a non-prime backend (e.g., core)
         try:
-            backend_env = os.getenv('GAIA_BACKEND', '').strip().lower()
+            backend_env = (gaia_backend(None) or '').lower()
             skip_prime = os.getenv('GAIA_SKIP_PRIME_LOAD', '0') == '1'
             if backend_env in ('core', 'observer') or skip_prime:
                 logger.info("Skipping ensure_prime_loaded because GAIA_BACKEND=%s or GAIA_SKIP_PRIME_LOAD=1", backend_env or '<unset>')
@@ -1173,7 +1174,7 @@ def main():
 
     def _run_slim_prompt(prompt: str, model_name: str = None):
         """Bypass plan/reflect for single-shot prompts while still providing identity + MCP context."""
-        model_role = model_name or os.getenv("GAIA_BACKEND") or "prime"
+        model_role = model_name or gaia_backend(None) or "prime"
         mcp_summary = ai.config.constants.get("mcp_capabilities_summary") or ai.config.constants.get("mcp_capabilities") or ""
         system = (
             "You are GAIA - General Artisanal Intelligence Architecture. "

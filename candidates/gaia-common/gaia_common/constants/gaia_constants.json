@@ -17,7 +17,7 @@
   },
   "MCP_LITE_ENABLED": true,
   "MCP_LITE_ENDPOINT": "http://gaia-mcp:8765/jsonrpc",
-  "llm_backend": "prime",
+  "llm_backend": "auto",
   "max_tokens_core": 32000,
   "MODEL_CONFIGS": {
     "prime": {
