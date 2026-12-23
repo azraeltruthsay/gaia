@@ -219,6 +219,16 @@ class GroqAPIModel:
             if not content.strip() and role != "system":
                 continue
 
+            # 2o3b: no key or password goes to the cloud. Only secrets: the
+            # conversation itself is what the fallback is for.
+            try:
+                from gaia_common.utils.outbound_privacy import redact_secrets
+                content, n = redact_secrets(content)
+                if n:
+                    logger.warning("Groq: %d secret(s) redacted from a %s message", n, role)
+            except Exception:
+                logger.debug("Groq: secret check unavailable", exc_info=True)
+
             clean.append({"role": role, "content": content})
 
         # Groq requires at least one user message

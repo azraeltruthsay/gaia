@@ -50,6 +50,10 @@ from .fabric_tools import fabric_schemas, execute_fabric_tool
 
 logger = get_logger(__name__)
 
+# 2o3b: the outbound privacy check knows the campaign's entry names by hash.
+from gaia_common.utils import outbound_privacy as _outbound_privacy  # noqa: E402
+_outbound_privacy.register_campaign_source(lambda: kanka_name_hashes({}))
+
 # Initialize GAIARescueHelper (needs config). This needs to be instantiated once.
 # For now, create a global instance. A better pattern would be dependency injection.
 _config_instance = Config()
@@ -151,7 +155,8 @@ class AuthorityRefused(PermissionError):
     authority = True
 
 
-async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore, pre_approved: bool = False) -> Any:
+async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore, pre_approved: bool = False,
+                       _privacy_checked: bool = False) -> Any:
     """
     Executes a tool method with the given parameters.
     Handles sensitive tools requiring approval and blast shield validation.
@@ -194,6 +199,20 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN as _L2D, authority_of as _auth
     if method in _L2D and _auth(*_L2D[method]) == "T4":
         raise AuthorityRefused(f"{_L2D[method][0]}({_L2D[method][1]}) is not something anyone can have done.")
+
+    # 0a. 2o3b: nothing private leaves the box. Every caller's web search,
+    # fetch, browser, Discord post and NotebookLM call lands here.
+    from gaia_common.utils import outbound_privacy as _privacy
+    if method in _privacy.EGRESS and not _privacy_checked:
+        _decision = _privacy.check_call(method, params)
+        if _decision.blocked:
+            return _decision.refusal(method)
+        if _decision.message:   # sent with the private part left out: say so in the result
+            _result = await execute_limb(method, _decision.params, approval_store, pre_approved,
+                                         _privacy_checked=True)
+            if isinstance(_result, dict):
+                _result = {**_result, "privacy_note": _decision.message}
+            return _result
 
     # 1. Enforce sensitive tool policy unless pre-approved (bypass or already approved)
     if not pre_approved and method in SENSITIVE_TOOLS:

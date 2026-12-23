@@ -276,6 +276,19 @@ def _read_tenant_policy_safe() -> dict:
     return {}
 
 
+def _read_outbound_privacy_safe() -> dict | None:
+    """2o3b: how often gaia-mcp's outbound privacy check blocked or trimmed a
+    call (counts and kinds only, never what matched)."""
+    path = Path(os.environ.get("OUTBOUND_PRIVACY_STATS", "/shared/privacy/outbound.json"))
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict):
+            return {k: data.get(k) for k in ("blocked", "redacted", "by_kind", "by_method", "last_at", "last")}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
+
 def _tenant_default_stopped(name: str) -> bool:
     """85mb: durable per-container policy — a tenant whose default lifecycle
     is 'stopped' is engaged only for testing; the doctor must not revive it.
@@ -4284,6 +4297,7 @@ def _build_status() -> dict:
         },
         "vram_tenant_guard": _read_tenant_guard_safe(),
         "tenant_policy": _read_tenant_policy_safe() or None,
+        "outbound_privacy": _read_outbound_privacy_safe(),
         "self_deploy": {
             "enabled": SELF_DEPLOY_ENABLED,
             "executing": _self_deploy_running,
