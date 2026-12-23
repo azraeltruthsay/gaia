@@ -13,6 +13,12 @@ from gaia_common.utils.tool_call_parser import TOOL_ANSWER_SYSTEM
 from gaia_core.cognition import session_held as sh
 from gaia_core.utils import prompt_builder
 
+
+@pytest.fixture(autouse=True)
+def _flag_on(monkeypatch):
+    # The flag ships off (staged enable); these tests exercise it on.
+    monkeypatch.setenv("SESSION_HELD_RECALL", "1")
+
 SPORTS = {"ok": True, "found": True, "query": "locker code", "results": [
     {"snippet": "The Harbor Gulls won the regional final 3-1 on Saturday.", "wing": "Library", "score": 0.31}]}
 
@@ -98,3 +104,8 @@ def test_held_in_session_skips_questions_and_the_turn_itself():
     assert sh.held_in_session(q, [{"role": "user", "summary": "Do you know my locker code?"}]) == []
     assert sh.held_in_session(q, [{"role": "assistant", "summary": "Your locker code is 7319."}]) == []
     assert sh.held_in_session(q, [{"role": "user", "summary": "Locker code: 7319."}]) == ["Locker code: 7319."]
+
+
+def test_flag_ships_off(monkeypatch):
+    monkeypatch.delenv("SESSION_HELD_RECALL", raising=False)
+    assert sh.enabled() is False

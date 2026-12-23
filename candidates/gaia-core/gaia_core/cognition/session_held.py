@@ -17,7 +17,7 @@ Code decides what it can, before the recall's result is put to her:
   recalled.
 
 Both apply to recall-type tools only (`is_recall`); every other routed tool
-keeps the tool-answer shape. Off with SESSION_HELD_RECALL=0.
+keeps the tool-answer shape. Default off until the gear-1 probe measures it (staged enable); on with SESSION_HELD_RECALL=1.
 """
 import os
 from typing import Any, Iterable, List, Optional
@@ -37,7 +37,7 @@ _NOT_FOUND_TEXT = {"query", "question", "error", "ok", "found", "_asker", "min_s
 
 
 def enabled() -> bool:
-    return os.getenv("SESSION_HELD_RECALL", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.getenv("SESSION_HELD_RECALL", "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def is_recall(tool_name: str, action: Optional[str]) -> bool:
