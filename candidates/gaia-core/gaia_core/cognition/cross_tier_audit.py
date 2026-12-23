@@ -318,7 +318,11 @@ def _ground_findings(findings: List[AuditFinding], user_input: str, final_respon
         # minds) can speak to her, not to history. Against it a general claim
         # shares nothing and read as a conflict, and the amend rewrote a sound
         # answer "from the source" with no source (2026-11-23 DM).
-        if not looked_up and f.category != "self_claims":
+        # The exemption is for a statement about her (which mind, the GPU,
+        # her rooms): the auditor picks the category, and it filed a logic
+        # answer ("No, that doesn't follow") as self_claims, confirmed against
+        # the clock and the recent-messages list (pxjv, yjng).
+        if not looked_up and not (f.category == "self_claims" and fg.about_her(f.claim or f.concern)):
             f.status = fg.UNVERIFIED
             continue
         f.status = fg.confirm(f.claim, final_response, evidence, user_input, gen)

@@ -4,11 +4,17 @@
 She writes /shared/issues/ledger.jsonl from inside gaia-mcp (issue_ledger.py).
 The beads database is host-only (embedded Dolt), so this runs on the host:
 
-  - each new `file` event  -> `bd create` (type bug, labels gaia-found,self-improvement)
+  - each new `file` event  -> `bd create` (type bug, labels gaia-found,self-improvement),
+                              titled as a sentence (her raw title may be snake_case),
+                              her cause labelled as suspected; or, when an open bead
+                              already has a title like it, a note on that bead
   - each `note` event      -> `bd note <bead> "GAIA: ..."`
   - each `status` event    -> investigating/proposed: bead in_progress + note;
                               fixed: note + label gaia-fixed-unverified (a person or
-                              the promote step closes it); wontfix: note
+                              the promote step closes it), except fixed from a Samvega
+                              replay (source samvega_replay: the finding the issue came
+                              from was asked again and came out right), which closes it;
+                              wontfix: note
   - then every mapped bead's current status goes back into beads.json, so she can
     see when an issue she filed was closed;
   - and the whole tracker is exported to tracker.jsonl (identity fields dropped),
@@ -26,12 +32,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
 
 ISSUES_DIR = "/shared/issues"
 LABELS = "gaia-found,self-improvement"
+REPLAY_SOURCE = "samvega_replay"      # samvega_review.REPLAY_SOURCE
+DUPLICATE_SIMILARITY = 0.6            # issue_ledger.DUPLICATE_SIMILARITY
+_TITLE_MAX = 100
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = frozenset("a an the and or of to in on for is was it she her i my me that this with as at by from be".split())
 
 
 def _exec(container: str, cmd: str, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -63,27 +75,99 @@ def bd(*args: str, dry: bool = False) -> str:
     return r.stdout.strip()
 
 
+def _clip_words(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1].rsplit(" ", 1)[0].rstrip(",;:")
+    return cut + "…"
+
+
+def readable_title(title: str, symptom: str = "") -> str:
+    """Her title as a sentence (yjng): snake_case and kebab-case become words,
+    the first letter capital, no trailing stop. A title of under four words
+    says little on its own ("Attribution Error"), so her symptom follows it."""
+    t = (title or "").strip().strip("`'\"")
+    if "_" in t or (" " not in t and "-" in t):
+        t = re.sub(r"[_-]+", " ", t)
+    t = " ".join(t.split()).rstrip(". ")
+    sym = " ".join((symptom or "").split()).rstrip(". ")
+    if not t:
+        t = sym
+    elif len(t.split()) < 4 and sym and sym.lower() != t.lower():
+        t = f"{t}: {sym[0].lower() + sym[1:]}"
+    t = t[:1].upper() + t[1:]
+    return _clip_words(t, _TITLE_MAX)
+
+
+def _tokens(text: str) -> set:
+    return {w for w in _WORD.findall((text or "").lower()) if w not in _STOP and len(w) > 1}
+
+
+def _similarity(a: str, b: str) -> float:
+    ta, tb = _tokens(a), _tokens(b)
+    return len(ta & tb) / len(ta | tb) if ta and tb else 0.0
+
+
+def matching_bead(title: str, open_beads: list) -> dict | None:
+    """An open bead whose title is like this one (yjng: dedupe against people's
+    beads too, not only her own issues)."""
+    best, score = None, 0.0
+    for b in open_beads:
+        sc = _similarity(title, b.get("title", ""))
+        if sc > score:
+            best, score = b, sc
+    return best if score >= DUPLICATE_SIMILARITY else None
+
+
+def open_beads(dry: bool = False) -> list:
+    """Open beads' ids and titles (`bd list` hides closed ones; ~0.5 s). Empty
+    if bd can't say: then nothing is deduped, as before."""
+    if dry:
+        return []
+    try:
+        data = json.loads(bd("list", "--json", "--brief", "--skip-labels", "--limit", "0"))
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+        print(f"  open beads unavailable (no dedupe this run): {e}")
+        return []
+    rows = data.get("issues", []) if isinstance(data, dict) else data
+    return [{"id": r.get("id"), "title": r.get("title", "")} for r in rows
+            if isinstance(r, dict) and r.get("id") and r.get("status") != "closed"]
+
+
 def describe(ev: dict) -> str:
-    parts = [f"Filed by GAIA ({ev['id']}, source: {ev.get('source') or 'self'}).", "",
-             f"Symptom: {ev.get('symptom', '')}", "", "Evidence (what she was shown):"]
+    parts = [f"Filed by GAIA ({ev['id']}, source: {ev.get('source') or 'self'}).", ""]
+    if ev.get("title") and readable_title(ev["title"]) != ev["title"]:
+        parts += [f"Her title: {ev['title']}", ""]
+    parts += [f"Symptom (as she describes it): {ev.get('symptom', '')}", "", "Evidence:"]
     marks = ev.get("evidence_verified") or []
     for i, line in enumerate(ev.get("evidence", [])):
-        mark = "" if i >= len(marks) else ("[seen] " if marks[i] else "[NOT in what she was shown] ")
+        mark = "" if i >= len(marks) else ("[checked] " if marks[i] else "[NOT checked] ")
         parts.append(f"    {mark}{line}")
-    if ev.get("suspected_cause"):
-        parts += ["", f"Suspected cause: {ev['suspected_cause']}"]
+    cause = (ev.get("suspected_cause") or "").strip()
+    if cause and cause.lower().rstrip(".") != "unknown":
+        parts += ["", f"Suspected cause (her guess; not checked): {cause}"]
     if ev.get("playbook"):
         parts += ["", f"Playbook: {ev['playbook']}"]
     parts += ["", "Self-repair loop: knowledge/blueprints/SELF_REPAIR_LOOP.md"]
     return "\n".join(parts)
 
 
-def mirror(ev: dict, mapping: dict, dry: bool) -> None:
+def mirror(ev: dict, mapping: dict, dry: bool, beads: list | None = None) -> None:
     kind, iid = ev.get("event"), ev.get("id")
     if kind == "file":
-        bead = bd("create", ev.get("title") or iid, "-t", "bug", "-p", "2", "-l", LABELS,
+        title = readable_title(ev.get("title") or "", ev.get("symptom") or "") or iid
+        same = matching_bead(title, beads or [])
+        if same:
+            bd("note", same["id"], f"GAIA filed {iid}, which looks like this bead: {title}\n\n{describe(ev)}",
+               dry=dry)
+            mapping[iid] = {"bead": same["id"], "bead_status": "open", "matched": True}
+            print(f"  {iid} -> {same['id']} (matches an open bead)")
+            return
+        bead = bd("create", title, "-t", "bug", "-p", "2", "-l", LABELS,
                   "--external-ref", iid, "--description", describe(ev), "--silent", dry=dry)
         mapping[iid] = {"bead": bead.splitlines()[-1].strip(), "bead_status": "open"}
+        if beads is not None:
+            beads.append({"id": mapping[iid]["bead"], "title": title})
         print(f"  {iid} -> {mapping[iid]['bead']}")
         return
     bead = (mapping.get(iid) or {}).get("bead")
@@ -95,11 +179,21 @@ def mirror(ev: dict, mapping: dict, dry: bool) -> None:
     elif kind == "status":
         status, note = ev.get("status"), ev.get("note") or ""
         text = f"GAIA set status '{status}'" + (f": {note}" if note else "")
-        if status in ("investigating", "proposed"):
-            bd("update", bead, "--status", "in_progress", dry=dry)
-        elif status == "fixed":
-            bd("label", "add", bead, "gaia-fixed-unverified", dry=dry)
-        bd("note", bead, text, dry=dry)
+        replayed = status == "fixed" and ev.get("source") == REPLAY_SOURCE
+        if (mapping.get(iid) or {}).get("matched"):
+            # an open bead her issue matched (often a person's): report only;
+            # its status and closing stay with whoever owns it
+            bd("note", bead, f"GAIA ({iid}) set status '{status}'" + (f": {note}" if note else ""), dry=dry)
+        elif replayed:
+            bd("note", bead, text, dry=dry)
+            bd("close", bead, "--reason", f"Samvega replay verified ({iid}): {note}"[:500], dry=dry)
+            mapping[iid]["bead_status"] = "closed"
+        else:
+            if status in ("investigating", "proposed"):
+                bd("update", bead, "--status", "in_progress", dry=dry)
+            elif status == "fixed":
+                bd("label", "add", bead, "gaia-fixed-unverified", dry=dry)
+            bd("note", bead, text, dry=dry)
     print(f"  {iid} {kind} -> {bead}")
 
 
@@ -172,9 +266,10 @@ def main() -> int:
     pending = events[offset:]
     print(f"ledger: {len(events)} events, {len(pending)} new")
     error = None
+    beads = open_beads(args.dry_run) if any(ev.get("event") == "file" for ev in pending) else []
     for ev in pending:
         try:
-            mirror(ev, mapping, args.dry_run)
+            mirror(ev, mapping, args.dry_run, beads)
         except RuntimeError as e:
             error = e
             print(f"  stopped at event {offset}: {e}", file=sys.stderr)
