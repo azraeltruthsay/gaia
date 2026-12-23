@@ -19,6 +19,8 @@ dependencies = [
     "pydantic>=2.0.0",
     "jsonschema>=4.0.0",
     "sentence-transformers>=2.2.0",
+    "numpy>=1.26",
+    "pillow>=10.0",  # tl1p.2: her pictures (gaia_common.utils.visual_language)
 ]
 
 [project.optional-dependencies]

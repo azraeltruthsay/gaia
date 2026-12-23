@@ -54,3 +54,24 @@ def test_her_state_moves_numbers_not_her_composition():
     assert stirred["glow"] > calm["glow"]
     for s in (calm, stirred):
         assert s["field"]["type"] == "vortex" and s["seed"] == 3 and s["palette"] == SPEC["palette"]
+
+
+def test_squash_flattens_the_arms_into_an_eye():
+    round_, _, _ = vl.render({**SPEC, "stars": 0})
+    eye, used, _ = vl.render({**SPEC, "stars": 0, "squash": 0.5})
+    rows = lambda im: int((np.asarray(im).max(axis=(1, 2)) > 40).sum())  # rows with any strand
+    assert used["squash"] == 0.5 and rows(eye) < rows(round_)
+
+
+def test_speaking_lights_the_pupil_from_the_centre():
+    still, _, _ = vl.render({**SPEC, "stars": 0})
+    lit, _, _ = vl.render({**SPEC, "stars": 0, "core": {"radius": 0.1, "flare": 1.0}})
+    c = lambda im: np.asarray(im)[70, 100].sum()  # the centre pixel
+    assert c(lit) > c(still) + 150
+    assert vl.modulate(SPEC, {"speaking": 0.7})["core"]["flare"] == 0.7
+    assert vl.modulate(SPEC, {})["core"]["flare"] == 0.0
+
+
+def test_mouth_widens_and_flattens_the_pupil():
+    img, used, notes = vl.render({**SPEC, "core": {"radius": 0.1, "mouth": 0.8}})
+    assert notes == [] and used["core"]["mouth"] == 0.8

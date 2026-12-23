@@ -391,6 +391,10 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         "samvega_show": lambda p: _samvega("show", p),
         "samvega_note": lambda p: _samvega("note", p),
         "samvega_status": lambda p: _samvega("status", p),
+        # tl1p.2: her pictures, composed in her visual language
+        "sketch_draw": lambda p: _sketch("draw", p),
+        "sketch_list": lambda p: _sketch("list", p),
+        "sketch_show": lambda p: _sketch("show", p),
         "palace_status": lambda p: _palace_status_impl(p),
         # 0vuz: lookup memory — what GAIA has looked up, with provenance
         "palace_store_lookup": lambda p: _palace_store_lookup_impl(p),
@@ -1657,6 +1661,12 @@ def _palace_search_impl(params: dict) -> dict:
                                 asker_operator=bool(params.get("_asker_operator")),
                                 include_conversations=True, include_library=True,
                                 touch=_marks_use(params))
+
+
+def _sketch(action: str, p: dict) -> dict:
+    """sketch(draw/list/show): her pictures (tl1p.2)."""
+    from gaia_mcp import sketch_tools as st
+    return {"draw": st.sketch_draw, "list": st.sketch_list, "show": st.sketch_show}[action](p)
 
 
 def _samvega(action: str, p: dict) -> dict:

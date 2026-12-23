@@ -56,7 +56,8 @@ def normalize(spec: dict | None) -> tuple[dict, list[str]]:
     """The spec with every value in range, and a note for each thing changed."""
     spec = dict(spec or {})
     notes: list[str] = []
-    known = {"size", "seed", "background", "palette", "field", "particles", "core", "symmetry", "glow", "stars"}
+    known = {"size", "seed", "background", "palette", "field", "particles", "core", "symmetry", "glow", "stars",
+             "squash"}
     for k in sorted(set(spec) - known):
         notes.append(f"unknown key '{k}' ignored")
 
@@ -112,6 +113,11 @@ def normalize(spec: dict | None) -> tuple[dict, list[str]]:
     c = dict(spec.get("core") or {})
     core = {"radius": _num(c.get("radius"), 0.0, 0.0, 0.45),
             "color": "#%02x%02x%02x" % _color(c.get("color"), "#07080c"),
+            # speaking: light from the centre toward the rim (flare), or the
+            # pupil flattening and widening (mouth); 0 = still
+            "flare": _num(c.get("flare"), 0.0, 0.0, 1.0),
+            "flare_color": "#%02x%02x%02x" % _color(c.get("flare_color"), "#f3d9a4"),
+            "mouth": _num(c.get("mouth"), 0.0, 0.0, 1.0),
             "spark": "#%02x%02x%02x" % _color(c.get("spark"), "#e9c27a") if c.get("spark") else None}
 
     out = {"size": [w, h], "seed": int(_num(spec.get("seed"), 0, 0, 2**31 - 1)),
@@ -120,7 +126,9 @@ def normalize(spec: dict | None) -> tuple[dict, list[str]]:
            "field": field, "particles": particles, "core": core,
            "symmetry": int(_num(spec.get("symmetry"), 1, 1, 12)),
            "glow": _num(spec.get("glow"), 0.3, 0.0, 1.0),
-           "stars": int(_num(spec.get("stars"), 0, 0, 1000))}
+           "stars": int(_num(spec.get("stars"), 0, 0, 1000)),
+           # 1 = round; lower flattens the arms into an eye (the pupil stays round)
+           "squash": _num(spec.get("squash"), 1.0, 0.25, 1.0)}
     return out, notes
 
 
@@ -232,13 +240,16 @@ def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, 
     alive = np.ones(n, bool)
     paths_x, paths_y = [x.copy()], [y.copy()]
     core_r = s["core"]["radius"]
+    sq = s["squash"]
+    m = s["core"]["mouth"]
+    core_rx, core_ry = core_r * (1 + 0.5 * m), core_r * (1 - 0.6 * m)
     for _ in range(p["steps"]):
         vx, vy = _field(x, y, f, aspect, terms)
         x = x + vx * p["step"]
         y = y + vy * p["step"]
         if core_r:
-            dx, dy = (x - f["center"][0]) * aspect, y - f["center"][1]
-            alive &= (dx * dx + dy * dy) > core_r * core_r
+            dx, dy = (x - f["center"][0]) * aspect, (y - f["center"][1]) * sq
+            alive &= (dx / core_rx) ** 2 + (dy / core_ry) ** 2 > 1.0
         alive &= (x > -0.05) & (x < 1.05) & (y > -0.05) & (y < 1.05)
         paths_x.append(np.where(alive, x, np.nan))
         paths_y.append(np.where(alive, y, np.nan))
@@ -258,7 +269,7 @@ def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, 
             ang = 2 * math.pi * k / sym
             ca, sa_ = math.cos(ang), math.sin(ang)
             X = cx + (xs - cx) * ca - (ys - cy) * sa_
-            Y = cy + (xs - cx) * sa_ + (ys - cy) * ca
+            Y = cy + ((xs - cx) * sa_ + (ys - cy) * ca) * sq
             pts = list(zip(X.tolist(), Y.tolist()))
             if p["taper"] and len(pts) > 8:
                 third = len(pts) // 3
@@ -277,8 +288,22 @@ def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, 
 
     if core_r:
         cd = ImageDraw.Draw(img)
-        rx_, ry_ = core_r * H / 1.0, core_r * H
+        rx_, ry_ = core_rx * H, core_ry * H
         cd.ellipse([cx - rx_, cy - ry_, cx + rx_, cy + ry_], fill=_color(s["core"]["color"], "#07080c"))
+        if s["core"]["flare"] > 0:
+            # light from a point at the centre, reaching toward the rim as it grows
+            x0, x1 = int(max(0, cx - rx_)), int(min(W, cx + rx_ + 1))
+            y0, y1 = int(max(0, cy - ry_)), int(min(H, cy + ry_ + 1))
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            d = np.sqrt(((xx - cx) / rx_) ** 2 + ((yy - cy) / ry_) ** 2)   # 0 centre, 1 rim
+            reach = 0.15 + 0.85 * s["core"]["flare"]
+            a = np.clip(1 - d / reach, 0, 1) ** 1.6 * (d < 1) * (0.55 + 0.45 * s["core"]["flare"])
+            fr, fg, fb = _color(s["core"]["flare_color"], "#f3d9a4")
+            patch = np.zeros((y1 - y0, x1 - x0, 4), np.uint8)
+            patch[..., 0], patch[..., 1], patch[..., 2] = fr, fg, fb
+            patch[..., 3] = (a * 255).astype(np.uint8)
+            fl = Image.fromarray(patch, "RGBA").filter(ImageFilter.GaussianBlur(radius=2 * supersample))
+            img.paste(fl, (x0, y0), fl)
         if s["core"]["spark"]:
             sr = max(2, core_r * H * 0.12)
             sx_, sy_ = cx + core_r * H * 0.35, cy - core_r * H * 0.1
@@ -293,7 +318,8 @@ def modulate(base: dict, state: dict) -> dict:
     """Her face: a base spec she chose, its numbers moved by her live state.
 
     state (all optional, 0..1 unless noted): coherence, energy, curiosity,
-    token_velocity (tokens/s), alarm (bool). Only numbers move; the composition,
+    token_velocity (tokens/s), speaking (0..1, how loud she is: the flare), alarm
+    (bool). Only numbers move; the composition,
     palette and seed are hers.
     """
     spec, _ = normalize(base)
@@ -307,6 +333,9 @@ def modulate(base: dict, state: dict) -> dict:
     p["count"] = int(min(6000, p["count"] * (0.7 + 0.6 * energy)))
     p["alpha"] = min(1.0, p["alpha"] * (0.8 + 0.4 * energy))
     spec["glow"] = min(1.0, spec["glow"] * 0.6 + 0.4 * energy + 0.2 * cur)
+    spk = _num(state.get("speaking"), 0.0, 0, 1)
+    if spk and spec["core"]["radius"]:
+        spec["core"]["flare"] = spk
     if state.get("alarm"):
         spec["palette"] = spec["palette"][:-1] + ["#e2603f"]
     return spec
