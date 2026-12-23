@@ -2556,6 +2556,10 @@ async def process_packet(packet_data: Dict[str, Any]):
                         _tool_failed = not _ar_ok
                         continuation_messages = tool_answer_messages(user_input, _tool_label, _tool_text,
                                                                      earlier=_earlier, failed=_tool_failed)
+                        if not _tool_failed:
+                            # tl1p.4: a picture the tool made (sketch) is in front of her as she answers.
+                            from gaia_core.utils.tool_images import attach_tool_images
+                            continuation_messages = attach_tool_images(continuation_messages, actual_result)
                         # The clean-slate retry (only when the continuation
                         # called a tool again) quotes the request up front and
                         # ends on a plain reply cue — no request left to act
