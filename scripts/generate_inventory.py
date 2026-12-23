@@ -39,6 +39,7 @@ SECRETISH = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
 URL_RE = re.compile(r"https?://([a-z0-9][a-z0-9_.-]*):(\d+)(/[^\s\"'{}?#]*)?", re.I)
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "websocket", "api_route"}
 LIBS = {"/gaia-common": "gaia-common", "gaia_engine": "gaia-engine"}
+ENVIRON = ("os.environ", "_os.environ", "environ")
 
 
 # ── compose ───────────────────────────────────────────────────────────────
@@ -142,6 +143,7 @@ class FileScan(ast.NodeVisitor):
         self.prefixes: dict[str, str] = {}  # router var -> prefix
         self.handler = "BaseHTTPRequestHandler" in text
         self._func: list[str] = []
+        self._stack: list = []
 
     def loc(self, node) -> str:
         # The file, not the line: line numbers move with every edit, and the
@@ -163,6 +165,25 @@ class FileScan(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
+    def visit_ClassDef(self, node):
+        """pydantic BaseSettings: each field is read from PREFIX + NAME."""
+        if any(ast.unparse(b).endswith("BaseSettings") for b in node.bases):
+            prefix = ""
+            for item in ast.walk(node):
+                if isinstance(item, ast.Assign) and any(getattr(t, "id", "") == "env_prefix" for t in item.targets):
+                    prefix = _str(item.value) or prefix
+                elif isinstance(item, ast.keyword) and item.arg == "env_prefix":
+                    prefix = _str(item.value) or prefix
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    v = item.value
+                    if isinstance(v, ast.Call) and getattr(v.func, "id", "") == "Field":
+                        v = next((k.value for k in v.keywords if k.arg == "default"), v.args[0] if v.args else None)
+                    self.env.append({"name": (prefix + item.target.id).upper(),
+                                     "default": ast.unparse(v) if v is not None else None,
+                                     "where": self.loc(item), "line": item.lineno, "text": "BaseSettings field"})
+        self.generic_visit(node)
+
     def visit_Assign(self, node):
         if isinstance(node.value, ast.Call) and getattr(node.value.func, "id", getattr(node.value.func, "attr", "")) == "APIRouter":
             for kw in node.value.keywords:
@@ -183,16 +204,80 @@ class FileScan(ast.NodeVisitor):
         f = node.func
         fname = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
         owner = ast.unparse(f.value) if isinstance(f, ast.Attribute) else ""
-        if (fname == "get" and owner in ("os.environ", "environ")) or (fname == "getenv" and owner in ("os", "")):
+        if (fname == "get" and owner in ENVIRON) or (fname == "getenv" and owner in ("os", "_os", "")):
             name = _str(node.args[0]) if node.args else None
             if name:
                 default = ast.unparse(node.args[1]) if len(node.args) > 1 else None
-                self.env.append({"name": name, "default": default, "where": self.loc(node)})
+                self.env.append({"name": name, "default": default, "where": self.loc(node), **self.site(node)})
         self.generic_visit(node)
 
+    def site(self, node) -> dict:
+        """The line a read is on, and the expression around it: the flag
+        ledger says where each flag is read and tells a toggle (compared with
+        "1") from a number (int(...))."""
+        n = getattr(node, "lineno", 0)
+        top = node
+        ancestors = self._stack[:-1] if self._stack and self._stack[-1] is node else self._stack
+        for parent in list(reversed(ancestors))[:5]:
+            if not isinstance(parent, ast.expr) or isinstance(parent, (ast.Dict, ast.List, ast.Tuple, ast.Set,
+                                                                       ast.JoinedStr, ast.Lambda)):
+                break
+            top = parent
+        try:
+            text = ast.unparse(top)
+        except Exception:
+            text = ""
+        return {"line": n, "text": text[:240]}
+
+    def visit(self, node):
+        self._stack.append(node)
+        try:
+            return super().visit(node)
+        finally:
+            self._stack.pop()
+
+    def helper_reads(self, tree):
+        """Reads through a small helper that takes the name: def _cfg(key, d):
+        return os.environ.get(key, d), then _cfg("X_THRESHOLD", 0.5)."""
+        readers = {}
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            params = [a.arg for a in fn.args.args]
+            for c in ast.walk(fn):
+                if isinstance(c, ast.Call) and c.args and isinstance(c.args[0], ast.Name) and c.args[0].id in params:
+                    f = c.func
+                    fname = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                    owner = ast.unparse(f.value) if isinstance(f, ast.Attribute) else ""
+                    if (fname == "get" and owner in ENVIRON) or (fname == "getenv" and owner in ("os", "_os", "")):
+                        at = params.index(c.args[0].id)
+                        # the helper's own default for the next parameter, when a call leaves it out
+                        dflt = None
+                        if at + 1 < len(params):
+                            k = at + 1 - (len(params) - len(fn.args.defaults))
+                            if 0 <= k < len(fn.args.defaults):
+                                dflt = ast.unparse(fn.args.defaults[k])
+                        readers[fn.name] = (at - (1 if params[:1] == ["self"] else 0), dflt)
+        if not readers:
+            return
+        for c in ast.walk(tree):
+            if not isinstance(c, ast.Call):
+                continue
+            fname = c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, "id", "")
+            if fname not in readers:
+                continue
+            i, dflt = readers[fname]
+            if i < 0 or len(c.args) <= i:
+                continue
+            name = _str(c.args[i])
+            if name and re.fullmatch(r"[A-Z][A-Z0-9_]+", name):
+                default = ast.unparse(c.args[i + 1]) if len(c.args) > i + 1 else dflt
+                self.env.append({"name": name, "default": default, "where": self.loc(c), **self.site(c)})
+
     def visit_Subscript(self, node):
-        if ast.unparse(node.value) in ("os.environ", "environ") and _str(node.slice):
-            self.env.append({"name": _str(node.slice), "default": "(required)", "where": self.loc(node)})
+        if ast.unparse(node.value) in ENVIRON and _str(node.slice):
+            self.env.append({"name": _str(node.slice), "default": "(required)", "where": self.loc(node),
+                             **self.site(node), "store": isinstance(node.ctx, (ast.Store, ast.Del))})
         self.generic_visit(node)
 
     def visit_Compare(self, node):
@@ -237,6 +322,7 @@ def scan_files(files: list[Path]) -> list[FileScan]:
             continue
         s = FileScan(p, text)
         s.visit(tree)
+        s.helper_reads(tree)
         out.append(s)
     return out
 
@@ -391,6 +477,7 @@ def build(prod: dict, cand: dict | None) -> dict:
     # mcp tools
     inv["tools"] = domain_tools()
     inv["sleep_tasks"] = sleep_tasks()
+    inv["flags"] = build_flags(inv, prod, cand)
     for d in list(inv["services"].values()) + list(inv["libraries"].values()):
         d.pop("_scans", None)
     return inv
@@ -445,6 +532,325 @@ def domain_tools() -> dict:
 def sleep_tasks() -> list[str]:
     p = ROOT / "gaia-core/gaia_core/cognition/sleep_task_scheduler.py"
     return sorted(set(re.findall(r'task_id="([a-z0-9_]+)"', p.read_text()))) if p.exists() else []
+
+
+# ── Flag ledger (vgct) ───────────────────────────────────────────────────
+# Azrael, 2026-12-23: systems added behind flags were each tested alone, so
+# switching several on may interact and cost speed. The ledger lists every
+# behaviour toggle her code reads, where, its default in code and the value
+# compose gives production and the candidates. What a toggle does, its kind,
+# cost and interactions are hand-kept in knowledge/blueprints/flags_intent.json.
+FLAGS_INTENT = "knowledge/blueprints/flags_intent.json"
+# Candidate code mirrors these services; production is the live truth, so a
+# flag read only in a candidate is work in flight. candidates/gaia-prime is a
+# separate build (raw vLLM), not a mirror. gaia-doctor runs from candidates/.
+CANDIDATE_MIRRORS = ("gaia-audio", "gaia-common", "gaia-core", "gaia-mcp", "gaia-orchestrator",
+                     "gaia-study", "gaia-web")
+BOOLISH = {"0", "1", "true", "false", "yes", "no", "on", "off", "y", "n"}
+_TRUE, _FALSE = {"1", "true", "yes", "on", "y"}, {"0", "false", "no", "off", "n", ""}
+_BOOL_SITE = re.compile(r"""(?:==|!=|\bin|not in)\s*[\(\[\{]?\s*["'](?:1|0|true|false|yes|no|on|off)["']"""
+                        r"""|\.lower\(\)\s*(?:in|==|!=|not in)|\b_?(?:flag|truthy|as_bool|env_bool|bool)\(""", re.I)
+_MODE_SITE = re.compile(r"""(?:==|!=)\s*["'][a-z][a-z_\-]{1,20}["']|\bin\s*\(\s*["'][a-z][a-z_\-]{1,20}["']\s*,""")
+_NUM_SITE = re.compile(r"\b(?:int|float)\(")
+# A name made of these words is plain config, unless it also says it switches something.
+CONFIG_WORDS = {"URL", "URI", "URLS", "ENDPOINT", "HOST", "PORT", "PATH", "PATHS", "DIR", "DIRS", "FILE", "ROOT",
+                "ROOTS", "MODEL", "NAME", "LEVEL", "ID", "IDS", "TZ", "LAT", "LON", "CITY", "EMAIL", "USER", "GID",
+                "UID", "HOME", "CHANNELS", "GUILD", "REPO", "BRANCH", "TIMEOUT", "INTERVAL", "SECONDS", "SEC", "S",
+                "MS", "MB", "GB", "BYTES", "KB", "SIZE", "LIMIT", "MAX", "MIN", "THRESHOLD", "BUDGET", "TOKENS",
+                "TEMP", "TEMPERATURE", "CTX", "WORKERS", "THREADS", "LAYERS", "SLOTS", "RATIO", "RATE", "COUNT", "N",
+                "DEPTH", "TOP", "K", "P", "WEIGHT", "DECAY", "CAP", "VERSION", "LOCALE", "LANG", "AVATAR", "FLOOR",
+                "HALFLIFE", "HOURS", "DAYS", "MINUTES", "UTIL", "MARGIN", "TTL", "COOLDOWN", "GRACE", "WINDOW",
+                "LOG", "QUEUE", "LABEL", "OFFSET", "ADAPTER", "SCALE", "EXAMPLES", "RANK", "ALPHA", "LR",
+                "EPOCHS", "BATCH", "SAMPLES", "VISIBLE", "WEBHOOK", "CARD", "ROLE", "PRESET", "CONTAINER",
+                "CONTAINERS", "TENANTS", "STORAGE", "MESSAGES", "EXCHANGES", "ANCHOR", "LAYERS", "CHARS", "STATE"}
+TOGGLE_WORDS = re.compile(r"(?:^|_)(?:ENABLED?|DISABLED?|DISABLE|SKIP|ALLOW|FORCE|STRICT|DRY_RUN|DEBUG|USE|NO|ONLY|"
+                          r"BYPASS|REQUIRE|AUTO\w*|AUTOLOAD)(?:_|$)")
+
+
+def _config_name(name: str) -> bool:
+    return bool(set(name.split("_")) & CONFIG_WORDS) and not TOGGLE_WORDS.search(name)
+
+
+MODE_NAME = re.compile(r"(?:MODE|VERDICT|BACKEND|STRATEGY|POLICY|FORMAT|GEAR|DEVICE|_STATE$|PROFILE|TIER$|KIND$)")
+# What a toggle touches, from the module that reads it and its own name.
+TOUCHES = (
+    ("prompt", r"prompt|persona|identity|primer|self_model|world_state|temporal|locality"),
+    ("routing", r"rout|triage|intent|agent_core|model_pool|escalat|dispatch|deliberat"),
+    ("judge", r"judge|ground|critic|pre_send|verdict|samvega|polygraph|discern|quality_gate|reflect"),
+    ("observer", r"observer|voice_gate|conscien"),
+    ("gear", r"lifecycle|gear|consciousness|handoff|gpu_|gearbox|tenant|resting|orchestrat"),
+    ("audio", r"audio|asr|stt|tts|whisper|speech|listen"),
+    ("vision", r"vision|image|mmproj|media|camera|visual"),
+    ("kv", r"\bkv|kv_|prefix_cache|snapshot|continuity|warm"),
+    ("memory", r"memory|cfr|rag\b|_rag|vector|palace|recall|knowledge_graph|session"),
+    ("tools", r"mcp|tool|approval|authority|sandbox"),
+    ("sleep", r"sleep|dream|heartbeat|meditat|thought_seed"),
+    ("training", r"train|study|lora|adapter|bake|qlora|curricul"),
+    ("affect", r"affect|apprais|drive"),
+)
+# Read by a runtime or third-party image, not GAIA's code: not "read nowhere".
+EXTERNAL_ENV = re.compile(r"^(?:LT_|ES_|LS_|XPACK_|NVIDIA_|PYTHON|PYTORCH_|TRANSFORMERS_|LD_|DOZZLE_|PROMPTFOO_|"
+                          r"NOTEBOOKLM_|VLLM_|HF_|CUDA_|OMP_|TZ$|HOME$|HOST$|PATH$)")
+SAFETY_NAME = re.compile(r"SHIELD|CIRCUIT|BREAKER|APPROVAL|AUTHORITY|PRIVACY|CONSENT|SANDBOX|BLAST|SOVEREIGN", re.I)
+
+
+def _plain(v) -> str | None:
+    """A default as code writes it ('0') or a compose value, as the string the env holds."""
+    if v is None or v == "None":
+        return None
+    v = str(v)
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        v = v[1:-1]
+    return v
+
+
+def _norm(v: str | None) -> str | None:
+    if v is None:
+        return None
+    lv = v.strip().lower()
+    return "on" if lv in _TRUE else ("off" if lv in _FALSE else v.strip())
+
+
+def _flag_kind(name: str, reads: list, values: list, described: bool) -> str | None:
+    """'toggle', 'mode', or None for plain config (URLs, paths, numbers)."""
+    sites = " ".join(r["text"] for r in reads)
+    vals = [v.strip().lower() for v in values if v is not None and v.strip() != ""]
+    config = _config_name(name)
+    if described:
+        if not vals or set(vals) <= BOOLISH:
+            return "toggle"
+        return "mode" if all(re.fullmatch(r"[a-z][a-z0-9_\-]{0,23}", v) for v in vals) else "value"
+    if TOGGLE_WORDS.search(name) and (not vals or set(vals) <= BOOLISH):
+        return "toggle"
+    if config:
+        return None
+    if _BOOL_SITE.search(sites) and not _NUM_SITE.search(sites):
+        return "toggle"
+    if vals and set(vals) <= BOOLISH and not _NUM_SITE.search(sites):
+        return "toggle"
+    if (MODE_NAME.search(name) or _MODE_SITE.search(sites)) and vals and \
+            all(re.fullmatch(r"[a-z][a-z0-9_\-]{0,23}", v) for v in vals):
+        return "mode"
+    return None
+
+
+def _touches(name: str, paths: list) -> list:
+    hay = (name + " " + " ".join(paths)).lower()
+    return [t for t, pat in TOUCHES if re.search(pat, hay)]
+
+
+def build_flags(inv: dict, prod: dict, cand: dict | None) -> dict:
+    lib_users = defaultdict(list)
+    for n, d in inv["services"].items():
+        for lib in d["libraries"]:
+            lib_users[lib].append(n)
+    reads: dict = defaultdict(list)       # name -> [{where, line, default, text, by}]
+    seen = set()
+
+    def add(e, by, users):
+        if e.get("store") or SECRETISH.search(e["name"]):
+            return
+        k = (e["name"], e["where"], e.get("line"))
+        if k in seen:      # the same code run by more services (the engine is Prime's own code and a library)
+            for r in reads[e["name"]]:
+                if (r["where"], r["line"]) == k[1:]:
+                    r["users"] = sorted(set(r["users"]) | set(users))
+            return
+        seen.add(k)
+        reads[e["name"]].append({"where": e["where"], "line": e.get("line", 0), "text": e.get("text", ""),
+                                 "default": _plain(e["default"]), "by": by, "users": users})
+    for n, d in inv["services"].items():
+        for s in d["_scans"]:
+            for e in s.env:
+                add(e, n, [n])
+    for lib, d in inv["libraries"].items():
+        for s in d["_scans"]:
+            for e in s.env:
+                add(e, lib, lib_users.get(lib, []))
+    # Entrypoints and other shell the services run: ${NAME:-default}, $NAME.
+    for n, d in inv["services"].items():
+        dirs = {ROOT / Path(c).parts[0] for c in d["code"] if not c.startswith(("/", "candidates"))}
+        dirs |= {ROOT / Path(*Path(c).parts[:2]) for c in d["code"] if c.startswith("candidates/")}
+        for base in sorted(dirs):
+            for sh in sorted(base.rglob("*.sh")) if base.is_dir() else []:
+                if set(sh.relative_to(base).parts) & SKIP_DIRS:
+                    continue
+                for i, line in enumerate(sh.read_text(errors="ignore").splitlines(), 1):
+                    if line.lstrip().startswith("#"):
+                        continue
+                    for m in re.finditer(r"\$\{([A-Z][A-Z0-9_]+)(?::?-([^}]*))?\}|\$([A-Z][A-Z0-9_]{2,})\b", line):
+                        name = m.group(1) or m.group(3)
+                        if re.match(rf"\s*(?:export\s+)?{name}=", line) and m.group(1) is None:
+                            continue
+                        add({"name": name, "default": m.group(2), "where": rel(str(sh)), "line": i,
+                             "text": line.strip()}, n, [n])
+    # Candidates' mirrors, once: only what production doesn't read.
+    cand_reads: dict = defaultdict(list)
+    for m in CANDIDATE_MIRRORS:
+        for s in scan_files(py_files([ROOT / "candidates" / m])):
+            for e in s.env:
+                if e.get("store") or SECRETISH.search(e["name"]) or e["name"] in reads:
+                    continue
+                cand_reads[e["name"]].append({"where": e["where"], "line": e.get("line", 0), "text": e.get("text", ""),
+                                              "default": _plain(e["default"]), "by": m, "users": [m]})
+
+    def compose_values(conf, suffix=""):
+        out = defaultdict(dict)
+        for sn, sv in ((conf or {}).get("services") or {}).items():
+            for k, v in (sv.get("environment") or {}).items():
+                if not SECRETISH.search(k):
+                    out[k][sn] = None if v is None else str(v)
+        return out
+    live, candv = compose_values(prod), compose_values(cand)
+
+    ip = ROOT / FLAGS_INTENT
+    intent = json.loads(ip.read_text()) if ip.exists() else {}
+    described = intent.get("flags") or {}
+
+    toggles, config = {}, []
+    for name in sorted(set(reads) | set(cand_reads)):
+        rs = reads.get(name) or cand_reads[name]
+        values = [r["default"] for r in rs] + list(live.get(name, {}).values()) + list(candv.get(name, {}).values())
+        kind = _flag_kind(name, rs, values, name in described)
+        if kind is None:
+            config.append(name)
+            continue
+        info = described.get(name) or {}
+        defaults = sorted({r["default"] if r["default"] is not None else "(unset)" for r in rs})
+        users = sorted({u for r in rs for u in r["users"]})
+        lv = {k: v for k, v in live.get(name, {}).items() if k in users or k.replace("-candidate", "") in users}
+        lv = lv or dict(live.get(name, {}))
+        cv = dict(candv.get(name, {}))
+        norm_defaults = {_norm(r["default"]) for r in rs}
+        differs = sorted({v for v in lv.values()
+                          if _norm(v) not in norm_defaults
+                          and not (norm_defaults == {None} and _norm(v) == "off")})
+        cand_by_base = {k.replace("-candidate", ""): v for k, v in cv.items()}
+        drift = sorted({s for s, v in lv.items() if s in cand_by_base and _norm(cand_by_base[s]) != _norm(v)}
+                       | {s for s in cand_by_base if s in users and s not in lv and
+                          _norm(cand_by_base[s]) not in norm_defaults})
+        toggles[name] = {
+            "type": kind,
+            "services": users,
+            "reads": [f"{r['where']}:{r['line']}" for r in sorted(rs, key=lambda r: (r["where"], r["line"]))],
+            "default": defaults,
+            "live": lv, "candidate": cv,
+            "live_differs": differs,
+            "drift": drift,
+            "candidate_only": name not in reads,
+            "touches": info.get("touches") or _touches(name, [r["where"] for r in rs]),
+            "kind": info.get("kind") or ("safety?" if SAFETY_NAME.search(name) else None),
+            "does": info.get("does"),
+            "resources": info.get("resources"),
+            "interacts_with": info.get("interacts_with") or [],
+            "measured_cost": info.get("measured_cost"),
+        }
+    read_any = set(reads) | set(cand_reads)
+    compose_only = sorted({k for k in live if k not in read_any and not EXTERNAL_ENV.match(k)})
+    external = sorted({k for k in live if k not in read_any and EXTERNAL_ENV.match(k)})
+    # A name set in compose that differs only by spelling from one read (GAIA_X vs X): likely a typo.
+    return {"toggles": toggles, "config": config, "compose_only": compose_only, "external": external,
+            "described_not_read": sorted(k for k in described if k not in read_any),
+            "groups": intent.get("groups") or []}
+
+
+KIND_ORDER = ("safety", "spine", "organ", "tuning", "experiment", "safety?", None)
+KIND_TITLE = {"safety": "Safety: never switch off for an experiment",
+              "spine": "Spine: the minimum she runs on",
+              "organ": "Organs: capabilities layered on the spine",
+              "tuning": "Tuning: changes how an organ behaves",
+              "experiment": "Experiments: under trial",
+              "safety?": "Undescribed, and the name suggests a safety mechanism",
+              None: "Undescribed"}
+
+
+def _vals(d: dict) -> str:
+    vs = sorted(set(d.values()), key=str)
+    if not vs:
+        return "-"
+    return ", ".join(f"`{(v if v is not None else '(unset)')[:30]}`" for v in vs)
+
+
+def render_flags(f: dict) -> str:
+    T = f["toggles"]
+    L = ["# Flag ledger", "", HEADER, "",
+         "Every behaviour toggle her code reads (production services, gaia-common and gaia-engine; candidates' "
+         "mirrors only for what production doesn't read), with its default in code and the value compose sets. "
+         "What each does, its kind, cost and interactions come from `knowledge/blueprints/flags_intent.json`, "
+         "the one hand-kept part (kinds are a proposal until Azrael reviews them). Line numbers are as of the "
+         "last regeneration: the drift check ignores lines that only moved. Plain config (URLs, ports, paths, "
+         "numbers) and secrets are left out; secrets' values are never written.", ""]
+    und = [n for n, t in T.items() if not t["does"]]
+    dif = [n for n, t in T.items() if t["live_differs"]]
+    dr = [n for n, t in T.items() if t["drift"]]
+    co = [n for n, t in T.items() if t["candidate_only"]]
+    kinds = defaultdict(int)
+    for t in T.values():
+        kinds[t["kind"] or "undescribed"] += 1
+    L += [f"**{len(T)} toggles** ({sum(t['type'] == 'mode' for t in T.values())} of them modes): "
+          + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())) + ". "
+          f"Undescribed {len(und)}. Live differs from code default {len(dif)}. "
+          f"Production and candidate compose differ {len(dr)}. Candidate-only {len(co)}.", "",
+          "> **Safety mechanisms** (authority tiers, approval, Sovereign/Blast Shield, circuit breaker, privacy) "
+          "stay on in every experiment: a staged enable never turns one off to measure another.", ""]
+    if f["groups"]:
+        L += ["## Known interactions: enable and measure together", ""]
+        for g in f["groups"]:
+            L.append(f"- **{g.get('name')}**: " + ", ".join(f"`{x}`" for x in g.get("flags", []))
+                     + (f". {g['why']}" if g.get("why") else ""))
+        L.append("")
+    for kind in KIND_ORDER:
+        names = [n for n, t in T.items() if t["kind"] == kind]
+        if not names:
+            continue
+        L += [f"## {KIND_TITLE[kind]} ({len(names)})", "",
+              "| Flag | Touches | Services | Code default | Live | Candidate | What | Read at |",
+              "|---|---|---|---|---|---|---|---|"]
+        for n in sorted(names, key=lambda n: (T[n]["touches"][:1] or ["~"], n)):
+            t = T[n]
+            live = _vals(t["live"])
+            if t["live_differs"]:
+                live = f"**{live}**"
+            cand = _vals(t["candidate"])
+            if t["drift"]:
+                cand = f"**{cand}** (drift)"
+            what = (t["does"] or "").replace("|", "/")
+            if t["interacts_with"]:
+                what += " Interacts: " + ", ".join(f"`{x}`" for x in t["interacts_with"]) + "."
+            if t["measured_cost"]:
+                what += f" Cost: {t['measured_cost']}."
+            reads = "<br>".join(t["reads"][:3]) + (f"<br>+{len(t['reads']) - 3} more" if len(t["reads"]) > 3 else "")
+            dflt = ", ".join(f"`{d[:24]}`" for d in t["default"])
+            tag = (" (mode)" if t["type"] == "mode" else "") + (" (candidate only)" if t["candidate_only"] else "")
+            L.append(f"| `{n}`{tag} | {', '.join(t['touches']) or '-'} | "
+                     f"{', '.join(t['services'])} | {dflt} | {live} | {cand} | {what} | {reads} |")
+        L.append("")
+    L += [f"## Live differs from code default ({len(dif)})", "",
+          "Production compose sets a value the code wouldn't choose by itself.", ""]
+    L += [f"- `{n}`: code {', '.join(T[n]['default'])}, live {', '.join(T[n]['live_differs'])}" for n in sorted(dif)] \
+        or ["None."]
+    L += ["", f"## Production and candidate differ ({len(dr)})", ""]
+    L += [f"- `{n}` ({', '.join(T[n]['drift'])}): prod {_vals(T[n]['live'])}, candidate {_vals(T[n]['candidate'])}"
+          for n in sorted(dr)] or ["None."]
+    multi = [n for n, t in T.items() if len(t["default"]) > 1]
+    L += ["", f"## Read with different defaults in different places ({len(multi)})", ""]
+    L += [f"- `{n}`: " + " / ".join(f"`{d[:30]}`" for d in T[n]["default"]) + f" ({len(T[n]['reads'])} reads)"
+          for n in sorted(multi)] or ["None."]
+    L += ["", f"## Read only in candidates ({len(co)})", "", "Work in flight: production doesn't read these yet.", ""]
+    L += [f"- `{n}`: {', '.join(T[n]['reads'][:3])}" for n in sorted(co)] or ["None."]
+    L += ["", f"## Set in compose, read nowhere ({len(f['compose_only'])})", "",
+          "Production compose sets these and no code of hers reads them (Python, shell or settings classes): "
+          "dead, or read somewhere this can't see.", "", ", ".join(f"`{n}`" for n in f["compose_only"]) or "None.",
+          "", "Read by runtimes and third-party images instead (not checked): "
+          + (", ".join(f"`{n}`" for n in f["external"]) or "none") + "."]
+    if f["described_not_read"]:
+        L += ["", "## Described in flags_intent.json but read nowhere", "",
+              ", ".join(f"`{n}`" for n in f["described_not_read"])]
+    L += ["", f"## Plain config, not toggles ({len(f['config'])})", "",
+          "Read in code but not a behaviour toggle by the heuristic (URLs, ports, paths, numbers). A toggle "
+          "misfiled here gets an entry in flags_intent.json, which makes it one.", "",
+          ", ".join(f"`{n}`" for n in f["config"]), ""]
+    return "\n".join(L)
 
 
 # ── rendering ─────────────────────────────────────────────────────────────
@@ -642,10 +1048,18 @@ def render(inv: dict) -> dict[str, str]:
                    f"{sum(c['to'] == n for c in inv['calls'])} | {', '.join(d['code']) or '-'} |")
     idx += ["", f"Tools: {len(inv['tools'])} actions (see AUTHORITY_TIERS.md). "
             f"Sleep tasks: {', '.join(inv['sleep_tasks'])}.", "", "[Findings](FINDINGS.md) · "
-            "[References that lead nowhere](REFERENCES.md)", ""]
+            "[References that lead nowhere](REFERENCES.md) · "
+            f"[Flag ledger](FLAGS.md) ({len(inv['flags']['toggles'])} toggles)", ""]
     files["README.md"] = "\n".join(idx)
     files["REFERENCES.md"] = render_references(references())
+    files["FLAGS.md"] = render_flags(inv["flags"])
     return files
+
+
+def unline(text: str) -> str:
+    """A page without its line numbers (file.py:123): a read that only moved
+    lines is the same read, so it doesn't make the pages stale."""
+    return re.sub(r"(\.py):\d+", r"\1", text)
 
 
 def main() -> int:
@@ -664,7 +1078,7 @@ def main() -> int:
         cand = None
     files = render(build(prod, cand))
     if a.check:
-        stale = [n for n, t in files.items() if not (OUT / n).exists() or (OUT / n).read_text() != t]
+        stale = [n for n, t in files.items() if not (OUT / n).exists() or unline((OUT / n).read_text()) != unline(t)]
         extra = [p.name for p in OUT.glob("*") if p.name not in files] if OUT.exists() else []
         if stale or extra:
             print("stale: " + ", ".join(stale + extra))

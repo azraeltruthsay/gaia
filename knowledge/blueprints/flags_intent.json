@@ -1,0 +1,1294 @@
+{
+ "_about": "What code can't say about each behaviour toggle: what it does, its kind, what it costs and what it interacts with. Which flags exist, where they are read, their defaults and compose values are generated into generated/FLAGS.md by scripts/generate_inventory.py. Hand-kept on purpose (vgct, 2026-12-23). Kinds are a proposal until Azrael reviews them. An entry here makes a name a toggle in the ledger even if the heuristic would file it as config.",
+ "_kinds": {
+  "spine": "the minimum she runs on; off breaks a basic function",
+  "organ": "a capability layered on the spine; off removes it and she still runs",
+  "tuning": "changes how an organ behaves",
+  "safety": "authority, approval, shields, rollback, privacy: never switched off for an experiment",
+  "experiment": "under trial; default off until measured"
+ },
+ "_fields": {
+  "does": "one line",
+  "resources": "model_calls_per_turn and hardware, as known from code and docs (not measured)",
+  "interacts_with": "flags to enable and measure together",
+  "measured_cost": "null until a staged enable measures it (vgct part 2: per-stage latency trace)"
+ },
+ "groups": [
+  {
+   "name": "hearing",
+   "flags": [
+    "GAIA_AUDIO_STOCK_FORMAT",
+    "GAIA_AUDIO_ADAPTER",
+    "CORE_AUDIO_NATIVE"
+   ],
+   "why": "the format and the ear adapter change the same audio requests; measure the pair, not each alone"
+  },
+  {
+   "name": "judging",
+   "flags": [
+    "JUDGE_ORGAN",
+    "PRE_SEND_CHECK",
+    "GROUNDING_VERDICT",
+    "GROUNDING_QUOTE_CHECK"
+   ],
+   "why": "one claim passes through all of them; each adds latency before a reply goes out"
+  },
+  {
+   "name": "CPU cores",
+   "flags": [
+    "GAIA_CPP_CONTINUITY",
+    "SECOND_MIND_ENABLED"
+   ],
+   "why": "the Observer's background prefill and CPU-tier generation share the same cores"
+  },
+  {
+   "name": "gear shift",
+   "flags": [
+    "TRANSMISSION_ENABLED",
+    "GAIA_CPP_CONTINUITY",
+    "GAIA_RESTING_GEAR",
+    "GAIA_CPP_GPU_PROCESS"
+   ],
+   "why": "warm handoff x gear-shift time x VRAM"
+  }
+ ],
+ "flags": {
+  "ADAPTER_SWITCH_POLICY": {
+   "does": "Who may switch the active LoRA adapter: approve (default) waits for Azrael.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "training"
+   ]
+  },
+  "AFFECT_APPRAISAL_ENABLED": {
+   "does": "Feeds the affect organ from real subsystems; coherence derives from Samvega.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "PROJECT_PULSE_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "affect"
+   ]
+  },
+  "AUDIO_GPU_SUBPROCESS": {
+   "does": "gaia-audio's GPU engines live in a process that exits on release.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "frees the CUDA context after release"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "audio",
+    "gear"
+   ]
+  },
+  "AUDIO_STT_PRELOAD": {
+   "does": "STT preload: 1 always, 0 never, auto only while listening.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "ASR ~1.8 GB VRAM while loaded"
+   },
+   "interacts_with": [
+    "CORE_AUDIO_NATIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio"
+   ]
+  },
+  "BATTERY_HEARING": {
+   "does": "The cognitive battery includes the hearing test.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "+audio calls per battery",
+    "hardware": "GPU while it runs"
+   },
+   "interacts_with": [
+    "CORE_AUDIO_NATIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio"
+   ]
+  },
+  "BLUEPRINT_GATE": {
+   "does": "Promotions (hers included) regenerate and verify the blueprints; a change that breaks them doesn't deploy.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU: one generator run per deploy"
+   },
+   "interacts_with": [
+    "SELF_DEPLOY_ENABLED"
+   ],
+   "measured_cost": null
+  },
+  "BREAKGLASS_EMERGENCY": {
+   "does": "=1 opens the emergency path past the approval check in two MCP tools; unset keeps it shut.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GAIA_MCP_BYPASS"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "tools"
+   ]
+  },
+  "CASUAL_SOMATIC_ENABLED": {
+   "does": "A felt line (weather, body) in casual turns' prompt.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "prompt tokens"
+   },
+   "interacts_with": [
+    "GAIA_LOCALE_WEATHER"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt"
+   ]
+  },
+  "CFR_BLUR_BREADCRUMB": {
+   "does": "Tells Core in-prompt what CFR set aside; off on purpose (it then disowns facts it has).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "prompt tokens"
+   },
+   "interacts_with": [
+    "CFR_CONVERSATION_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt",
+    "memory"
+   ]
+  },
+  "CFR_CONVERSATION_ENABLED": {
+   "does": "Relevance x decay working set replaces the recency window (gate 1).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0 (embedding scores)",
+    "hardware": "CPU: embedding per turn"
+   },
+   "interacts_with": [
+    "CFR_BLUR_BREADCRUMB"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "CFR_LIBRARY_SYNC": {
+   "does": "The doctor keeps her CFR copies of the blueprints in step.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU hourly"
+   },
+   "interacts_with": [
+    "INVENTORY_REGENERATE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "CHANNEL_REVIEW_ENABLED": {
+   "does": "In a quiet spell she looks back over the chat (channel_review).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+calls in idle time",
+    "hardware": "idle"
+   },
+   "interacts_with": [
+    "DISCORD_MISSED_SWEEP"
+   ],
+   "measured_cost": null
+  },
+  "CORE_AUDIO_NATIVE": {
+   "does": "Core hears audio itself; 0 transcribes through gaia-audio STT first.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 (audio rides the Core call)",
+    "hardware": "GPU (Core) or gaia-audio STT"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_STOCK_FORMAT",
+    "GAIA_AUDIO_ADAPTER"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio"
+   ]
+  },
+  "CORE_DEVICE": {
+   "does": "Device Core's engine loads on at start (entrypoint).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU when cuda"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "DEADMAN_RUN_BATTERY": {
+   "does": "After a deploy the deadman runs the cognitive battery and rolls back on failure.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "battery: several Core calls per deploy",
+    "hardware": "GPU while it runs"
+   },
+   "interacts_with": [
+    "SELF_DEPLOY_ENABLED"
+   ],
+   "measured_cost": null
+  },
+  "DELIBERATION_NATIVE_THINKING": {
+   "does": "Native thinking during deliberation (Core).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "longer generation",
+    "hardware": "GPU time"
+   },
+   "interacts_with": [
+    "DELIBERATION_NATIVE_THINKING_PRIME"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "DELIBERATION_NATIVE_THINKING_PRIME": {
+   "does": "Prime thinks natively on every deliberation; off, thinking is deep focus on request only.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "longer Prime generation",
+    "hardware": "~20-40 s on GPU vs ~3 s"
+   },
+   "interacts_with": [
+    "DELIBERATION_NATIVE_THINKING"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "DISCORD_MISSED_SWEEP": {
+   "does": "gaia-web sweeps for Discord messages she missed.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+1 call per missed message picked",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "CHANNEL_REVIEW_ENABLED"
+   ],
+   "measured_cost": null
+  },
+  "DISCORD_RESPOND_TO_DMS": {
+   "does": "She answers Discord direct messages.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "a reply per DM",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "DOCTOR_DRY_RUN": {
+   "does": "The doctor reports but doesn't restart or heal anything.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "ENABLE_DISCORD": {
+   "does": "gaia-web runs the Discord bridge.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "GAIA_ALLOW_PRIME_LOAD": {
+   "does": "gaia-core may load or reach Prime (the guard against an unplanned Prime load).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GAIA_ALLOW_PRIME_LOAD_FORCE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_ALLOW_PRIME_LOAD_FORCE": {
+   "does": "Override the Prime load guard even when it would block.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "VRAM"
+   },
+   "interacts_with": [
+    "GAIA_ALLOW_PRIME_LOAD"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_AUDIO_ADAPTER": {
+   "does": "Names an 'ear' LoRA that is on for audio requests only.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "adapter load; GPU"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_STOCK_FORMAT",
+    "CORE_AUDIO_NATIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio",
+    "training"
+   ]
+  },
+  "GAIA_AUDIO_STOCK_FORMAT": {
+   "does": "Requests carrying audio use Gemma 4's own format, audio after the text (hearing test 2026-12-23: 25% WER vs 43-48%).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_ADAPTER",
+    "CORE_AUDIO_NATIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio"
+   ]
+  },
+  "GAIA_AUTOLOAD_MODELS": {
+   "does": "gaia-core loads its models at start rather than on first use.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "RAM/VRAM at start"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_BACKEND": {
+   "does": "Which model answers; auto follows the gear (the mind on the GPU generates).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GAIA_RESTING_GEAR"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_COMPILE_MODE": {
+   "does": "torch.compile mode for Core's torch engine (reduce-overhead).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "compile time at load"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_CPP_CONTINUITY": {
+   "does": "Live KV and last prompt text are saved on release and loaded back into the same model; the text feeds the clutch across a gear shift (gqqd).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "disk under /shared/kv_states; time at release and load"
+   },
+   "interacts_with": [
+    "TRANSMISSION_ENABLED",
+    "GAIA_CPP_PREFIX_REUSE",
+    "SECOND_MIND_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "kv",
+    "gear"
+   ]
+  },
+  "GAIA_CPP_GPU_PROCESS": {
+   "does": "GPU loads of gaia_cpp live in a process that exits on release, so the CUDA context (~300 MB) is freed.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "frees ~260-320 MB VRAM after release; a process start per load"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_CPP_PREFIX_REUSE": {
+   "does": "gaia_cpp reuses the KV of a shared prompt prefix between turns (d12t).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "faster prompt processing; KV memory held"
+   },
+   "interacts_with": [
+    "GAIA_CPP_CONTINUITY"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "kv"
+   ]
+  },
+  "GAIA_CUDA_GRAPHS": {
+   "does": "CUDA graphs for decode in the torch engine.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "faster decode; some VRAM"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_EMBED_ON_GPU": {
+   "does": "The embedding model loads on the GPU.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "VRAM"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "GAIA_ENGINE_AWARENESS": {
+   "does": "Torch engine awareness injection; off per tier until evaluated.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "prompt tokens"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "GAIA_ENGINE_COGPACKET_COMPRESS": {
+   "does": "Torch engine cognition-packet compression; off per tier until evaluated.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "GAIA_ENGINE_DIRECT": {
+   "does": "Core's entrypoint loads the engine in-process instead of managed mode.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_ENGINE_DISABLE_VISION": {
+   "does": "Torch engine loads without its vision tower.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "less VRAM; no images"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "vision"
+   ]
+  },
+  "GAIA_ENGINE_MOE_OFFLOAD": {
+   "does": "Torch engine offloads MoE experts; 'false' turns it off.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "VRAM vs speed"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_ENGINE_QUANTIZE": {
+   "does": "Torch engine loads weights in NF4 (the older GPU path; gaia_cpp GGUF is the live one).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "VRAM vs fidelity (text gate 0.37 NF4 vs 0.73 Q8_0)"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_ENGINE_TIER": {
+   "does": "Which tier an engine process serves (core / prime).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_FORCE_CPU": {
+   "does": "gaia-core's HF model path loads on the CPU.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU instead of GPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_FORCE_FULL_PROMPT": {
+   "does": "Always build the full prompt (never the slim operator prompt).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "prompt tokens"
+   },
+   "interacts_with": [
+    "GAIA_FORCE_SLIM_PROMPT"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt"
+   ]
+  },
+  "GAIA_FORCE_SLIM_PROMPT": {
+   "does": "Always build the slim operator prompt.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "fewer prompt tokens"
+   },
+   "interacts_with": [
+    "GAIA_FORCE_FULL_PROMPT"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt"
+   ]
+  },
+  "GAIA_FORCE_THINKER": {
+   "does": "Every turn goes to the thinker (Prime) model.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "Prime's tier"
+   },
+   "interacts_with": [
+    "GAIA_BACKEND"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_FRAGMENTATION": {
+   "does": "Long replies are generated in fragments.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "+calls for long replies",
+    "hardware": "GPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_GGUF_FALLBACK": {
+   "does": "Fall back to a GGUF model when the primary model can't load.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "GAIA_IS_CANDIDATE": {
+   "does": "Marks a candidate container: it never drives the production gearbox or sleep cycle.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear",
+    "sleep"
+   ]
+  },
+  "GAIA_KG_REQUIRE_MERGE_APPROVAL": {
+   "does": "Knowledge-graph merges wait for approval before they are written.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "memory",
+    "tools"
+   ]
+  },
+  "GAIA_LOCALE_WEATHER": {
+   "does": "Live weather in the [Here & Now] block when lat/lon are set (open-meteo, cached 15 min).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "network, cached"
+   },
+   "interacts_with": [
+    "CASUAL_SOMATIC_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt"
+   ]
+  },
+  "GAIA_MCP_BYPASS": {
+   "does": "Lets MCP calls skip the approval workflow (gaia-mcp and gaia-core's own client); false in production.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "BREAKGLASS_EMERGENCY"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "tools"
+   ]
+  },
+  "GAIA_PREWARM_EMBED": {
+   "does": "Load the embedding model at start rather than on first use.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "RAM at start"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "GAIA_RESTING_GEAR": {
+   "does": "The gear she wakes into and rests in (focusing = Prime on the GPU, since 2026-11-04).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "decides which mind holds the GPU"
+   },
+   "interacts_with": [
+    "TRANSMISSION_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "GAIA_TOOL_IMAGES": {
+   "does": "Images a tool returns are shown to the minds (both load a projector).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 (larger prompts)",
+    "hardware": "GPU: image tokens"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "vision",
+    "tools"
+   ]
+  },
+  "GROUNDING_QUOTE_CHECK": {
+   "does": "A supported verdict must quote a line that is really in the evidence.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GROUNDING_VERDICT"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "GROUNDING_VERDICT": {
+   "does": "Verdict mode: vote (default since 2026-12-22) leads with her line-first verdict; blind, direct, lexical stay as modes.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "vote: +1 blind check per claim",
+    "hardware": "GPU"
+   },
+   "interacts_with": [
+    "PRE_SEND_CHECK",
+    "JUDGE_ORGAN",
+    "GROUNDING_QUOTE_CHECK"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "HEARTBEAT_ENABLED": {
+   "does": "The heartbeat loop that drives idle and sleep timing.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0 per turn",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "SLEEP_ENABLED",
+    "IDLE_HEARTBEAT_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "IDLE_HEARTBEAT_ENABLED": {
+   "does": "Idle-time heartbeat tasks.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "idle only",
+    "hardware": "idle"
+   },
+   "interacts_with": [
+    "HEARTBEAT_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "INTENT_ROUTES_WEB": {
+   "does": "The meaning-based intent reading decides whether a turn searches the web.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 (embedding + rules)",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "INTENT_SHADOW",
+    "TOOL_DECIDE_EVERY_TURN"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "INTENT_SHADOW": {
+   "does": "Writes the meaning-based intent reading beside what routing did (shadow log), off the turn's thread.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0 (embedding)",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "INTENT_ROUTES_WEB"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "INVENTORY_REGENERATE": {
+   "does": "The doctor regenerates the generated blueprints when they've drifted.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU hourly"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "ISSUE_INVESTIGATION_ENABLED": {
+   "does": "Sleep task: investigates an open issue and notes where the bug is, for CodeMind.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "while asleep"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "JUDGE_ORGAN": {
+   "does": "Callers migrated behind it use the one claim-judging organ (ufm6, step 1: pre_send_check).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "per claim: as GROUNDING_VERDICT",
+    "hardware": "GPU"
+   },
+   "interacts_with": [
+    "PRE_SEND_CHECK",
+    "GROUNDING_VERDICT",
+    "GROUNDING_QUOTE_CHECK"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "OBSERVER_FORCE_LLM": {
+   "does": "The Observer always uses its LLM.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "+1 call per observed reply",
+    "hardware": "CPU/GPU"
+   },
+   "interacts_with": [
+    "OBSERVER_USE_LLM"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "observer"
+   ]
+  },
+  "OBSERVER_ON_STREAM": {
+   "does": "Runs the conscience (Observer) on the /process_packet user path in fast mode.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 in fast mode (+1 if it escalates to an LLM)",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "VOICE_GATE_ENABLED",
+    "OBSERVER_USE_LLM"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "observer"
+   ]
+  },
+  "OBSERVER_USE_LLM": {
+   "does": "The Observer may use an LLM (not only fast heuristics).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "+1 call when it judges",
+    "hardware": "CPU/GPU"
+   },
+   "interacts_with": [
+    "OBSERVER_ON_STREAM",
+    "OBSERVER_FORCE_LLM"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "observer"
+   ]
+  },
+  "OUTCOME_LEDGER_ENABLED": {
+   "does": "Each turn's outcome is recorded for sleep-time pattern mining.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "disk"
+   },
+   "interacts_with": [
+    "PATTERN_MINING_ENABLED",
+    "PATTERN_RECALL"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "PATTERN_ISSUES_ENABLED": {
+   "does": "Mined failure patterns file issues.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "PATTERN_MINING_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "PATTERN_MINING_ENABLED": {
+   "does": "Sleep task: mines patterns from the outcome ledger.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "while asleep"
+   },
+   "interacts_with": [
+    "OUTCOME_LEDGER_ENABLED",
+    "PATTERN_ISSUES_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "PATTERN_RECALL": {
+   "does": "Mined patterns are shown to the tool selector: 0 off, 1 every selection, ab half by packet id.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0 (prompt tokens)",
+    "hardware": "prompt tokens"
+   },
+   "interacts_with": [
+    "TOOL_DECIDE_EVERY_TURN",
+    "OUTCOME_LEDGER_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "tools",
+    "memory"
+   ]
+  },
+  "PRE_SEND_CHECK": {
+   "does": "Before a deliberated reply goes out, her statements about herself are checked; one regrounding round if one is contradicted.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+1-2 calls (up to 2 claims); +1 generation when it regrounds",
+    "hardware": "GPU only; +~0.2-2 s, ~5 s when it regrounds"
+   },
+   "interacts_with": [
+    "JUDGE_ORGAN",
+    "GROUNDING_VERDICT",
+    "GROUNDING_QUOTE_CHECK",
+    "SELF_GROUNDING"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "PRIME_DEVICE": {
+   "does": "Device the orchestrator asks Prime's engine to load on.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU when cuda"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "PROJECT_PULSE_ENABLED": {
+   "does": "Affect floors from recent commit activity (its own flag beside AFFECT_APPRAISAL_ENABLED).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "AFFECT_APPRAISAL_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "affect"
+   ]
+  },
+  "READING_ENABLED": {
+   "does": "Her first reading of a message: a linear probe on each mind's hidden state labels act/source/depth (d3px).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+1 hidden-state read per mind",
+    "hardware": "GPU + CPU"
+   },
+   "interacts_with": [
+    "INTENT_ROUTES_WEB"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing"
+   ]
+  },
+  "SAMVEGA_REVIEW_ENABLED": {
+   "does": "Sleep task: she reviews open Samvega findings (lesson / issue / dismiss); a replay verifies (aidw.7).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "CPU/GPU while asleep"
+   },
+   "interacts_with": [
+    "GROUNDING_VERDICT"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge",
+    "sleep"
+   ]
+  },
+  "SECOND_MIND_ENABLED": {
+   "does": "The observing mind answers blind and voices doubt in a follow-up when names or numbers in the reply can't be backed (b9ts).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+1 call on the observing (CPU) mind, after the reply",
+    "hardware": "CPU: same cores as CPU-tier generation and continuity prefill"
+   },
+   "interacts_with": [
+    "GAIA_CPP_CONTINUITY",
+    "PRE_SEND_CHECK"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge",
+    "observer"
+   ]
+  },
+  "SELF_DEPLOY_ENABLED": {
+   "does": "Kill switch for her self-deploy (doctor applies her promoted change, deadman rollback).",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "a restart of the changed service"
+   },
+   "interacts_with": [
+    "BLUEPRINT_GATE",
+    "DEADMAN_RUN_BATTERY"
+   ],
+   "measured_cost": null
+  },
+  "SELF_GROUNDING": {
+   "does": "Passages from her founding documents go into the prompt for questions about herself.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 (embedding lookup)",
+    "hardware": "CPU; prompt tokens"
+   },
+   "interacts_with": [
+    "PRE_SEND_CHECK"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "prompt",
+    "judge"
+   ]
+  },
+  "SELF_IMPROVE_ENABLED": {
+   "does": "Her self-improvement loop (proposes and tests changes).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "background",
+    "hardware": "GPU/CPU in idle time"
+   },
+   "interacts_with": [
+    "SELF_DEPLOY_ENABLED"
+   ],
+   "measured_cost": null
+  },
+  "SELF_REVIEW_ENABLED": {
+   "does": "Sleep task: she reviews her own recent replies.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "while asleep"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "SERENITY_DRILLS": {
+   "does": "Sleep-time serenity drills; being Serene also unlocks auto-promote.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "while asleep"
+   },
+   "interacts_with": [
+    "SELF_DEPLOY_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "SLEEP_ENABLED": {
+   "does": "Her sleep cycle runs (sleep tasks, consolidation).",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "sleep tasks: many calls while asleep, none per turn",
+    "hardware": "CPU or GPU by gear while asleep"
+   },
+   "interacts_with": [
+    "HEARTBEAT_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "SOVEREIGN_REVIEW_ENABLED": {
+   "does": "Doctor: a sovereign review of candidate/production divergence (replaced by the lightweight cognitive monitor).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "a 16K-token review per divergence",
+    "hardware": "GPU"
+   },
+   "interacts_with": [],
+   "measured_cost": null
+  },
+  "SYSTEM_DIGEST_ENABLED": {
+   "does": "Sleep task: writes a digest of the system's state.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "sleep only",
+    "hardware": "while asleep"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "THOUGHT_SEED_MAX_PENDING": {
+   "does": "Cap on the thought-seed backlog; planters back off, heartbeat prunes.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "disk"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "sleep"
+   ]
+  },
+  "TOOL_DECIDE_EVERY_TURN": {
+   "does": "Her tool selector decides tool/none on every non-social turn while Core is on the GPU (aidw.1).",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "+1 Core call per non-social turn",
+    "hardware": "GPU"
+   },
+   "interacts_with": [
+    "PATTERN_RECALL",
+    "INTENT_ROUTES_WEB"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "routing",
+    "tools"
+   ]
+  },
+  "TRANSMISSION_ENABLED": {
+   "does": "The correction transmission: shifts to gear 2 when two of the last three answers were corrected; back after five clean Prime turns.",
+   "kind": "spine",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU: a gear shift (~24 s up, ~15 s down)"
+   },
+   "interacts_with": [
+    "GAIA_RESTING_GEAR",
+    "GAIA_CPP_CONTINUITY"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "gear"
+   ]
+  },
+  "VOICE_GATE_ENABLED": {
+   "does": "Post-generation strip of meta-commentary (the Observer's remediation tool); 0 only logs what it would drop.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 (embedding similarity)",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "OBSERVER_ON_STREAM"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "observer"
+   ]
+  }
+ }
+}

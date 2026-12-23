@@ -100,6 +100,9 @@ None found.
 
 | Variable | Code default | Compose | Candidate |
 |---|---|---|---|
+| GAIA_AUDIO_ADAPTER | `''` | - | - |
+| GAIA_AUDIO_ADAPTER_ROOT | `'/models/lora_adapters'` | - | - |
+| GAIA_AUDIO_STOCK_FORMAT | `'0'` | - | - |
 | GAIA_CPP_CONTINUITY | `'1'` | - | - |
 | GAIA_CPP_CONTINUITY_DIR | `'/shared/kv_states/continuity'` | - | - |
 | GAIA_CPP_GPU_PROCESS | `'1'` | - | - |

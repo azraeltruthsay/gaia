@@ -32,14 +32,15 @@ None.
 - gaia-core `GAIA_REPO_ROOT`: `'/gaia/GAIA_Project'` / `str(codemind_tests.REPO_ROOT)`
 - gaia-core `GAIA_USER_TZ`: `'America/Los_Angeles'` / `None`
 - gaia-core `KNOWLEDGE_DIR`: `''` / `'/knowledge'`
-- gaia-core `MCP_ENDPOINT`: `'http://gaia-mcp:8765/jsonrpc'` / `None` / `self._MCP_ENDPOINT`
+- gaia-core `MCP_ENDPOINT`: `'http://gaia-mcp:8765/jsonrpc'` / `None`
 - gaia-core `NANO_ENDPOINT`: `'http://localhost:8092'` / `None`
+- gaia-core `OBSERVER_USE_LLM`: `False` / `None`
 - gaia-core `PRIME_ENDPOINT`: `'http://gaia-prime:7777'` / `None`
 - gaia-orchestrator `CORE_INFERENCE_ENDPOINT`: `'http://gaia-core:8092'` / `cfg.get_inference_endpoint('core') or 'http://gaia` / `cfg['inference_endpoints'].get('core', 'http://gai`
 - gaia-orchestrator `CORE_MODEL_PATH`: `'/models/core'` / `cfg.model_path('core', 'merged') or '/models/core'`
 - gaia-orchestrator `PRIME_INFERENCE_ENDPOINT`: `'http://gaia-prime:7777'` / `cfg.get_inference_endpoint('prime') or 'http://gai` / `cfg['inference_endpoints'].get('prime', 'http://ga`
 - gaia-orchestrator `PRIME_MODEL_PATH`: `'/models/prime'` / `cfg.model_path('prime', 'merged') or '/models/prim` / `cfg['gpu_models'].get('prime', '/models/prime')`
-- gaia-study `UNSLOTH_COMPILE_LOCATION`: `'unsloth_compiled_cache'` / `UNSLOTH_COMPILE_LOCATION`
+- gaia-study `BASE_MODEL_PATH`: `''` / `None`
 
 ## Writable mounts of the whole repo
 
