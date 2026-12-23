@@ -1,5 +1,5 @@
 {
- "_about": "What code can't say about each behaviour toggle: what it does, its kind, what it costs and what it interacts with. Which flags exist, where they are read, their defaults and compose values are generated into generated/FLAGS.md by scripts/generate_inventory.py. Hand-kept on purpose (vgct, 2026-12-23). Kinds are a proposal until Azrael reviews them. An entry here makes a name a toggle in the ledger even if the heuristic would file it as config.",
+ "_about": "What code can't say about each behaviour toggle: what it does, its kind, what it costs and what it interacts with. Which flags exist, where they are read, their defaults and compose values are generated into generated/FLAGS.md by scripts/generate_inventory.py. Hand-kept on purpose (vgct, 2026-12-23). Kinds reviewed and approved by Azrael 2026-12-23. An entry here makes a name a toggle in the ledger even if the heuristic would file it as config.",
  "_kinds": {
   "spine": "the minimum she runs on; off breaks a basic function",
   "organ": "a capability layered on the spine; off removes it and she still runs",
