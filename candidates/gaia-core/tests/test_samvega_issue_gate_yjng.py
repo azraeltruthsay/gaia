@@ -155,7 +155,9 @@ def test_self_claims_about_the_world_stay_unverified_without_a_lookup(monkeypatc
 # ── the bridge ─────────────────────────────────────────────────────────
 
 def _bridge():
-    for root in (os.environ.get("GAIA_REPO_ROOT", ""), str(Path(__file__).resolve().parents[3])):
+    here = Path(__file__).resolve().parents
+    # In the service container the tests sit at /app/tests: no repo root above.
+    for root in (os.environ.get("GAIA_REPO_ROOT", ""), str(here[3]) if len(here) > 3 else ""):
         path = Path(root) / "scripts" / "gaia_issue_bridge.py"
         if root and path.exists():
             spec = importlib.util.spec_from_file_location("bridge_yjng", path)
