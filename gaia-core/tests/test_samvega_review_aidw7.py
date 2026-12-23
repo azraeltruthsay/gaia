@@ -59,9 +59,14 @@ def test_replay_still_wrong_stays(env):
     assert f["status"] == "investigating" and f["history"][-1]["note"].startswith("Replay: still not")
 
 
-def test_issue_is_filed_and_linked(env):
+def test_issue_is_filed_and_linked(env, tmp_path, monkeypatch):
+    # yjng: one finding is filed as an issue only when it names a real place
+    pkg = tmp_path / "repo" / "candidates" / "gaia-core" / "gaia_core"
+    pkg.mkdir(parents=True)
+    (pkg / "agent_core.py").write_text("def _should_use_tool_routing(text):\n    return False\n")
+    monkeypatch.setenv("GAIA_REPO_ROOT", str(tmp_path / "repo"))
     gen = lambda s, u: ("ISSUE: palace questions not routed to the palace\nSYMPTOM: described rooms without looking\n"
-                        "CAUSE: _should_use_tool_routing keyword gate")
+                        "CAUSE: the keyword gate in agent_core.py:_should_use_tool_routing")
     out = R.run(gen, replay=lambda q: "", rerun=lambda c: EVIDENCE)
     assert out["reviewed"][0]["review"].startswith("issue ")
     f = L.show(env)

@@ -133,6 +133,16 @@ def check(reply: str, calls: Sequence[Call], since: float = 0.0) -> Optional[dic
     return None
 
 
+def unbacked_by(result: dict) -> str:
+    """What was missing behind the claim, for the log: "no write" read wrong
+    for a claim of having checked (av4l)."""
+    if result.get("checked"):
+        return "no lookup that worked"
+    if result.get("sent"):
+        return "no send that worked"
+    return "no write that worked" if result.get("failed") else "no write"
+
+
 def correction(result: dict) -> str:
     if result.get("checked"):
         return (f"Correction: I didn't actually check. {', '.join(result['failed'][:3])} failed, "

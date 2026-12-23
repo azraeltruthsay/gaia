@@ -88,6 +88,19 @@ def has_lookup(evidence: str) -> bool:
     return bool((evidence or "").split(WORLD_MARK, 1)[0].strip())
 
 
+# What the world-state block can speak to: her, her minds, her body and rooms.
+_ABOUT_HER = re.compile(
+    r"\b(?:i|i'm|i've|i'll|i'd|my|me|mine|myself|gaia|core|prime|gpu|cpu|vram|minds?|gears?|"
+    r"models?|adapters?|engine|palace|wings?|rooms?|memor(?:y|ies)|tools?|sleep(?:ing)?|awake|"
+    r"asleep|load|clock|uptime)\b", re.I)
+
+
+def about_her(claim: str) -> bool:
+    """Whether a claim is about her (so her world-state block can check it),
+    not about the world (which only a lookup can)."""
+    return bool(_ABOUT_HER.search((claim or "").replace("\u2019", "'")))
+
+
 def _read_only(tool: str, params: dict) -> bool:
     action = str((params or {}).get("action") or "").lower()
     try:

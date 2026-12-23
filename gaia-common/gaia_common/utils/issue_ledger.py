@@ -271,9 +271,13 @@ def _is_closed(issue: dict) -> bool:
 
 def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
                playbook: str = "", source: str = "self", base: Optional[Path] = None,
-               original_prompt: str = "") -> dict:
+               original_prompt: str = "", evidence_checked: Optional[List[bool]] = None) -> dict:
     """Record a bug she found. `evidence` is the log lines or reply text she
     actually saw (a string or a list of lines); at least one is required.
+
+    `evidence_checked` (yjng): code's own per-line check, for a caller that
+    took the lines from a record rather than from her; not reachable from her
+    issue tool.
 
     `original_prompt` (a0aw.3): the verbatim request that triggered this,
     when the caller can tie the finding to one specific turn — kept separate
@@ -283,7 +287,11 @@ def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
     symptom = _clip(symptom)
     if isinstance(evidence, str):
         evidence = [ln for ln in evidence.splitlines() if ln.strip()]
-    evidence = [_clip(e, 500) for e in (evidence or []) if str(e).strip()][:_MAX_EVIDENCE_LINES]
+    if evidence_checked is not None and len(evidence_checked) != len(evidence or []):
+        return {"ok": False, "error": "evidence_checked needs one mark per evidence line"}
+    pairs = [(_clip(e, 500), bool(evidence_checked[i]) if evidence_checked is not None else None)
+             for i, e in enumerate(evidence or []) if str(e).strip()][:_MAX_EVIDENCE_LINES]
+    evidence = [e for e, _ in pairs]
     if not title or not symptom:
         return {"ok": False, "error": "title and symptom are required"}
     if not evidence:
@@ -295,6 +303,10 @@ def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
         verified = verify_outcome_evidence(evidence)
         if not all(verified):
             return {"ok": False, "error": "evidence lines that aren't outcome-ledger records"}
+    elif evidence_checked is not None:
+        # yjng: code checked each line itself (against the record it came
+        # from); matching it against what it just showed her proves nothing.
+        verified = [bool(m) for _, m in pairs]
     else:
         verified = verify_evidence(evidence, base)
     reported = (source or "").lower().startswith(("user", OUTCOME_LEDGER_SOURCE))

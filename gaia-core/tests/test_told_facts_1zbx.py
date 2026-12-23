@@ -141,6 +141,19 @@ def test_a_failed_save_cannot_be_reported_as_done():
     assert "failed" in said and "nothing was saved" in said   # wording since 9cec683
 
 
+def test_av4l_a_failed_save_is_put_to_her_as_failed_and_noted_for_the_claim_check():
+    import time
+    from gaia_core.cognition import action_claims, outcome_ledger
+    core = _core((False, {"error": "disk full"}), said="I've updated it.")
+    t0 = time.time() - 1
+    core._told_fact_reply(f"Update my knowledge base with this fact: {FACT}", "s-av4l-told")
+    user = core.generate_continuation.call_args.kwargs["messages"][1]["content"]
+    assert user.startswith("knowledge(add) FAILED") and "returned" not in user
+    calls = [c for c in outcome_ledger.session_tools("s-av4l-told") if c[0] >= t0]
+    assert [(c[1], c[2], c[3]) for c in calls] == [("knowledge", "add", False)]
+    assert action_claims.check("Noted: the Raven fact.", calls) is not None
+
+
 def test_a_question_she_was_told_the_answer_to_comes_from_the_palace():
     core = _core((True, {"results": [{"kind": "told", "snippet": FACT}]}), said="Poe wrote it, in 1845.")
     assert core._told_fact_reply("Who was The Raven written by?", "s") == "Poe wrote it, in 1845."

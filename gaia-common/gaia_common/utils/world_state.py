@@ -324,7 +324,9 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
     snap = world_state_snapshot()
     logger.debug(f"World state snapshot data: {snap}")
     lines: List[str] = []
-    lines.append(f"Clock: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(snap['ts']))}")
+    # Minute resolution (yj81): seconds here change the prompt prefix on every
+    # turn and break the engine's KV prefix reuse from this line on.
+    lines.append(f"Clock: {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(snap['ts']))}")
     # User's local time pre-computed — Core (E4B) confabulates timezone offsets
     # ("GMT+10:00", "PST = GMT-9/10") when asked to do the math itself, so we
     # render it directly and the model can quote it verbatim. The host runs in
@@ -339,7 +341,7 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
             _user_dt = _dt.datetime.fromtimestamp(snap['ts'], tz=ZoneInfo(_user_tz))
             lines.append(
                 f"User's local time ({_user_tz}): "
-                f"{_user_dt.strftime('%Y-%m-%d %H:%M:%S %Z (UTC%z)')}"
+                f"{_user_dt.strftime('%Y-%m-%d %H:%M %Z (UTC%z)')}"
             )
         else:
             # Sync to the HOST system timezone — the container mounts the host's
@@ -348,7 +350,7 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
             _local = time.localtime(snap['ts'])
             lines.append(
                 "User's local time: "
-                f"{time.strftime('%Y-%m-%d %H:%M:%S %Z (UTC%z)', _local)}"
+                f"{time.strftime('%Y-%m-%d %H:%M %Z (UTC%z)', _local)}"
             )
     except Exception:
         pass

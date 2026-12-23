@@ -169,15 +169,18 @@ def campaign_lookup(packet, user_input: str, session_id: str):
             params = {"action": "search", "query": entries[0]}
             wb = mcp_client.call_jsonrpc("worldbuild", dict(params))
             out = ((wb.get("response") or {}).get("result") if wb.get("ok") else None)
+            # av4l: a result that says {"ok": false} is a failure, not a lookup
+            ok = bool(out) and not (isinstance(out, dict) and out.get("ok") is False)
             packet.content.data_fields.append(DataField(
                 key="tool_result",
-                value={"tool": "worldbuild", "params": params, "success": bool(out),
-                       "output": out, "error": None if out else wb.get("error")},
+                value={"tool": "worldbuild", "params": params, "success": ok,
+                       "output": out, "error": None if ok else ((out or {}).get("error") if isinstance(out, dict)
+                                                                else None) or wb.get("error")},
                 type="tool_execution_result", source="campaign_lookup"))
-            logger.info("Campaign lookup pre-executed for %r (ok=%s)", entries[0], bool(out))
+            logger.info("Campaign lookup pre-executed for %r (ok=%s)", entries[0], ok)
             outcome_ledger.record("tool_execution", session_id, packet.header.packet_id,
                                   path="pre", tool="worldbuild", action="search", param_keys=["query"],
-                                  ok=bool(out))
+                                  ok=ok)
             return True, change, entries
     except Exception:
         logger.warning("Campaign lookup failed (non-blocking)", exc_info=True)

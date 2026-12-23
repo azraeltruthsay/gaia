@@ -356,6 +356,45 @@ def patterns(min_count: int = 2, limit: int = 20, include_archive: bool = True) 
                        f"the largest: {rows[0]['count']}x." if rows else "No repeated findings."}
 
 
+RELATED_SIMILARITY = 0.4
+
+
+def _gist(d: dict) -> str:
+    q = re.sub(r"^[^:\n]{1,64}:\s", "", d.get("question") or "", count=1)
+    return f"{q} {d.get('claim') or d.get('what_went_wrong') or ''}"
+
+
+def related(ref: str, include_archive: bool = True) -> List[str]:
+    """Other findings (not dismissed) that look like the same mistake: the same
+    signature, or a question and claim that share most of their words (yjng:
+    an issue is for a pattern, not one wrong answer)."""
+    hit = find(ref)
+    if not hit:
+        return []
+    p0, d0 = hit
+    from gaia_common.utils.issue_ledger import _similarity
+    sig, gist = d0.get("signature") or signature(d0), _gist(d0)
+    out = []
+    for p in _files(include_archive):
+        if p == p0:
+            continue
+        d = _load(p)
+        if d is None or _status_of(d) == "dismissed":
+            continue
+        same = not sig.endswith("|") and (d.get("signature") or signature(d)) == sig
+        if same or _similarity(gist, _gist(d)) >= RELATED_SIMILARITY:
+            out.append(short_id(p.stem))
+    return out
+
+
+def linked(issue_id: str) -> List[Tuple[str, str]]:
+    """(finding id, status) of every finding linked to an issue."""
+    if not issue_id:
+        return []
+    return [(short_id(p.stem), _status_of(d)) for p in _files(include_archive=True)
+            for d in [_load(p)] if d is not None and d.get("issue_id") == issue_id]
+
+
 def _waiting_on_issue(d: dict, issues: Optional[Dict[str, dict]]) -> bool:
     iid = d.get("issue_id")
     if not iid or issues is None:

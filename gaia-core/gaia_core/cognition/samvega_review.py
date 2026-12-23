@@ -8,14 +8,18 @@ For each active finding (open, amended, investigating), oldest first:
      writes one block: LESSON (a one-off: she could have looked and didn't),
      ISSUE + SYMPTOM + CAUSE (it will keep happening until her code
      changes), or DISMISS (the finding is wrong). Code files an ISSUE in her
-     issue ledger (the self-repair loop takes it from there) and links it;
+     issue ledger (the self-repair loop takes it from there) and links it,
+     if it passes issue_gate (yjng: a pattern or a real place in her code;
+     never a finding nothing was looked up for), else keeps it as a lesson;
      a LESSON becomes a note, and the question with the call that would
      have answered it becomes a selector example (A2 reads those).
   2. Verify — code's alone. The original question is asked again as a
      private turn (source "api": nothing is posted, nothing wakes, the audit
      skips it), the checking call is run again, and finding_grounding
      compares. An answer the source holds up marks the finding verified; one
-     it doesn't stays, with a note of what she said this time.
+     it doesn't stays, with a note of what she said this time. A verified
+     finding tells its issue (fixed once no linked finding is active), and
+     the bridge closes the bead.
 
 A finding without the question it answered (written before C4) is reviewed
 but can't be replayed; it says so.
@@ -86,11 +90,50 @@ def parse(answer: str) -> Dict[str, str]:
     return {}
 
 
+def issue_gate(f: dict, decision: Dict[str, str], repo_root=None) -> tuple:
+    """Whether an ISSUE she wrote is filed (yjng). Returns ("issue" | "lesson" |
+    "dismiss", why). One wrong answer is a lesson; an issue needs a pattern
+    (another finding like it, or this one counted twice) or a place in her code
+    she names that exists. A finding the source never checked (the turn's
+    world-state block only, nothing looked up) isn't filed at all: about the
+    world it is dismissed (a4rr, pxjv); about her, a lesson."""
+    from gaia_common.utils import samvega_ledger as ledger
+    from gaia_core.cognition.finding_grounding import about_her, has_lookup
+    if not has_lookup(f.get("evidence") or ""):
+        if about_her(f.get("claim") or ""):
+            return "lesson", "nothing was looked up, so this is not filed as an issue"
+        return "dismiss", ("the only source was the turn's world-state block (clock, recent messages); "
+                           "nothing was looked up, so nothing contradicted what she said")
+    if (f.get("count") or 1) > 1:
+        return "issue", "it happened more than once"
+    rel = ledger.related(f["id"])
+    if rel:
+        return "issue", f"related findings: {', '.join(rel[:5])}"
+    try:
+        from gaia_common.utils import codemind_issues as C
+        hit = C.where({"suspected_cause": decision.get("cause") or ""}, repo_root)
+    except Exception:  # noqa: BLE001 - no repo to look in: no place
+        hit = None
+    if hit:
+        return "issue", f"names {hit[0].name}" + (f":{hit[1]}" if hit[1] else "")
+    return "lesson", "one finding, and no file or function in her code named"
+
+
 def _act(f: dict, decision: Dict[str, str], shown: str) -> str:
     from gaia_common.utils import samvega_ledger as ledger
     from gaia_common.utils import selector_examples
     fid, kind = f["id"], decision.get("kind")
     q, call = f.get("question") or "", f.get("checked_with") or ""
+    gated = ""
+    if kind == "issue":
+        kind, gated = issue_gate(f, decision)
+        if kind == "dismiss":
+            r = ledger.set_status(fid, "dismissed", reason=f"Not filed as an issue: {gated}.",
+                                  by="samvega review", as_code=True)
+            return "dismissed (gate)" if r.get("ok") else f"dismiss refused: {r.get('error')}"
+        if kind == "lesson":
+            decision = {**decision, "lesson": f"{decision.get('symptom') or decision['issue']} "
+                                              f"(written as an issue; kept as a lesson: {gated})"}
     if kind == "dismiss":
         r = ledger.set_status(fid, "dismissed", reason=decision["dismiss"], by="GAIA (samvega review)")
         return "dismissed" if r.get("ok") else f"dismiss refused: {r.get('error')}"
@@ -101,16 +144,22 @@ def _act(f: dict, decision: Dict[str, str], shown: str) -> str:
         if f["status"] in ("open", "amended"):
             ledger.set_status(fid, "investigating", reason="lesson recorded; waiting for a replay to verify",
                               by="GAIA (samvega review)")
-        return "lesson"
+        return "lesson (gate)" if gated else "lesson"
     # issue
     from gaia_common.utils import issue_ledger as L
+    from gaia_core.cognition.finding_grounding import has_lookup
     said_line = next((ln for ln in shown.splitlines() if ln.startswith("You said:")), "")
     src_line = next((ln for ln in shown.splitlines() if ln.startswith("The source shows:")), "")
+    # yjng: what was checked, line by line. Her words are checked when the
+    # message she sent is on record; the source when a call actually returned
+    # it. (These lines were shown to her by this code, so matching them
+    # against what she was shown was true by construction.)
+    marks = {said_line: bool((f.get("message_ref") or {}).get("said")),
+             src_line: has_lookup(f.get("evidence") or "")}
     evidence = [e for e in (said_line, src_line) if e]
-    L.record_shown(shown.splitlines())
     r = L.file_issue(decision["issue"], decision.get("symptom") or decision["issue"], evidence,
                      suspected_cause=decision.get("cause") or "unknown", source="samvega",
-                     original_prompt=q)
+                     original_prompt=q, evidence_checked=[marks[e] for e in evidence])
     if not r.get("ok"):
         ledger.note(fid, f"Issue not filed: {r.get('error')}", by="samvega review")
         return f"issue refused: {r.get('error')}"
@@ -190,7 +239,34 @@ def verify(f: dict, replay: Callable[[str], str] = replay_answer,
         return "still wrong"
     ledger.set_status(f["id"], "verified", reason=f"Replay: \"{answer[:200]}\" agrees with {call}.",
                       by="replay", as_code=True)
+    _report_to_issue(f, answer, call)
     return "verified"
+
+
+REPLAY_SOURCE = "samvega_replay"
+
+
+def _report_to_issue(f: dict, answer: str, call: str) -> None:
+    """yjng: a verified finding tells its issue, so the bridge can close the
+    bead: fixed (source samvega_replay) once no finding linked to it is still
+    active, a note while some are."""
+    from gaia_common.utils import issue_ledger as L
+    from gaia_common.utils import samvega_ledger as ledger
+    iid = f.get("issue_id")
+    if not iid:
+        return
+    try:
+        issue = L.get_issue(iid).get("issue")
+        if not issue or issue.get("status") in ("fixed", "wontfix"):
+            return
+        still = [fid for fid, st in ledger.linked(iid) if fid != f["id"] and st in ledger.ACTIVE]
+        said = f"Replay verified {f['id']}: asked again, she said \"{answer[:160]}\", which agrees with {call}."
+        if still:
+            L.note_issue(iid, f"{said} Still active: {', '.join(still)}.")
+        else:
+            L.set_status(iid, "fixed", note=f"{said} No linked finding is still active.", source=REPLAY_SOURCE)
+    except Exception:  # noqa: BLE001 - the finding is verified either way
+        logger.debug("Samvega review: issue update for %s failed", f["id"], exc_info=True)
 
 
 def run(generate: Callable[[str, str], str], *, replay: Callable[[str], str] = replay_answer,

@@ -120,8 +120,9 @@ def test_failed_lookup_is_answered_in_the_tool_answer_shape():
     from gaia_core.utils import prompt_builder
     msgs = prompt_builder.build_from_packet(_failed_packet("service_id is required"))
     assert msgs[0]["content"] == TOOL_ANSWER_SYSTEM
-    assert "manage(blueprint)" in msgs[1]["content"] and "It failed: service_id is required" in msgs[1]["content"]
-    assert "Nothing came back from it." in msgs[1]["content"]
+    assert "manage(blueprint) FAILED" in msgs[1]["content"] and "service_id is required" in msgs[1]["content"]
+    # av4l: a failure is not framed as what the call "returned"
+    assert "returned" not in msgs[1]["content"] and "nothing was checked" in msgs[1]["content"]
 
 
 def test_waiting_for_approval_keeps_its_own_flow():

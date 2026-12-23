@@ -65,6 +65,8 @@ _security_middleware = SecurityScanMiddleware()
 
 # Global singleton for the Discord interface (if enabled)
 discord_bot = None
+# The supervisor task (run_forever): held so it isn't garbage-collected.
+discord_task = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -101,14 +103,22 @@ async def lifespan(app: FastAPI):
                 core_fallback_endpoint=core_fallback,
                 ambient_channel_ids=ambient_channel_ids,
             )
-            asyncio.create_task(discord_bot.start())
-            logger.info("Discord bot initialization task started")
+            # run_forever retries a failed start with a capped backoff (k6xc):
+            # a bare start() gave up for good on one DNS failure at boot.
+            global discord_task
+            discord_task = asyncio.create_task(discord_bot.run_forever())
+            logger.info("Discord bot supervisor task started")
     
     yield
     
     if discord_bot:
         from gaia_web.discord_interface import stop_discord_bot
         stop_discord_bot()
+        if discord_task is not None and not discord_task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(discord_task), timeout=5.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                discord_task.cancel()
         logger.info("Discord bot closed")
     logger.info("GAIA Web Gateway shutting down...")
 
@@ -536,8 +546,24 @@ async def update_presence(request: Request):
 
 @app.get("/health")
 async def health_check():
-    """System health check."""
-    return {"status": "healthy", "service": "gaia-web", "timestamp": datetime.now(timezone.utc).isoformat()}
+    """System health check.
+
+    ``discord`` reports the bot's connection truthfully (k6xc): ``status`` is
+    ready / connecting / disconnected / retrying / stopped / failed, with the
+    failure count, last error and next retry. It doesn't change the overall
+    ``status``: gaia-web serves the dashboard and API without Discord.
+    """
+    body = {"status": "healthy", "service": "gaia-web", "timestamp": datetime.now(timezone.utc).isoformat()}
+    if discord_bot is not None:
+        try:
+            from gaia_web.discord_interface import get_discord_status
+            body["discord"] = get_discord_status()
+        except Exception as e:
+            body["discord"] = {"connected": False, "status": "unknown", "error": f"{type(e).__name__}: {e}"}
+    else:
+        enabled = os.getenv("ENABLE_DISCORD", "1") == "1"
+        body["discord"] = {"connected": False, "status": "no_token" if enabled else "disabled"}
+    return body
 
 if __name__ == "__main__":
     import uvicorn

@@ -358,7 +358,7 @@ def is_necessary(question: str, result: Optional[dict], ran_tool: bool, had_sour
     if not result:
         return False
     if result["verdict"] == "fake_tool_result":
-        return not ran_tool
+        return not ran_tool   # ran_tool: a call this turn that worked (av4l)
     if result["verdict"] == "ai_page_as_research":
         return True
     if result["verdict"] != "unbacked" or not result.get("unbacked"):
@@ -375,7 +375,9 @@ _DENIES_RE = re.compile(r"\b(?:do(?:n't|n’t| not)|does(?:n't|n’t| not)|did(?
 
 def _plain_followup(result: dict) -> str:
     if result["verdict"] == "fake_tool_result":
-        return "That tool result wasn't real: no tool ran, so please don't rely on it."
+        # av4l: ran_tool counts only calls that worked, so a failed one ran
+        # and still returned nothing like this
+        return "That tool result wasn't real: no tool call returned it, so please don't rely on it."
     if result["verdict"] == "ai_page_as_research":
         sites = result["sites"]
         what = f"{sites[0]} is a site" if len(sites) == 1 else f"{' and '.join(sites)} are sites"

@@ -395,3 +395,17 @@ def test_epistemic_grounding_rejects_a_source_the_results_didnt_have():
         out = AgentCore._ground_and_regenerate(core, "core", "What's the boiling point of tungsten?",
                                                "I think it's around 5,500 °C.", "hedging_detected")
     assert out == "I think it's around 5,500 °C."
+
+
+def test_epistemic_grounding_without_a_checker_keeps_her_reply():
+    """ufm6: with Core off the GPU (her resting gear) there is no checker, and
+    the regeneration used to run unchecked: the 59300 °C case again."""
+    from gaia_core.cognition import finding_grounding as fg
+    from gaia_core.cognition.agent_core import AgentCore
+    core = _core_for_grounding()
+    with patch("gaia_core.utils.mcp_client.call_jsonrpc", return_value=_SINTERING), \
+            patch.object(fg, "_core_generate", return_value=None):
+        out = AgentCore._ground_and_regenerate(core, "core", "What's the boiling point of tungsten?",
+                                               "I think it's around 5,500 °C.", "hedging_detected")
+    core.model_pool.forward_to_model.assert_not_called()
+    assert out == "I think it's around 5,500 °C."

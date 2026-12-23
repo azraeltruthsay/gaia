@@ -98,6 +98,32 @@ _pending_approvals: Dict[Tuple[str, str], dict] = {}
 _APPROVAL_CANCEL_WORDS = {"cancel", "deny", "no", "abort", "stop"}
 _APPROVAL_STALE_SECONDS = 960  # 16 minutes (MCP TTL is 15 min)
 
+# Connection supervision (k6xc). A failed bot.start() used to be swallowed and
+# the bot stayed offline until gaia-web restarted (43 h on 2026-12-18, DNS not
+# ready at boot). DiscordInterface.run_forever() now retries with a capped
+# backoff, and this record is what /health reports about the connection.
+RETRY_BACKOFF_START_S = 5.0
+RETRY_BACKOFF_MAX_S = 300.0
+RETRY_STABLE_S = 60.0  # a session that lasted this long resets the backoff
+_conn: Dict[str, Any] = {
+    "state": "not_started",   # not_started|connecting|ready|disconnected|retrying|stopped|failed
+    "since": None,            # unix time of the last state change
+    "attempts": 0,            # start attempts in this process
+    "failures": 0,            # consecutive failed attempts (0 once a session is up)
+    "last_error": None,
+    "next_retry_at": None,    # unix time of the next attempt while retrying
+}
+_stop_requested = False
+_stop_event: Optional[asyncio.Event] = None
+_stop_event_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _set_conn_state(state: str, **fields) -> None:
+    if _conn.get("state") != state:
+        _conn["since"] = time.time()
+    _conn["state"] = state
+    _conn.update(fields)
+
 
 def _run_on_bot_loop(coro, timeout: float = 30.0):
     """Schedule a coroutine on the bot's event loop from any thread.
@@ -201,6 +227,7 @@ class DiscordInterface:
         async def on_ready():
             global _bot_loop
             _bot_loop = asyncio.get_running_loop()
+            _set_conn_state("ready", failures=0, last_error=None, next_retry_at=None)
             logger.info(f"Discord bot connected as {bot.user}")
             print(f"[DISCORD] Bot connected as {bot.user} — loop captured")
             await bot.change_presence(
@@ -219,10 +246,13 @@ class DiscordInterface:
         @bot.event
         async def on_disconnect():
             logger.warning("Discord bot disconnected — discord.py will attempt reconnect")
+            if not _stop_requested:
+                _set_conn_state("disconnected")
 
         @bot.event
         async def on_resumed():
             logger.info("Discord bot session resumed")
+            _set_conn_state("ready", failures=0, last_error=None, next_retry_at=None)
 
         @bot.event
         async def on_message(message):
@@ -629,12 +659,86 @@ class DiscordInterface:
         global _bot
         _bot = bot
 
+        # Any failure propagates to run_forever(), which retries (k6xc). A
+        # normal return means bot.start() ended: by a deliberate close, or
+        # unexpectedly (run_forever tells them apart by _stop_requested).
         try:
             await bot.start(self.bot_token)
-        except asyncio.CancelledError:
-            logger.warning("Discord bot cancelled (CancelledError) — will restart via watchdog")
-        except Exception as e:
-            logger.error(f"Discord bot error: {e}")
+        finally:
+            # The missed-message sweep holds this bot object; a retry builds a
+            # new one and starts its own sweep in on_ready.
+            sweep = getattr(self, "_sweep_task", None)
+            if sweep is not None:
+                sweep.cancel()
+                self._sweep_task = None
+            # A failed start can leave the client half-open (aiohttp session
+            # from login). Close it; the next attempt builds a fresh Bot,
+            # since a closed discord client can't be started again.
+            try:
+                if not bot.is_closed():
+                    await bot.close()
+            except Exception:
+                logger.debug("Discord bot close after start() ended failed", exc_info=True)
+        return True
+
+    async def _wait_before_retry(self, delay: float) -> None:
+        """Sleep for the backoff, waking early if stop_discord_bot() is called."""
+        global _stop_event, _stop_event_loop
+        if _stop_event is None or _stop_event_loop is not asyncio.get_running_loop():
+            _stop_event = asyncio.Event()
+            _stop_event_loop = asyncio.get_running_loop()
+            if _stop_requested:
+                _stop_event.set()
+        try:
+            await asyncio.wait_for(_stop_event.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            pass
+
+    async def run_forever(self, sleep: Optional[Callable] = None) -> None:
+        """Keep the bot connected: retry a failed or ended start() with a
+        capped exponential backoff, indefinitely, until stop_discord_bot().
+
+        discord.py reconnects by itself once a session is up; this covers what
+        it doesn't: a start() that fails outright (DNS not ready at boot, a
+        Discord outage at login) or a session that ends without being asked to.
+        """
+        sleep = sleep or self._wait_before_retry
+        backoff = RETRY_BACKOFF_START_S
+        while not _stop_requested:
+            started_at = time.time()
+            _conn["attempts"] = _conn.get("attempts", 0) + 1
+            _set_conn_state("connecting", next_retry_at=None)
+            try:
+                ok = await self.start()
+                if ok is False:
+                    # Permanent (discord library missing): retrying can't help.
+                    _set_conn_state("failed", last_error="discord library not available")
+                    return
+                if _stop_requested:
+                    break
+                error = "bot.start() returned without a stop request"
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if _stop_requested or (task is not None and task.cancelling()):
+                    _set_conn_state("stopped", next_retry_at=None)
+                    raise
+                error = "CancelledError inside the client"
+            except Exception as e:
+                if _stop_requested:
+                    break
+                error = f"{type(e).__name__}: {e}"
+
+            if time.time() - started_at > RETRY_STABLE_S:
+                backoff = RETRY_BACKOFF_START_S
+            _conn["failures"] = _conn.get("failures", 0) + 1
+            _set_conn_state("retrying", last_error=error, next_retry_at=time.time() + backoff)
+            log_gaia_error(logger, "GAIA-WEB-015",
+                           f"Discord bot not connected ({error}); retry #{_conn['failures']} in {backoff:.0f}s")
+            await sleep(backoff)
+            backoff = min(backoff * 2, RETRY_BACKOFF_MAX_S)
+            if not _stop_requested:
+                logger.info("Discord bot: retrying connection (attempt %d)", _conn["attempts"] + 1)
+        _set_conn_state("stopped", next_retry_at=None)
 
     async def _handle_message(
         self,
@@ -1280,9 +1384,9 @@ class DiscordInterface:
         if proposal:
             prompt_text += f"```\n{proposal}\n```\n"
         prompt_text += (
-            f"Reply with your current 6-digit authenticator code to approve, "
-            f"or say **cancel** to deny.\n"
-            f"_This request expires in 15 minutes._"
+            "Reply with your current 6-digit authenticator code to approve, "
+            "or say **cancel** to deny.\n"
+            "_This request expires in 15 minutes._"
         )
 
         await self._send_response(message_obj, prompt_text, is_dm)
@@ -1526,23 +1630,14 @@ def start_discord_bot(bot_token: str, core_endpoint: str, message_queue=None, vo
     def run_bot():
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        backoff = 5
-        max_backoff = 60
-        while True:
-            started_at = time.time()
-            try:
-                loop.run_until_complete(interface.start())
-                # Clean exit via stop_discord_bot()
-                break
-            except Exception as e:
-                log_gaia_error(logger, "GAIA-WEB-015", f"Bot error: {e} — reconnecting in {backoff}s")
-            # Reset backoff if bot ran for >60s (stable session, not a crash loop)
-            if time.time() - started_at > 60:
-                backoff = 5
-            time.sleep(backoff)
-            backoff = min(backoff * 2, max_backoff)
-            logger.info("Discord bot watchdog: restarting...")
-        loop.close()
+        try:
+            # run_forever retries failed starts with a capped backoff and
+            # returns only after stop_discord_bot() (k6xc).
+            loop.run_until_complete(interface.run_forever())
+        except Exception as e:
+            log_gaia_error(logger, "GAIA-WEB-015", f"Discord bot supervisor ended: {e}")
+        finally:
+            loop.close()
 
     thread = threading.Thread(target=run_bot, daemon=True, name="discord-bot")
     thread.start()
@@ -1552,14 +1647,27 @@ def start_discord_bot(bot_token: str, core_endpoint: str, message_queue=None, vo
 
 
 def stop_discord_bot():
-    """Stop the Discord bot."""
-    global _bot, _bot_loop
+    """Stop the Discord bot deliberately: run_forever() stops retrying."""
+    global _bot, _bot_loop, _stop_requested
+    _stop_requested = True
+    _set_conn_state("stopped", next_retry_at=None)
+    if _stop_event is not None and _stop_event_loop is not None and not _stop_event_loop.is_closed():
+        _stop_event_loop.call_soon_threadsafe(_stop_event.set)  # wake a backoff wait
     if _bot and _bot_loop and not _bot_loop.is_closed():
-        future = asyncio.run_coroutine_threadsafe(_bot.close(), _bot_loop)
         try:
-            future.result(timeout=10.0)  # Wait for clean close
-        except Exception as e:
-            logger.warning(f"Error during bot close: {e}")
+            on_bot_loop = asyncio.get_running_loop() is _bot_loop
+        except RuntimeError:
+            on_bot_loop = False
+        if on_bot_loop:
+            # Blocking on future.result() here would starve the loop that has
+            # to run close() (main.py's lifespan runs on the bot loop).
+            _bot_loop.create_task(_bot.close())
+        else:
+            future = asyncio.run_coroutine_threadsafe(_bot.close(), _bot_loop)
+            try:
+                future.result(timeout=10.0)  # Wait for clean close
+            except Exception as e:
+                logger.warning(f"Error during bot close: {e}")
     _bot = None
     _bot_loop = None
 
@@ -1573,16 +1681,28 @@ def is_bot_ready() -> bool:
 def get_discord_status() -> Dict[str, Any]:
     """Return Discord bot connectivity status for the dashboard."""
     global _bot, _bot_loop
-    if _bot is None:
-        return {"connected": False, "status": "not_started", "user": None, "guilds": 0}
-    if not _bot.is_ready():
-        return {"connected": False, "status": "connecting", "user": None, "guilds": 0}
+    now = time.time()
+    conn = {
+        "attempts": _conn.get("attempts", 0),
+        "failures": _conn.get("failures", 0),
+        "last_error": _conn.get("last_error"),
+        "state_age_s": round(now - _conn["since"], 1) if _conn.get("since") else None,
+        "next_retry_in_s": (round(max(0.0, _conn["next_retry_at"] - now), 1)
+                            if _conn.get("next_retry_at") else None),
+    }
+    connected = _bot is not None and _bot.is_ready()
+    if not connected:
+        state = _conn.get("state", "not_started")
+        if state == "ready":  # gateway dropped and on_disconnect hasn't fired yet
+            state = "disconnected"
+        return {"connected": False, "status": state, "user": None, "guilds": 0, **conn}
     return {
         "connected": True,
         "status": "ready",
         "user": str(_bot.user) if _bot.user else None,
         "guilds": len(_bot.guilds) if _bot.guilds else 0,
         "latency_ms": round(_bot.latency * 1000, 1) if _bot.latency and math.isfinite(_bot.latency) else None,
+        **conn,
     }
 
 
