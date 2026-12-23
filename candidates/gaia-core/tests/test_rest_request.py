@@ -180,3 +180,56 @@ def test_a_new_model_never_gets_a_dead_models_vectors():
     rr._cache[id(other)] = rr._cache.pop(key)      # as if other reused first's id
     ask, _ = rr._matrices(other)
     assert rr._cache[id(other)][0] is other
+
+
+# sjsf (2026-11-21): "Ok hold a minute let me see what I can do" parked her.
+# Asking her to wait in the conversation is not asking her to rest. Each row:
+# the message, the words the model quoted as asking her to rest (a misreading
+# in the wait rows), and what understand() must return.
+import pytest  # noqa: E402
+
+WAIT_OR_REST = [
+    ("Ok hold a minute let me see what I can do", "hold a minute", None),
+    ("hold on, Mira is at the door", "hold on", None),
+    ("give me a sec to find the file", "give me a sec", None),
+    ("wait a moment, I'm checking the logs", "wait a moment", None),
+    ("hang on GAIA, let me see what I can do", "hang on", None),
+    ("go park for a while, GAIA", "go park for a while", rr.NAP),
+    ("take a nap, I'll be back in an hour", "take a nap", rr.NAP),
+    ("you can rest now", "you can rest now", rr.NAP),
+    ("go to sleep for the night, GAIA", "go to sleep for the night", rr.SLEEP),
+]
+
+
+@pytest.mark.parametrize("message,words,expected", WAIT_OR_REST)
+def test_waiting_is_not_resting(message, words, expected):
+    kind = expected or rr.NAP   # the wait rows: the model misread them as a nap
+    gen = _gen(json.dumps({"who_rests": "gaia", "kind": kind, "words": words}))
+    assert rr.understand(message, [], gen, FakeEmbed()) == expected
+
+
+def test_the_model_is_told_waiting_is_not_resting():
+    assert "waiting is not resting" in rr._UNDERSTAND
+
+
+# The bag-of-words FakeEmbed can't show the bug: it took the embedding model
+# in use (all-MiniLM-L6-v2) to put "hold a minute" nearest a rest request.
+# With the model mounted at /models, check the real nearest-example verdict.
+_MINILM = "/models/all-MiniLM-L6-v2"
+
+
+@pytest.fixture(scope="module")
+def minilm():
+    import os
+    if not os.path.isdir(_MINILM):
+        pytest.skip("all-MiniLM-L6-v2 not mounted at /models")
+    from sentence_transformers import SentenceTransformer
+    return SentenceTransformer(_MINILM, device="cpu")
+
+
+@pytest.mark.parametrize("message,words,expected", WAIT_OR_REST + [
+    ("one sec, I'll be right back", "one sec", None),
+    ("rest for a bit", "rest for a bit", rr.NAP),
+])
+def test_waiting_is_not_resting_with_the_real_embedding(minilm, message, words, expected):
+    assert rr.asks_to_rest(words, message, minilm) is (expected is not None)
