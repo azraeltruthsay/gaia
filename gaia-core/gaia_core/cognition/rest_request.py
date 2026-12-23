@@ -63,6 +63,13 @@ NOT_ASKING = [
     # requests (2026-11-16: "hey GAIA, how's your morning going?" parked her).
     "good morning GAIA", "hey GAIA, how are you?", "hey GAIA, how's your day going?",
     "good night GAIA", "morning! how did you sleep?",
+    # Asking her to wait in the conversation, not to rest: "ok hold a minute,
+    # let me see what I can do" parked her (2026-11-21, sjsf). Without these,
+    # the nearest example to "hold a minute" was a request ("sleep for a bit").
+    "hold on", "hold a minute", "hold on a sec, let me check", "ok hold a minute, let me look",
+    "give me a sec", "give me a minute", "wait a moment", "wait, one second",
+    "hang on, let me see what I can do", "one moment please", "just a minute",
+    "bear with me a bit",
 ]
 # A notice: the nearest example is a request and at least NOTICE_MIN close, or
 # a request example is NOTICE_STRONG close whatever else is near. Generous on
@@ -131,7 +138,9 @@ First: who is meant to rest? "gaia" if the message tells, asks or suggests \
 that GAIA rest or sleep ("go to sleep", "why not take a nap", "rest for an \
 hour, I'll be back"). "speaker" if only the writer needs rest or is going to bed, napping or \
 leaving ("I need a break", "I'm off to bed", "night, talk tomorrow"). "nobody" for anything \
-else: a question about her sleep, talk about sleep, a joke.
+else: a question about her sleep, talk about sleep, a joke, or asking her to wait a \
+moment in the conversation ("hold on", "hold a minute", "give me a sec", "wait"): \
+waiting is not resting.
 Then, if GAIA: "nap" for a short rest (a nap, rest for a bit, a break) or \
 "sleep" for a full sleep (go to sleep, go to bed, sleep for the night).
 

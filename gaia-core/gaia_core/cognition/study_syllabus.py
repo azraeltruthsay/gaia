@@ -63,11 +63,17 @@ def fetch(url: str) -> Tuple[str, str]:
     return res.get("title", ""), res.get("content", "")
 
 
-def search_url(query: str) -> Optional[str]:
+def search_url(query: str, tiers: Tuple[str, ...] = ("trusted",)) -> Optional[str]:
+    """First search hit whose trust tier is in `tiers` (web_search tiers:
+    trusted, reliable, unknown). Raises when the search itself fails (rate
+    limit, MCP error), so a caller can tell "nothing trusted" from "couldn't look"."""
     r = requests.post(MCP, json={"jsonrpc": "2.0", "method": "web_search",
                                  "params": {"query": query}, "id": 1}, timeout=60).json()
-    for hit in (r.get("result") or {}).get("results", []):
-        if hit.get("trust_tier") == "trusted":
+    res = r.get("result") or {}
+    if r.get("error") or res.get("ok") is False:
+        raise RuntimeError(str(res.get("error") or r.get("error"))[:200])
+    for hit in res.get("results", []):
+        if hit.get("trust_tier") in tiers:
             return hit.get("url")
     return None
 

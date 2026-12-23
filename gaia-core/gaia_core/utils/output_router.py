@@ -16,6 +16,7 @@ from typing import Dict, Any, List, Optional
 from gaia_common.protocols import CognitionPacket, PacketState, OutputDestination
 from gaia_common.protocols.cognition_packet import ToolExecutionStatus
 from gaia_common.utils.packet_utils import is_execution_safe
+from gaia_common.utils.control_tokens import strip_control_tokens
 
 from gaia_core.utils.mcp_client import dispatch_sidecar_limbs
 
@@ -79,6 +80,8 @@ def _strip_think_tags_robust(text: str) -> str:
     result = result.replace("<|im_start|>", "").replace("<|im_end|>", "")
     result = re.sub(r'<\|turn>[a-z]*<turn\|>\n?', '', result)
     result = result.replace("<turn|>", "").replace("<eos>", "")
+    # Media control tokens gaia_cpp renders as text: "a<image|>connection" (u8op)
+    result = strip_control_tokens(result)
 
     # If we're left with just whitespace, return empty
     return result.strip()

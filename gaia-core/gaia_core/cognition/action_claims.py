@@ -50,6 +50,14 @@ _PASSIVE = re.compile(
 # "Noted." is an acknowledgement, not a claim)
 _NOTED = re.compile(r"(?:^|(?<=[.!]\s))\s*\**(?:noted|added|saved|filed|recorded|logged|stored)\**"
                     r"\s*(?:[:—–-]|(?:in|to|into|on|under|as)\b)", re.I | re.M)
+# av4l: "I checked the recent history" after introspect(trace), an action that
+# doesn't exist, failed. A claim that she looked something up needs a call
+# this turn that worked; a failed one checked nothing. (With no call at all
+# she may mean what's in front of her, the conversation itself: not judged.)
+_CHECKED = re.compile(
+    _NOT_RELATIVE + r"\bI(?:'ve| have| just|'ve just| have just| already)?\s+(?:double-)?"
+    r"(?:checked|searched|reviewed|scanned|verified|looked\s+(?:it\s+up|at|into|through|over|up|in)|went\s+through)\b",
+    re.I)
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _QUOTE = re.compile(r"^\s*>.*$", re.M)
 
@@ -87,12 +95,26 @@ def claims(reply: str) -> List[str]:
     return list(dict.fromkeys(found))
 
 
+def check_claims(reply: str) -> List[str]:
+    """The phrases in a reply that claim she checked or looked something up."""
+    text = _QUOTE.sub("", _CODE.sub("", reply or ""))
+    return list(dict.fromkeys(m.group(0).strip() for m in _CHECKED.finditer(text)))
+
+
 Call = Tuple[float, str, str, bool]
 
 
-def check(reply: str, calls: Sequence[Call]) -> Optional[dict]:
+def _label(c: Call) -> str:
+    return f"{c[1]}({c[2]})" if c[2] else c[1]
+
+
+def check(reply: str, calls: Sequence[Call], since: float = 0.0) -> Optional[dict]:
     """None if the reply claims nothing, or a write that succeeded backs it.
-    Otherwise {"claims", "failed": [labels of writes that failed]}."""
+    Otherwise {"claims", "failed": [labels of writes that failed]}.
+
+    A claim of having checked ("I checked the history") is judged on the calls
+    made since `since` (this turn's start): if any ran and none worked, it's
+    {"claims", "failed", "checked": True}."""
     said = claims(reply)
     if _SEND_RE.search(_QUOTE.sub("", _CODE.sub("", reply or ""))):
         said = list(dict.fromkeys(said + [_SEND_RE.search(reply).group(0)]))
@@ -100,16 +122,21 @@ def check(reply: str, calls: Sequence[Call]) -> Optional[dict]:
         if not any(c[3] for c in sends):
             failed = [f"{c[1]}({c[2]})" if c[2] else c[1] for c in sends]
             return {"claims": said, "failed": list(dict.fromkeys(failed)), "sent": True}
-    if not said:
-        return None
-    writes = [c for c in calls if is_write(c[1], c[2])]
-    if any(c[3] for c in writes):
-        return None
-    failed = [f"{c[1]}({c[2]})" if c[2] else c[1] for c in writes]
-    return {"claims": said, "failed": list(dict.fromkeys(failed))}
+    if said:
+        writes = [c for c in calls if is_write(c[1], c[2])]
+        if not any(c[3] for c in writes):
+            return {"claims": said, "failed": list(dict.fromkeys(_label(c) for c in writes))}
+    looked = check_claims(reply)
+    this_turn = [c for c in calls if c[0] >= since]
+    if looked and this_turn and not any(c[3] for c in this_turn):
+        return {"claims": looked, "failed": list(dict.fromkeys(_label(c) for c in this_turn)), "checked": True}
+    return None
 
 
 def correction(result: dict) -> str:
+    if result.get("checked"):
+        return (f"Correction: I didn't actually check. {', '.join(result['failed'][:3])} failed, "
+                "so nothing was looked at.")
     if result.get("sent") and not result["failed"]:
         return ("Correction: I didn't actually send that. Nothing that posts a message ran, "
                 "so no one has received it.")

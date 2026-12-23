@@ -2531,16 +2531,38 @@ class SleepTaskScheduler:
     # ------------------------------------------------------------------
     # knowledge_research (KNOWLEDGE_ACQUISITION) — fill knowledge gaps
     # ------------------------------------------------------------------
+    #
+    # 0nyl (2026-12-23): this never worked. It posted method="tools/call" with
+    # {name, arguments}, which gaia-mcp rejects (GAIA-MCP-021); it read
+    # result.content as a list of text items (web_search answers
+    # result.results[{url, trust_tier}], web_fetch result.content as a string);
+    # and it wrote to /knowledge/research, a read-only mount in gaia-core, and
+    # indexed in-process into the vector store, which gaia-study alone writes.
+    # Seeds were archived with nothing researched.
+    #
+    # Now: the MCP calls are study_syllabus.search_url / fetch (method=<tool>,
+    # params=<arguments>, the shape that works); what she reads is saved as a
+    # study note under /knowledge/studies/sleep_research/notes/ (writable, and
+    # read by knowledge_router._query_studies and the "studies" index, whose
+    # doc_glob is */notes/*.md); and gaia-study adds each note to that index.
 
-    _MCP_ENDPOINT = "http://gaia-mcp:8765/jsonrpc"
+    RESEARCH_STUDY_SLUG = "sleep_research"
+    RESEARCH_PAGE_CHARS = 8000
+
+    def _research_notes_dir(self) -> Path:
+        root = Path(os.environ.get("STUDY_DIR", "/knowledge/studies"))
+        return root / self.RESEARCH_STUDY_SLUG / "notes"
 
     def _run_knowledge_research(self, **kwargs) -> None:
         """Research knowledge gaps identified by thought seeds.
 
-        Reads unreviewed seeds with seed_type == "knowledge_gap", uses MCP
-        web_search + web_fetch to gather information, saves results to
-        /knowledge/research/, indexes them with confidence_tier="researched",
-        and archives the seed.
+        Reads unreviewed seeds with seed_type == "knowledge_gap", finds a page
+        with her web_search (trusted sites only, or reliable too when
+        EPISTEMIC_DRIVE.research_trusted_domains_only is false), reads it with
+        web_fetch, saves it as a study note, and asks gaia-study to add it to
+        the "studies" index. A seed is archived once it is answered or no
+        acceptable page exists; when the lookup itself fails (MCP down, rate
+        limit) it stays for the next cycle.
 
         No GPU needed — only HTTP calls and file I/O.
         """
@@ -2557,74 +2579,75 @@ class SleepTaskScheduler:
         max_per_cycle = ep_config.get("max_research_per_cycle", 3)
         trusted_only = ep_config.get("research_trusted_domains_only", True)
 
-        # Gather knowledge gap seeds
-        all_seeds = list_unreviewed_seeds()
         gap_seeds = [
-            (path, data) for path, data in all_seeds
+            (path, data) for path, data in list_unreviewed_seeds()
             if data.get("seed_type") == "knowledge_gap"
         ]
-
         if not gap_seeds:
             logger.debug("No knowledge gap seeds to research")
             return
 
         logger.info("Knowledge research: %d gap seeds found, processing up to %d",
-                     len(gap_seeds), max_per_cycle)
+                    len(gap_seeds), max_per_cycle)
 
-        researched = 0
-        research_dir = Path("/knowledge/research")
-        research_dir.mkdir(parents=True, exist_ok=True)
+        notes_dir = self._research_notes_dir()
+        try:
+            notes_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            logger.warning("Knowledge research: cannot create %s; skipping", notes_dir,
+                           exc_info=True)
+            return
 
+        saved: List[str] = []
         for seed_path, seed_data in gap_seeds[:max_per_cycle]:
             self.check_interrupted()
 
-            seed_text = seed_data.get("seed", "")
-            # Extract the topic from "Knowledge gap — <topic>" pattern
-            topic = seed_text
-            if "—" in topic:
-                topic = topic.split("—", 1)[1].strip()
-            elif "-" in topic and topic.lower().startswith("knowledge gap"):
-                topic = topic.split("-", 1)[1].strip()
+            topic = self._gap_topic(seed_data.get("seed", ""))
+            slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_")[:60]
+            if not slug:
+                archive_seed(seed_path.name)
+                continue
 
-            # Strip trailing periods and common suffixes
-            topic = topic.rstrip(". ")
-            if not topic:
+            filepath = notes_dir / f"{slug}.md"
+            if filepath.exists():
+                # Already read (and indexed) on an earlier night.
                 archive_seed(seed_path.name)
                 continue
 
             try:
-                content = self._research_topic(topic, trusted_only)
-                if content:
-                    # Save to research directory
-                    slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_")[:60]
-                    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-                    filename = f"{timestamp}_{slug}.md"
-                    filepath = research_dir / filename
+                note = self._research_topic(topic, trusted_only)
+            except Exception as e:
+                # Couldn't look (MCP down, rate limit): keep the seed.
+                logger.warning("Knowledge research: lookup failed for '%s': %s", topic, e)
+                if "rate limit" in str(e).lower():
+                    break
+                continue
 
-                    filepath.write_text(content, encoding="utf-8")
-                    logger.info("Knowledge research: saved %s", filename)
+            if note:
+                try:
+                    filepath.write_text(note, encoding="utf-8")
+                except OSError:
+                    logger.warning("Knowledge research: could not write %s", filepath,
+                                   exc_info=True)
+                    continue
+                logger.info("Knowledge research: saved %s", filepath)
+                saved.append(str(filepath))
+            else:
+                logger.info("Knowledge research: no acceptable page for '%s'", topic)
+            archive_seed(seed_path.name)
 
-                    # Index with confidence_tier="researched"
-                    self._index_research_document(str(filepath))
-                    researched += 1
-
-                archive_seed(seed_path.name)
-
-            except Exception:
-                logger.warning("Knowledge research failed for topic: %s",
-                               topic, exc_info=True)
-
-        if researched > 0:
-            # Write council note so Prime knows about new knowledge
+        if saved:
+            for path in saved:
+                self._index_study_note(path)
             try:
                 from gaia_core.cognition.council_notes import CouncilNoteManager
                 cn = CouncilNoteManager(self.config)
                 cn.write_note(
                     user_prompt="[System] Knowledge research complete",
                     lite_response=(
-                        f"Researched {researched} knowledge gap(s) during sleep. "
-                        f"New documents saved to /knowledge/research/ with "
-                        f"confidence_tier='researched'."
+                        f"Researched {len(saved)} knowledge gap(s) during sleep. "
+                        f"Pages read were saved as study notes in {notes_dir} "
+                        f"(the 'studies' knowledge base)."
                     ),
                     escalation_reason="New auto-researched knowledge available",
                     session_id="sleep-knowledge-research",
@@ -2633,128 +2656,65 @@ class SleepTaskScheduler:
                 logger.debug("Could not write council note for knowledge research",
                              exc_info=True)
 
-        logger.info("Knowledge research complete: %d topics researched", researched)
+        logger.info("Knowledge research complete: %d topics researched", len(saved))
+
+    @staticmethod
+    def _gap_topic(seed_text: str) -> str:
+        """The topic from a 'Knowledge gap — <topic>' seed."""
+        topic = seed_text or ""
+        if "—" in topic:
+            topic = topic.split("—", 1)[1].strip()
+        elif "-" in topic and topic.lower().startswith("knowledge gap"):
+            topic = topic.split("-", 1)[1].strip()
+        return topic.rstrip(". ").strip()
 
     def _research_topic(self, topic: str, trusted_only: bool = True) -> str:
-        """Research a topic via MCP web_search + web_fetch. Returns markdown content."""
-        import requests
+        """A study note (markdown) for `topic` from the first acceptable page
+        her web_search finds, read with web_fetch; "" when no page qualifies.
+        Raises when the search or fetch itself fails."""
+        from gaia_core.cognition import study_syllabus as ss
 
-        mcp_endpoint = os.getenv("MCP_ENDPOINT", self._MCP_ENDPOINT)
-
-        # Step 1: web_search
-        search_payload = {
-            "jsonrpc": "2.0",
-            "method": "tools/call",
-            "params": {
-                "name": "web_search",
-                "arguments": {"query": topic},
-            },
-            "id": f"research_search_{int(time.time())}",
-        }
-
-        try:
-            resp = requests.post(mcp_endpoint, json=search_payload, timeout=15)
-            resp.raise_for_status()
-            search_result = resp.json().get("result", {})
-        except Exception:
-            logger.warning("Knowledge research: web_search failed for '%s'", topic)
+        tiers = ("trusted",) if trusted_only else ("trusted", "reliable")
+        url = ss.search_url(topic, tiers=tiers)
+        if not url:
             return ""
-
-        # Extract best URL from search results
-        content_items = search_result.get("content", [])
-        if not content_items:
+        title, page = ss.fetch(url)
+        page = ss.section(page or "", url).strip()
+        if not page:
             return ""
-
-        # Parse the search output to find URLs
-        search_text = ""
-        for item in content_items:
-            if isinstance(item, dict) and item.get("type") == "text":
-                search_text = item.get("text", "")
-                break
-
-        if not search_text:
-            return ""
-
-        # Extract first URL from search results
-        url_match = re.search(r"https?://[^\s\)\"']+", search_text)
-        if not url_match:
-            return f"# {topic}\n\nSearch results (no fetchable URL found):\n\n{search_text[:2000]}"
-
-        fetch_url = url_match.group(0)
-
-        # If trusted_only, check domain against trusted/reliable lists
-        if trusted_only:
-            web_cfg = self.config.constants.get("WEB_RESEARCH", {})
-            trusted = set(web_cfg.get("trusted_domains", []))
-            reliable = set(web_cfg.get("reliable_domains", []))
-            allowed = trusted | reliable
-
-            from urllib.parse import urlparse
-            domain = urlparse(fetch_url).netloc.lstrip("www.")
-            if not any(domain.endswith(d) for d in allowed):
-                # Return just the search summary without fetching
-                return (
-                    f"# {topic}\n\n"
-                    f"*Auto-researched (search only — domain not in trusted list)*\n\n"
-                    f"{search_text[:2000]}"
-                )
-
-        # Step 2: web_fetch
-        fetch_payload = {
-            "jsonrpc": "2.0",
-            "method": "tools/call",
-            "params": {
-                "name": "web_fetch",
-                "arguments": {"url": fetch_url},
-            },
-            "id": f"research_fetch_{int(time.time())}",
-        }
-
-        try:
-            resp = requests.post(mcp_endpoint, json=fetch_payload, timeout=20)
-            resp.raise_for_status()
-            fetch_result = resp.json().get("result", {})
-        except Exception:
-            logger.warning("Knowledge research: web_fetch failed for '%s'", fetch_url)
-            return (
-                f"# {topic}\n\n"
-                f"*Auto-researched (fetch failed)*\n\n"
-                f"Source: {fetch_url}\n\n"
-                f"Search summary:\n{search_text[:2000]}"
-            )
-
-        # Extract fetched content
-        fetch_text = ""
-        for item in fetch_result.get("content", []):
-            if isinstance(item, dict) and item.get("type") == "text":
-                fetch_text = item.get("text", "")
-                break
-
-        # Compose final document
-        # Truncate to reasonable size
-        if len(fetch_text) > 8000:
-            fetch_text = fetch_text[:8000] + "\n\n[...truncated]"
-
+        if len(page) > self.RESEARCH_PAGE_CHARS:
+            page = page[:self.RESEARCH_PAGE_CHARS] + "\n\n[...truncated]"
+        # Header as study_syllabus writes it: knowledge_router._study_header
+        # reads '# topic' and 'Source: url', and drops 'Unit:' from the body.
         return (
-            f"# {topic}\n\n"
-            f"*Auto-researched during sleep cycle — confidence tier: researched*\n\n"
-            f"Source: {fetch_url}\n\n"
-            f"---\n\n"
-            f"{fetch_text}"
+            f"# {topic}\n\nSource: {url}\nUnit: sleep research\n\n"
+            + (f"Page: {title}\n\n" if title else "")
+            + f"{page}\n"
         )
 
-    def _index_research_document(self, filepath: str) -> None:
-        """Index a research document with confidence_tier='researched'."""
-        try:
-            from gaia_common.utils.vector_indexer import VectorIndexer
+    def _index_study_note(self, filepath: str) -> bool:
+        """Ask gaia-study (the vector store's only writer) to add one note to
+        the "studies" index. /index/add, not /index/build: gaia-study's build
+        walks every file under studies/ (sources, report.json) unchunked and
+        would replace the notes-only index build_knowledge_indexes.py made."""
+        import urllib.request
 
-            # Use "system" knowledge base but tag as "researched" tier
-            indexer = VectorIndexer.instance("system")
-            indexer.add_document(filepath, confidence_tier="researched")
-            logger.info("Indexed research document: %s", filepath)
-        except Exception:
-            logger.warning("Failed to index research document: %s",
-                           filepath, exc_info=True)
+        study_url = os.getenv("STUDY_ENDPOINT", "http://gaia-study:8766")
+        try:
+            req = urllib.request.Request(
+                f"{study_url}/index/add",
+                data=_json.dumps({"knowledge_base_name": "studies",
+                                  "file_path": filepath}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                resp.read()
+            logger.info("Knowledge research: indexed %s in studies", filepath)
+            return True
+        except Exception as e:
+            logger.warning("Knowledge research: indexing %s failed: %s", filepath, e)
+            return False
 
     def _run_code_evolution(self, **kwargs) -> None:
         """Generate code evolution snapshot for temporal self-awareness."""

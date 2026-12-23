@@ -113,7 +113,8 @@ class ChatFormat:
         else:
             text = text.replace("<|im_start|>", "").replace("<|im_end|>", "")
             text = text.replace("<think>", "").replace("</think>", "")
-        return text.strip()
+        from gaia_common.utils.control_tokens import strip_control_tokens
+        return strip_control_tokens(text).strip()
 
     @property
     def stop_tokens(self) -> List[str]:
