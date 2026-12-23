@@ -478,18 +478,109 @@ def _ddg_news(query: str, max_results: int, timelimit: str) -> List[dict]:
         return []
 
 
+# 1pzf: the engines to ask, one at a time, when ddgs's "auto" finds nothing.
+# Every name must be a ddgs text engine: ddgs 9.x warns about a name it
+# lacks and, when none is left, quietly runs "auto" again. The old default
+# "bing,google" named two engines ddgs 9.16 doesn't have, so the fallback
+# never ran (Dec 2 - Dec 23). Not measured yet: general web engines, since
+# "auto" asks Wikipedia and Grokipedia first and finds nothing for most
+# questions that aren't encyclopedia entries.
+DEFAULT_FALLBACK_BACKENDS = "duckduckgo,startpage,brave"
+_DDGS_META_BACKENDS = frozenset({"auto", "all"})
+_warned_backend_specs: set = set()
+
+
+def _ddgs_text_backends() -> Optional[frozenset]:
+    """The text engines the installed ddgs has; None if it can't say."""
+    try:
+        from ddgs.engines import ENGINES
+        return frozenset(ENGINES["text"])
+    except Exception:
+        return None
+
+
+def resolve_backends(spec: str, available: Optional[frozenset], strict: bool = False) -> List[str]:
+    """The names in a comma list that ddgs has. Unknown names are a
+    ValueError when strict, otherwise logged and dropped, never passed on
+    for ddgs to swap for random engines."""
+    names = [n.strip() for n in (spec or "").split(",") if n.strip()]
+    if available is None:
+        return names
+    known = available | _DDGS_META_BACKENDS
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        msg = (f"web_search: backends {', '.join(unknown)} are not in the installed ddgs "
+               f"(it has: {', '.join(sorted(available))})")
+        if strict:
+            raise ValueError(msg)
+        if spec not in _warned_backend_specs:
+            _warned_backend_specs.add(spec)
+            logger.warning("%s; skipping them", msg)
+    return [n for n in names if n in known]
+
+
+def _record_serving_engines(ddgs, served: List[str]) -> None:
+    """Note in `served` each engine of this DDGS that returns results.
+    Best-effort: ddgs keeps which engine answered to itself."""
+    get_engines = getattr(ddgs, "_get_engines", None)
+    if not callable(get_engines):
+        return
+
+    def _get_engines(*args, **kwargs):
+        engines = get_engines(*args, **kwargs)
+        for engine in engines:
+            if getattr(engine, "_gaia_recorded", False):
+                continue
+            search = engine.search
+            name = getattr(engine, "name", type(engine).__name__)
+
+            def _search(*a, _search=search, _name=name, **k):
+                found = _search(*a, **k)
+                if found:
+                    served.append(_name)
+                return found
+
+            try:
+                engine.search = _search
+                engine._gaia_recorded = True
+            except Exception:
+                pass
+        return engines
+
+    try:
+        ddgs._get_engines = _get_engines
+    except Exception:
+        pass
+
+
+def _ddgs_text(query: str, max_results: int, backend: str = "auto") -> List[dict]:
+    """One ddgs text search, logging which engine served it."""
+    from ddgs import DDGS
+    served: List[str] = []
+    with DDGS() as ddgs:
+        _record_serving_engines(ddgs, served)
+        results = _absolute_results(ddgs.text(query, max_results=max_results, backend=backend))
+    if backend in _DDGS_META_BACKENDS:
+        source = ",".join(dict.fromkeys(served)) or "unknown"
+    else:
+        source = backend
+    if results:
+        logger.info("web_search: %d results from %s (asked %s)", len(results), source, backend)
+    else:
+        logger.info("web_search: nothing usable from %s", backend)
+    return results
+
+
 def _ddg_search(query: str, max_results: int) -> List[dict]:
     """Search DuckDuckGo using the library, falling back to Instant Answer API."""
     # Try ddgs library first (renamed from duckduckgo_search)
     _patch_ddgs_text_joining()
     try:
-        from ddgs import DDGS
         # ddgs picks engines at random; its Google results can be relative
         # redirects ("/url?opi=...") that nothing can fetch. Ask once more
         # rather than hand those on (yx93).
         for _ in range(2):
-            with DDGS() as ddgs:
-                results = _absolute_results(ddgs.text(query, max_results=max_results))
+            results = _ddgs_text(query, max_results)
             if results:
                 return results
     except ImportError:
@@ -500,22 +591,20 @@ def _ddg_search(query: str, max_results: int) -> List[dict]:
     # wdzh: ddgs's "auto" picks engines at random, and most of them answer
     # nothing (2026-12-02: 7 of 10 empty or rate-limited; 19 of 29 searches
     # failed). "What is the boiling point of tungsten?" found nothing that
-    # way and she answered without it. The same query, once, on the engines
-    # that work.
-    fallback = os.environ.get("WEB_SEARCH_FALLBACK_BACKENDS", "bing,google").strip()
-    if fallback:
+    # way and she answered without it. The same query on the engines that
+    # work, one at a time, so the log says which one answered.
+    spec = os.environ.get("WEB_SEARCH_FALLBACK_BACKENDS", DEFAULT_FALLBACK_BACKENDS).strip()
+    for backend in resolve_backends(spec, _ddgs_text_backends()):
         try:
-            from ddgs import DDGS
-            with DDGS() as ddgs:
-                results = _absolute_results(ddgs.text(query, max_results=max_results, backend=fallback))
+            results = _ddgs_text(query, max_results, backend=backend)
             if results:
                 logger.info("web_search: found %d on %s after the random engines found none",
-                            len(results), fallback)
+                            len(results), backend)
                 return results
         except ImportError:
-            pass
+            break
         except Exception as e:
-            logger.warning("ddgs search on %s failed: %s", fallback, e)
+            logger.warning("ddgs search on %s failed: %s", backend, e)
 
     # Try legacy duckduckgo_search library
     try:

@@ -8,6 +8,7 @@ Prompt Builder (robust, persona/context-aware)
 import logging
 import os
 import re
+from enum import Enum
 from typing import Any, List, Dict, Optional
 
 # [GCP v0.3] Import the new packet structure
@@ -180,6 +181,24 @@ def talk_by_reading(packet) -> Optional[bool]:
     return all(a == "talk" for a in acts) and float(conf) >= TALK_FLOOR
 
 
+def _recall_full_prompt_reason(packet, tool_name: str, action, output, text: str) -> str:
+    """Why a routed recall-type result goes to the full prompt instead of the
+    tool-answer shape, or "" (nyaj, see gaia_core.cognition.session_held)."""
+    try:
+        from gaia_core.cognition import session_held as sh
+        if not sh.enabled() or not sh.is_recall(tool_name, action):
+            return ""
+        question = getattr(packet.content, 'original_prompt', '') or ''
+        snippets = getattr(getattr(packet, "context", None), "relevant_history_snippet", None) or []
+        if sh.held_in_session(question, snippets):
+            return "asked about something said in this conversation"
+        if not text.startswith("(no results)") and sh.recall_unrelated(question, output):
+            return "found nothing about the question"
+    except Exception:
+        logger.debug("session-held recall check failed", exc_info=True)
+    return ""
+
+
 def _empty_lookup_text(packet) -> str:
     """A routed search that came back empty, when the knowledge router found
     results for the same question this turn: those, as what she looked up.
@@ -324,6 +343,67 @@ ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by
 # 0/10 against 8/10 here, reaching for a tool instead.
 WORLD_STATE_HEADER = "World State (compact):"
 BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Changes", "Wellness:")
+
+
+class TrimSection(str, Enum):
+    """System prompt sections the budget trim may drop, least important first.
+
+    bmiu: the trim used to search parts for hardcoded strings ("Web Search
+    Context", "VITAL ORGAN", ...) that the builder no longer wrote, so it
+    warned "Trimming." and removed nothing. A section is now tagged where it
+    is appended (`trimmable`), and the trim walks this enum: the targets are
+    the definitions, so they can't drift apart again.
+
+    Anything appended without a tag is never trimmed: identity, persona,
+    architecture facts, affect, safety, adversarial/CPR notices, epistemic
+    rules, the task instruction, the [Here & Now] temporal block, retrieved
+    documents, tool results, the council debate and loop recovery.
+    """
+    CONVERSATION_TIMELINE = "conversation_timeline"
+    CHEATSHEETS = "cheatsheets"
+    COGNITION_PACKET = "cognition_packet"   # the "GAIA COGNITION PACKET" template
+    AMBIENT_AUDIO = "ambient_audio"
+    DIRECTIVES = "directives"               # thought seed / spinal routing / vital organ
+    MEMORY_GUIDANCE = "memory_guidance"
+    CIL_INDEX = "cil_index"                 # /shared/memory/gaia-index.md
+    WORLD_STATE = "world_state"
+    SEMANTIC_PROBE = "semantic_probe"
+    CIL_GROUNDING = "cil_grounding"
+
+
+class _SectionText(str):
+    """A system prompt part tagged with the TrimSection it belongs to."""
+    section: "TrimSection"
+
+
+def trimmable(section: TrimSection, text: str) -> str:
+    """Tag `text` as `section` so the budget trim may drop it."""
+    part = _SectionText(text)
+    part.section = TrimSection(section)
+    return part
+
+
+def trim_to_budget(parts: List[str], budget: int, count=None) -> tuple:
+    """Drop whole tagged sections, in TrimSection order, until the joined
+    parts fit `budget` tokens. Untagged parts are kept. Returns
+    (parts, [(section, tokens_removed), ...])."""
+    count = count or count_tokens
+
+    def total(ps):
+        return count("\n\n".join(ps).strip())
+
+    tokens = total(parts)
+    removed = []
+    for section in TrimSection:
+        if tokens <= budget:
+            break
+        kept = [p for p in parts if getattr(p, "section", None) is not section]
+        if len(kept) == len(parts):
+            continue
+        after = total(kept)
+        removed.append((section, tokens - after))
+        parts, tokens = kept, after
+    return parts, removed
 
 
 def body_sense_lines(world_state: str) -> str:
@@ -1528,6 +1608,14 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     _text = tool_result_text(output, question=getattr(packet.content, 'original_prompt', '') or '')
                     if _text.startswith("(no results)"):
                         _text = _empty_lookup_text(packet) or _text
+                    # nyaj: a memory recall for something said in this
+                    # conversation, or one that found nothing about the
+                    # question, is answered from the full prompt (which carries
+                    # the conversation), not the recall's bare result.
+                    _why = _recall_full_prompt_reason(packet, tool_name, _action, output, _text)
+                    if _why:
+                        logger.info("PromptBuilder: routed %s %s; full prompt (nyaj)", tool_name, _why)
+                        break
                     _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
                                       else tool_name, _text)
                     # av4l: a result that says {"ok": false} is a failure too
@@ -2033,19 +2121,19 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             "Emit THOUGHT_SEED: <insight> sparingly (0-1 per response) for knowledge gaps, "
             "novel patterns, or user preferences worth internalizing."
         )
-        system_content_parts.append(thought_seed_directive)
+        system_content_parts.append(trimmable(TrimSection.DIRECTIVES, thought_seed_directive))
 
         spinal_routing_directive = (
             "SPINAL ROUTING: Use SKETCHPAD: for internal thoughts. "
             "Use USER_CHAT: for user-facing status updates."
         )
-        system_content_parts.append(spinal_routing_directive)
+        system_content_parts.append(trimmable(TrimSection.DIRECTIVES, spinal_routing_directive))
 
         vital_organ_directive = (
             "VITAL ORGAN PROTOCOL: For main.py, agent_core.py, tools.py — "
             "candidates/ first → validate → council approval → promote."
         )
-        system_content_parts.append(vital_organ_directive)
+        system_content_parts.append(trimmable(TrimSection.DIRECTIVES, vital_organ_directive))
 
     # 3.9. Goal Context — inform the model of the detected user goal
     if packet.goal_state and packet.goal_state.current_goal:
@@ -2067,7 +2155,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     # consumes ~500 tokens and causes the model to associate every user message
     # with GAIA's internal systems. Only include for large-context models.
     if world_state_block_content and not kv_prefix_active and not _tiny_context:
-        system_content_parts.append(WORLD_STATE_HEADER + "\n" + world_state_block_content)
+        system_content_parts.append(trimmable(
+            TrimSection.WORLD_STATE, WORLD_STATE_HEADER + "\n" + world_state_block_content))
 
     # Defensive session id resolution: test harness packets and older headers
     # may not expose `session_id` under the same attribute name.
@@ -2139,7 +2228,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             from gaia_core.main import get_audio_context_for_prompt
             audio_block = get_audio_context_for_prompt()
             if audio_block:
-                system_content_parts.append(audio_block)
+                system_content_parts.append(trimmable(TrimSection.AMBIENT_AUDIO, audio_block))
         except Exception:
             logger.debug("Audio context injection skipped", exc_info=True)
 
@@ -2159,7 +2248,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 # for her: thinking on Prime copied them into an answer (2026-12-06).
                 _cil_text = re.sub(r"<!--.*?-->\s*", "", _cil_path.read_text(), flags=re.S).strip()
                 if _cil_text and len(_cil_text) < 4096:  # Safety cap
-                    system_content_parts.append(_cil_text)
+                    system_content_parts.append(trimmable(TrimSection.CIL_INDEX, _cil_text))
                     logger.debug("CIL injected: %d chars", len(_cil_text))
         except Exception:
             logger.debug("CIL injection skipped", exc_info=True)
@@ -2172,7 +2261,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
 
     # 6.5. Semantic Probe Context (auto-detected domain context from vector lookup)
     if semantic_probe_content:
-        system_content_parts.append(semantic_probe_content)
+        system_content_parts.append(trimmable(TrimSection.SEMANTIC_PROBE, semantic_probe_content))
 
     # 6.7. CIL Grounding — topic file content from Cognitive Index entity lookup
     # This is the actual content fetched from topic files matched by the semantic
@@ -2194,7 +2283,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                                 parts.append("")
                         if len(parts) > 1:
                             parts.append("--- End of CIL Grounding ---")
-                            system_content_parts.append("\n".join(parts))
+                            system_content_parts.append(trimmable(TrimSection.CIL_GROUNDING, "\n".join(parts)))
                             logger.debug("CIL grounding injected: %d entities", len(grounding))
                     break
         except Exception:
@@ -2391,16 +2480,17 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
 
     # 8. Memory Guidance & Snapshot
     if memory_guidance_block_content:
-        system_content_parts.append(memory_guidance_block_content)
+        system_content_parts.append(trimmable(TrimSection.MEMORY_GUIDANCE, memory_guidance_block_content))
 
     # 9. Reference Cheatsheets (if any)
     if cheatsheet_block_content:
-        system_content_parts.append(f"Reference Cheatsheets:\n{cheatsheet_block_content}")
+        system_content_parts.append(trimmable(
+            TrimSection.CHEATSHEETS, f"Reference Cheatsheets:\n{cheatsheet_block_content}"))
 
     # 10. GAIA COGNITION PACKET template (detailed context, lowest priority for identity)
     if template_block_content.strip():
-        system_content_parts.append("GAIA COGNITION PACKET")
-        system_content_parts.append(template_block_content)
+        system_content_parts.append(trimmable(TrimSection.COGNITION_PACKET, "GAIA COGNITION PACKET"))
+        system_content_parts.append(trimmable(TrimSection.COGNITION_PACKET, template_block_content))
 
     # 11. Council Debate Thread (Deep Thought Protocol)
     if packet.council and packet.council.thread:
@@ -2435,7 +2525,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 "Use this to understand what happened while you were processing or speaking.\n\n"
                 + "\n".join(timeline_entries)
             )
-            system_content_parts.append(timeline_block)
+            system_content_parts.append(trimmable(TrimSection.CONVERSATION_TIMELINE, timeline_block))
 
     # 12. Loop Recovery Context (if pending from a loop detection reset)
     try:
@@ -2492,50 +2582,27 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         logger.debug("CogPacket compression failed", exc_info=True)
 
     # ── Context Budget Enforcement ──────────────────────────────────────
-    # Trim lower-priority sections if the system prompt exceeds budget.
-    # Target: ≤3000 tokens for system prompt, leaving room for history,
-    # user prompt, and generation.
-    #
-    # Priority: identity/persona (keep) > rules (compress) > awareness (keep) >
-    # CIL index (keep) > grounding/RAG (trim) > web search (trim) >
-    # directives (trim verbose ones)
+    # Over budget, drop whole tagged sections (TrimSection, least important
+    # first) until the system prompt fits; untagged parts are never dropped
+    # (bmiu). After CogPacket compression the prompt is one untagged part,
+    # so nothing is trimmed then.
     _system_text = "\n\n".join(system_content_parts).strip()
     _system_tokens = count_tokens(_system_text)
     _SYSTEM_BUDGET = 2000 if _small_context else 3000  # tokens
 
-    if _system_tokens > _SYSTEM_BUDGET:
+    # PROMPT_BUDGET_TRIM ships off (staged enable): the old trim matched
+    # almost nothing, so turning this on changes ~37% of Core's prompts and
+    # drops the conversation timeline first. Measure before enabling.
+    _trim_on = os.getenv("PROMPT_BUDGET_TRIM", "0").strip().lower() in ("1", "true", "yes", "on")
+    if _system_tokens > _SYSTEM_BUDGET and not _trim_on:
+        logger.info("System prompt over budget: %d tokens (budget: %d); trim off (PROMPT_BUDGET_TRIM=0)",
+                    _system_tokens, _SYSTEM_BUDGET)
+    elif _system_tokens > _SYSTEM_BUDGET:
         logger.warning("System prompt over budget: %d tokens (budget: %d). Trimming.",
                         _system_tokens, _SYSTEM_BUDGET)
-
-        # Trim from lowest priority first
-        # Tag parts by priority so we can identify what to remove
-        _trim_targets = [
-            "Web Search Context",           # P8 — trim first
-            "Cognitive Index Grounding",    # P7
-            "Reference Cheatsheets",        # P6
-            "VITAL ORGAN",                  # P5 — verbose protocol
-            "SPINAL ROUTING",               # P5
-            "THOUGHT SEED",                 # P5
-            "council",                      # P5
-            "Conversation summary",         # P4
-            "timeline",                     # P4
-        ]
-
-        for target in _trim_targets:
-            if _system_tokens <= _SYSTEM_BUDGET:
-                break
-            # Find and remove parts containing this target
-            new_parts = []
-            for part in system_content_parts:
-                if target.lower() in part.lower():
-                    removed_tokens = count_tokens(part)
-                    _system_tokens -= removed_tokens
-                    logger.info("Budget trim: removed '%s' section (~%d tokens)",
-                                target, removed_tokens)
-                else:
-                    new_parts.append(part)
-            system_content_parts = new_parts
-
+        system_content_parts, _removed = trim_to_budget(system_content_parts, _SYSTEM_BUDGET)
+        for _section, _tokens in _removed:
+            logger.info("Budget trim: removed '%s' section (~%d tokens)", _section.value, _tokens)
         _system_text = "\n\n".join(system_content_parts).strip()
         _system_tokens = count_tokens(_system_text)
         logger.info("System prompt after trim: %d tokens", _system_tokens)

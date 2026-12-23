@@ -1328,7 +1328,6 @@ class SleepTaskScheduler:
                 engine.end_cycle("no_detections")
                 return
 
-            engine.transition(CodeMindState.ANALYZE)
             self.check_interrupted()
 
             logger.info(
@@ -1361,6 +1360,10 @@ class SleepTaskScheduler:
                         continue
                     self._codemind_current = detection
                     self.check_interrupted()
+                    # 3qhn: each detection walks DETECT → ANALYZE on its own;
+                    # the one before left the engine at IDLE (or mid-way).
+                    if not self._codemind_enter_detection(engine):
+                        continue
 
                     file_path = detection.get("file_path", "")
                     issue = detection.get("description", "")
@@ -2345,6 +2348,27 @@ class SleepTaskScheduler:
             return ""
 
     @staticmethod
+    def _codemind_enter_detection(engine) -> bool:
+        """Bring the engine to ANALYZE for the next detection (3qhn).
+
+        start_cycle leaves the first detection at DETECT; every later one
+        starts where the one before stopped (usually IDLE, sometimes ANALYZE
+        or PROPOSE when it was skipped part-way), and IDLE → PROPOSE is not a
+        transition. Every state may go to IDLE, so: back to IDLE if needed,
+        then DETECT, then ANALYZE. False (logged) if the engine refused one.
+        """
+        from gaia_common.utils.codemind_engine import CodeMindState
+        if engine.state != CodeMindState.DETECT:
+            if engine.state != CodeMindState.IDLE and not engine.transition(CodeMindState.IDLE):
+                return False
+            if not engine.transition(CodeMindState.DETECT):
+                return False
+        if not engine.transition(CodeMindState.ANALYZE):
+            logger.warning("CodeMind: could not start analysis of a detection; skipped")
+            return False
+        return True
+
+    @staticmethod
     def _codemind_rounds(engine, cfg: dict, detection: dict, file_path: str, issue: str,
                          original: str, shown: str):
         """The tries at this fix (codemind_rounds), or None when CODEMIND.rounds
@@ -2694,9 +2718,9 @@ class SleepTaskScheduler:
 
     def _index_study_note(self, filepath: str) -> bool:
         """Ask gaia-study (the vector store's only writer) to add one note to
-        the "studies" index. /index/add, not /index/build: gaia-study's build
-        walks every file under studies/ (sources, report.json) unchunked and
-        would replace the notes-only index build_knowledge_indexes.py made."""
+        the "studies" index. /index/add, not /index/build: one new note
+        doesn't need every study re-embedded. (Both chunk and honour the
+        studies doc_glob, */notes/*.md, since e0db.)"""
         import urllib.request
 
         study_url = os.getenv("STUDY_ENDPOINT", "http://gaia-study:8766")

@@ -20,6 +20,16 @@ from typing import Dict, List
 import logging
 
 from gaia_common.utils import tools_registry, immune_system
+from gaia_common.utils.flag_defaults import gaia_backend, observer_use_llm
+
+
+def _constants():
+    """The constants file, for flags it sets (None if it can't be read)."""
+    try:
+        from gaia_common.config import get_config
+        return get_config().constants
+    except Exception:
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -237,9 +247,11 @@ def world_state_detail() -> Dict:
         "doctor_concerns": doctor_concerns(),
         "mcp_tools": _mcp_tools_full(),
         "env": {
-            "GAIA_BACKEND": os.getenv("GAIA_BACKEND") or "",
+            # The values her code runs with, not the raw env (s762): an unset
+            # OBSERVER_USE_LLM read as "" though the Observer ran with true.
+            "GAIA_BACKEND": gaia_backend() or "",
             "MCP_LITE_ENDPOINT": os.getenv("MCP_LITE_ENDPOINT") or "",
-            "OBSERVER_USE_LLM": os.getenv("OBSERVER_USE_LLM") or "",
+            "OBSERVER_USE_LLM": "1" if observer_use_llm(_constants()) else "0",
             "GAIA_VLLM_GPU_MEMORY_UTILIZATION": os.getenv("GAIA_VLLM_GPU_MEMORY_UTILIZATION") or "",
         },
     }

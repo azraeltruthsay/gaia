@@ -167,7 +167,6 @@ services:
       - SHARED_DIR=/shared
       - PYTHONPATH=/gaia-common
       - GAIA_ENGINE_TIER=prime
-      - GAIA_ENGINE_SAE_ENABLE=true
       - GAIA_SAE_ATLAS=${GAIA_PRIME_ATLAS:-/shared/atlas/prime/PRIME_V2B}
       - GAIA_SAE_ATLAS_LAYERS=12,24,35
       - GAIA_SAE_STREAM_EVERY_N=1
@@ -375,7 +374,6 @@ services:
       # Inference backend selection (auto = GPU safetensors when available, CPU GGUF otherwise)
       - GAIA_BACKEND=${GAIA_BACKEND:-auto}
       - GAIA_FORCE_CPU=0
-      - GAIA_FORCE_OPERATOR=${GAIA_FORCE_OPERATOR:-0}
       - N_GPU_LAYERS=16
       # Model pool initializes remote HTTP clients (not GPU models) on startup
       - GAIA_AUTOLOAD_MODELS=${GAIA_AUTOLOAD_MODELS:-1}
@@ -539,7 +537,6 @@ services:
       # before sending (Discord renders stream tokens, not the cleaned candidate).
       - VOICE_GATE_ENABLED=${VOICE_GATE_ENABLED:-1}
       - MCP_ENDPOINT=${MCP_ENDPOINT:-http://gaia-mcp:8765/jsonrpc}
-      - MCP_HEALTH_ENDPOINT=${MCP_HEALTH_ENDPOINT:-http://gaia-mcp:8765}
       # Web server settings
       - HOST=0.0.0.0
       - PORT=6414
@@ -667,7 +664,6 @@ services:
       # GPU settings for embedding
       - CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0}
       # Embedding model (loads from warm pool if available, /models fallback)
-      - EMBEDDING_MODEL=all-MiniLM-L6-v2
       # Training limits + GPU memory optimization
       - MAX_TRAINING_CONTENT_KB=500
       # Expandable segments alone (ngsd, 2026-12-22): a second entry here added
@@ -775,7 +771,6 @@ services:
       - GAIA_BLUEPRINTS_ROOT=/knowledge/blueprints
       - GAIA_LOG_DIR=/logs
       # Security
-      - MCP_APPROVAL_REQUIRED=${MCP_APPROVAL_REQUIRED:-true}
       - MCP_APPROVAL_TTL=900
       # External API keys (authenticated web_fetch)
       - KANKA_API_KEY=${KANKA_API_KEY:-}

@@ -29,7 +29,9 @@ CHARS_PER_TOKEN = 4
 GENERIC = {"main.py", "__init__.py", "__main__.py", "config.py", "utils.py", "tools.py", "app.py", "server.py",
            "models.py", "types.py", "constants.py", "client.py", "core.py", "base.py", "routes.py", "cli.py"}
 # Indexes that name every file: they say where things are, not how they work.
-INDEXES = {"blueprints/generated/README.md", "blueprints/generated/REFERENCES.md", "blueprints/generated/FINDINGS.md"}
+# FLAGS.md (s762): the flag ledger names every file that reads a flag; ~38 KB.
+INDEXES = {"blueprints/generated/README.md", "blueprints/generated/REFERENCES.md", "blueprints/generated/FINDINGS.md",
+           "blueprints/generated/FLAGS.md"}
 
 # A document marked historical keeps its place in her library (CFR holds it,
 # she can read it on purpose) but is never fetched into a fix: its paths and

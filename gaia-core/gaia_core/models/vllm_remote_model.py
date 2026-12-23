@@ -105,14 +105,53 @@ class VLLMRemoteModel:
         self._request_count = 0
         self._total_tokens = 0
 
-        # Session for connection pooling
-        self._session = requests.Session()
+        # Session for connection pooling, sized for concurrent calls (qk47)
+        self._session = self._make_session(model_config)
 
         logger.info(
             "VLLMRemoteModel initialised: endpoint=%s model=%s",
             self.endpoint,
             self.model_name,
         )
+
+    # qk47: requests' default pool keeps 10 connections per host. Prime's slots
+    # (3 on the GPU) plus the turns and sleep tasks queued behind them overflow
+    # it, and urllib3 discards the extras ("Connection pool is full").
+    _DEFAULT_SLOTS = 3
+
+    @classmethod
+    def http_pool_size(cls, model_config: dict) -> int:
+        """Connections kept per host: config "http_pool_size", env
+        VLLM_HTTP_POOL_SIZE, else four per engine slot plus a few spare."""
+        explicit = model_config.get("http_pool_size") or os.getenv("VLLM_HTTP_POOL_SIZE")
+        if explicit:
+            try:
+                return max(1, int(explicit))
+            except (TypeError, ValueError):
+                logger.warning("VLLMRemoteModel: bad http_pool_size %r, using the default", explicit)
+        try:
+            slots = max(1, int(model_config.get("slots") or cls._DEFAULT_SLOTS))
+        except (TypeError, ValueError):
+            slots = cls._DEFAULT_SLOTS
+        return slots * 4 + 4
+
+    @classmethod
+    def _make_session(cls, model_config: dict) -> requests.Session:
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+
+        size = cls.http_pool_size(model_config)
+        # Retries only for GETs (health, status, slots): never a connect retry,
+        # which urllib3 applies to any method, and never a POST, which _post
+        # already retries with its own wake logic.
+        retry = Retry(total=2, connect=0, read=1, status=2, backoff_factor=0.2,
+                      status_forcelist=(502, 504), allowed_methods=frozenset({"GET"}),
+                      raise_on_status=False)
+        adapter = HTTPAdapter(pool_connections=size, pool_maxsize=size, max_retries=retry)
+        session = requests.Session()
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        return session
 
     @staticmethod
     def _registry_prime_path() -> str:
@@ -880,12 +919,12 @@ class VLLMRemoteModel:
 
     def _post(self, path: str, payload: dict, _allow_clamp_retry: bool = True) -> dict:
         url = f"{self.endpoint}{path}"
-        import json as _json
-        _payload_bytes = len(_json.dumps(payload))
-        _n_msgs = len(payload.get("messages", []))
-        logger.warning("vLLM POST %s model=%s payload=%dB msgs=%d max_tokens=%s",
-                       url, payload.get("model", "?"), _payload_bytes, _n_msgs,
-                       payload.get("max_tokens", "?"))
+        # u4az: a per-request trace line; DEBUG, so it stays out of her log digest.
+        if logger.isEnabledFor(logging.DEBUG):
+            import json as _json
+            logger.debug("vLLM POST %s model=%s payload=%dB msgs=%d max_tokens=%s",
+                         url, payload.get("model", "?"), len(_json.dumps(payload)),
+                         len(payload.get("messages", [])), payload.get("max_tokens", "?"))
         last_exc: Optional[Exception] = None
 
         for attempt in range(1, self._MAX_RETRIES + 1):

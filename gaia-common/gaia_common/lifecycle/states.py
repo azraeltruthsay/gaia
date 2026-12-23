@@ -99,7 +99,8 @@ class TierExpectation:
 # The gear she wakes into and comes back to. Prime is the default voice until a
 # new Core is found: Prime matched or beat Core on every yardstick and on speed
 # (Azrael, 2026-11-04; 2qus). Gear 1 stays one explicit request away.
-RESTING_STATE = LifecycleState(os.getenv("GAIA_RESTING_GEAR", LifecycleState.FOCUSING.value))
+# The one read of GAIA_RESTING_GEAR (s762); transmission.py uses RESTING_STATE.
+RESTING_STATE = LifecycleState(os.getenv("GAIA_RESTING_GEAR", "focusing"))
 
 # The resting gear is a setting she can be told to change (Azrael, 2026-11-10:
 # "!gear1" / "!gear2" in chat, a toggle in the web chat). RESTING_STATE above

@@ -272,7 +272,10 @@ class TestHelpers:
 class TestAbsoluteResults:
     """yx93: ddgs's Google results can be relative redirects nothing can fetch."""
 
-    def _ddgs(self, monkeypatch, *batches):
+    # The text engines ddgs 9.16 has (1pzf).
+    TEXT_ENGINES = ("brave", "duckduckgo", "grokipedia", "mojeek", "startpage", "wikipedia", "yahoo")
+
+    def _ddgs(self, monkeypatch, *batches, engines=TEXT_ENGINES):
         calls = iter(batches)
         seen = self.backends = []
 
@@ -290,6 +293,9 @@ class TestAbsoluteResults:
         fake = types.ModuleType("ddgs")
         fake.DDGS = FakeDDGS
         monkeypatch.setitem(sys.modules, "ddgs", fake)
+        fake_engines = types.ModuleType("ddgs.engines")
+        fake_engines.ENGINES = {"text": {name: object for name in engines}}
+        monkeypatch.setitem(sys.modules, "ddgs.engines", fake_engines)
 
     def test_relative_links_are_dropped(self):
         rows = [{"href": "/url?opi=89978449&q=CAES"}, {"href": "https://www.gutenberg.org/x"}, {"url": "http://a.org"}, {}]
@@ -306,7 +312,93 @@ class TestAbsoluteResults:
         monkeypatch.delenv("WEB_SEARCH_FALLBACK_BACKENDS", raising=False)
         self._ddgs(monkeypatch, [], [], [good])
         assert web_tools._ddg_search("q", 5) == [good]
-        assert self.backends == ["auto", "auto", "bing,google"]
+        assert self.backends == ["auto", "auto", "duckduckgo"]
+
+    def test_fallback_asks_one_engine_at_a_time_until_one_answers(self, monkeypatch, caplog):
+        """1pzf: the log names the engine that served the search."""
+        good = {"href": "https://example.org/tungsten"}
+        monkeypatch.setenv("WEB_SEARCH_FALLBACK_BACKENDS", "mojeek,brave,yahoo")
+        self._ddgs(monkeypatch, [], [], [], [good])
+        with caplog.at_level("INFO", logger="GAIA.WebTools"):
+            assert web_tools._ddg_search("q", 5) == [good]
+        assert self.backends == ["auto", "auto", "mojeek", "brave"]
+        assert "found 1 on brave" in caplog.text
+
+    def test_names_ddgs_lacks_are_dropped_not_passed_on(self, monkeypatch, caplog):
+        """1pzf: ddgs swaps a name it lacks for random engines; never hand it one."""
+        good = {"href": "https://example.org/x"}
+        monkeypatch.setenv("WEB_SEARCH_FALLBACK_BACKENDS", "bing,google,brave")
+        web_tools._warned_backend_specs.discard("bing,google,brave")
+        self._ddgs(monkeypatch, [], [], [good])
+        with caplog.at_level("WARNING", logger="GAIA.WebTools"):
+            assert web_tools._ddg_search("q", 5) == [good]
+        assert self.backends == ["auto", "auto", "brave"]
+        assert "bing, google are not in the installed ddgs" in caplog.text
+
+    def test_only_unknown_names_means_no_fallback_search(self, monkeypatch):
+        monkeypatch.setenv("WEB_SEARCH_FALLBACK_BACKENDS", "bing,google")
+        self._ddgs(monkeypatch, [], [])
+        monkeypatch.setitem(sys.modules, "duckduckgo_search", None)
+        import requests
+        monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+        assert web_tools._ddg_search("q", 5) == []
+        assert self.backends == ["auto", "auto"]
+
+    def test_unknown_backend_is_an_error_when_strict(self):
+        with pytest.raises(ValueError, match="bing"):
+            web_tools.resolve_backends("duckduckgo,bing", frozenset(self.TEXT_ENGINES), strict=True)
+
+    def test_default_fallback_is_valid_for_a_ddgs_like_the_installed_one(self):
+        assert web_tools.resolve_backends(
+            web_tools.DEFAULT_FALLBACK_BACKENDS, frozenset(self.TEXT_ENGINES), strict=True
+        ) == web_tools.DEFAULT_FALLBACK_BACKENDS.split(",")
+
+    def test_default_fallback_is_valid_for_the_installed_ddgs(self, monkeypatch):
+        """Fails loudly when a ddgs upgrade drops an engine the default names.
+        Reads the package's engine table only; no search is made."""
+        monkeypatch.delitem(sys.modules, "ddgs", raising=False)
+        monkeypatch.delitem(sys.modules, "ddgs.engines", raising=False)
+        pytest.importorskip("ddgs")
+        available = web_tools._ddgs_text_backends()
+        assert available, "installed ddgs reports no text engines"
+        web_tools.resolve_backends(web_tools.DEFAULT_FALLBACK_BACKENDS, available, strict=True)
+
+    def test_serving_engine_is_recorded_on_auto(self, monkeypatch, caplog):
+        """1pzf: on "auto" the log names the engine that answered, not "auto"."""
+        good = {"href": "https://example.org/y"}
+
+        class Engine:
+            def __init__(self, name, rows):
+                self.name, self._rows = name, rows
+
+            def search(self, query, **kw):
+                return self._rows
+
+        class FakeDDGS:
+            def __init__(self):
+                self._engines = [Engine("wikipedia", None), Engine("yahoo", [good])]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def _get_engines(self, category, backend):
+                return self._engines
+
+            def text(self, query, max_results=5, backend="auto"):
+                rows = []
+                for engine in self._get_engines("text", backend):
+                    rows += engine.search(query) or []
+                return rows
+
+        fake = types.ModuleType("ddgs")
+        fake.DDGS = FakeDDGS
+        monkeypatch.setitem(sys.modules, "ddgs", fake)
+        with caplog.at_level("INFO", logger="GAIA.WebTools"):
+            assert web_tools._ddgs_text("q", 5) == [good]
+        assert "1 results from yahoo (asked auto)" in caplog.text
 
     def test_fallback_engines_can_be_switched_off(self, monkeypatch):
         monkeypatch.setenv("WEB_SEARCH_FALLBACK_BACKENDS", "")

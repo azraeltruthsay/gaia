@@ -48,7 +48,7 @@ services:
       - VECTOR_STORE_PATH=/vector_store
       - MODELS_DIR=/models
       - SHARED_DIR=/shared
-      - GAIA_BACKEND=${GAIA_CANDIDATE_BACKEND:-gpu_prime}
+      - GAIA_BACKEND=${GAIA_CANDIDATE_BACKEND:-auto}
       - GAIA_FORCE_CPU=1
       - N_GPU_LAYERS=0
       - GAIA_ALLOW_PRIME_LOAD=1
@@ -75,7 +75,6 @@ services:
       - MODELS_DIR=/models
       - SANDBOX_ROOT=/sandbox
       - KNOWLEDGE_DIR=/knowledge
-      - MCP_APPROVAL_REQUIRED=${MCP_APPROVAL_REQUIRED:-true}
       - MCP_APPROVAL_TTL=900
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
 

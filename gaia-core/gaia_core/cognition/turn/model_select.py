@@ -14,6 +14,7 @@ import time
 from typing import Optional
 
 from gaia_common.utils.error_logging import log_gaia_error
+from gaia_common.utils.flag_defaults import gaia_backend
 
 logger = logging.getLogger("GAIA.AgentCore")
 
@@ -235,7 +236,9 @@ def explicit_prime(model_pool, text_lower: str, gpu_sleeping: bool) -> Optional[
 
 
 def _backend(agent) -> Optional[str]:
-    return os.getenv("GAIA_BACKEND") or getattr(agent.config, "llm_backend", None)
+    # One reader for GAIA_BACKEND (s762): legacy names (gpu_prime) map to prime
+    # here too, as they already did in Config.
+    return gaia_backend(getattr(agent.config, "llm_backend", None))
 
 
 def by_backend(agent, gpu_sleeping: bool) -> str:

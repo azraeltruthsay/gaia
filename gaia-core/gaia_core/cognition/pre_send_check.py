@@ -18,7 +18,9 @@ page, computation, arithmetic — already run there). Before it goes out:
 Runs only on person-facing turns that aren't social, and only while Core is
 on the GPU: each check is a few model calls, ~1 s each there and many
 seconds on the CPU. At most MAX_CLAIMS statements are checked, to bound
-the wait. PRE_SEND_CHECK=0 turns it off.
+the wait. PRE_SEND_CHECK=0 turns it off. JUDGE_ORGAN=1 (default 0) judges
+through judge.py (ufm6): statements split one by one, scope guard, lookup
+required; the regrounded answer is judged statement by statement too.
 """
 from __future__ import annotations
 
@@ -78,8 +80,18 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
             return reply, "skipped"          # Core off the GPU
     if not (reply or "").strip():
         return reply, "skipped"
-    results = fg.check_claims(question, reply, evidence, model_pool, generate=generate,
-                              look_up_fn=look_up_fn, max_claims=MAX_CLAIMS, stop_on_confirmed=True)
+    organ = _judge_organ()
+    if organ is not None:
+        # ufm6 step 1 (JUDGE_ORGAN=1): the one claim-judging organ, same shape.
+        verdicts = organ.judge_reply(question, reply, evidence, scope="self", max_claims=MAX_CLAIMS,
+                                     generate=generate, look_up_fn=look_up_fn, model_pool=model_pool,
+                                     stop_on_contradicted=True)
+        results = [{"claim": v.claim, "status": fg.CONFIRMED if v.verdict == organ.CONTRADICTED else v.verdict,
+                    "call": v.evidence_source if v.evidence else "", "evidence": v.evidence}
+                   for v in verdicts]
+    else:
+        results = fg.check_claims(question, reply, evidence, model_pool, generate=generate,
+                                  look_up_fn=look_up_fn, max_claims=MAX_CLAIMS, stop_on_confirmed=True)
     wrong = [r for r in results if r["status"] == fg.CONFIRMED]
     if not wrong:
         logger.info("Pre-send check: ok (%d statement(s), %.1fs)", len(results), time.time() - t0)
@@ -102,13 +114,34 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
         logger.debug("Pre-send check: rewrite failed", exc_info=True)
         new = ""
     new = re.sub(r"^\s*\[[^\]\n]{1,40}\]\s*", "", new).strip()
-    if new and fg.confirm(new, new, ev, question, generate) != fg.CONFIRMED:
+    if new and not _rewrite_contradicted(organ, question, new, ev, generate):
         logger.info("Pre-send check: regrounded from %s (\"%s\" didn't hold up), %.1fs",
                     call or "the evidence", r["claim"][:80], time.time() - t0)
         return new, "regrounded"
     logger.info("Pre-send check: \"%s\" didn't hold up and no rewrite did; draft kept for the audit, %.1fs",
                 r["claim"][:80], time.time() - t0)
     return reply, "kept"
+
+
+def _judge_organ():
+    """judge.py when JUDGE_ORGAN is on, else None (the check_claims path)."""
+    try:
+        from gaia_core.cognition import judge
+        return judge if judge.enabled() else None
+    except Exception:
+        logger.debug("Pre-send check: judge organ unavailable", exc_info=True)
+        return None
+
+
+def _rewrite_contradicted(organ, question: str, new: str, ev: str, generate) -> bool:
+    """Whether the regrounded answer is contradicted by the evidence it was
+    written from. Without the organ, the whole answer is one claim (as
+    before); with it, each of its statements is judged (rule c)."""
+    from gaia_core.cognition import finding_grounding as fg
+    if organ is None:
+        return fg.confirm(new, new, ev, question, generate) == fg.CONFIRMED
+    return any(v.verdict == organ.CONTRADICTED for v in organ.judge_reply(
+        question, new, ev, scope="all", generate=generate, lookup="never"))
 
 
 def _remember(question: str, call: str, session_id: str = "") -> None:

@@ -19,7 +19,7 @@ class Config:
 
     # ── Model Settings ──────────────────────────────────────────────
     MODEL_CONFIGS: Dict[str, Any] = field(default_factory=dict)
-    llm_backend: str = "prime"
+    llm_backend: str = "auto"  # GAIA_BACKEND overrides; see utils/flag_defaults.py
     n_gpu_layers: int = -1
     temperature: float = 0.7
     top_p: float = 0.95
@@ -186,9 +186,8 @@ class Config:
     def _apply_env_overrides(self):
         """Apply high-priority environment variable overrides."""
         # 1. Backend & Inference — normalize legacy names to canonical
-        backend = os.getenv("GAIA_BACKEND", self.llm_backend)
-        _BACKEND_COMPAT = {"gpu_prime": "prime", "cpu_prime": "prime", "thinker": "prime"}
-        self.llm_backend = _BACKEND_COMPAT.get(backend, backend)
+        from gaia_common.utils.flag_defaults import gaia_backend
+        self.llm_backend = gaia_backend(self.llm_backend)
 
         # 2. Remote vLLM override (Standardizes PRIME_ENDPOINT usage)
         prime_endpoint = os.getenv("PRIME_ENDPOINT")
