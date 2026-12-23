@@ -19,9 +19,7 @@ Usage (from host):
 import argparse
 import json
 import logging
-import os
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -169,7 +167,8 @@ def load_model(model_path: str):
 
 def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baseline", model_override: str = "",
               corpus_path: str = "", layers_override: str = "", sparsity: float = 0.01,
-              top_k: int = 0):
+              top_k: int = 0, max_tokens: int = 0, layer_group: int = 0, epochs: int = 0,
+              outlier_ratio: float = 0.0):
     """Run the full SAE atlas pipeline.
 
     corpus_path: optional path to a stratified corpus JSON (list of {text, stratum});
@@ -190,7 +189,8 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
     if corpus_path:
         import json as _json
         _items = _json.load(open(corpus_path))
-        prompts = [it["text"] for it in _items]
+        # {text} is a prompt; {text, reply} is a reply she gave, recorded as her turn
+        prompts = [{"user": it["text"], "reply": it["reply"]} if it.get("reply") else it["text"] for it in _items]
         strata = [it.get("stratum", "") for it in _items]
     else:
         prompts = list(ATLAS_PROMPTS)
@@ -213,29 +213,36 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
 
     trainer = SAETrainer(model, tokenizer, device=device)
 
-    logger.info("Phase 1: Recording activations...")
-    record_stats = trainer.record_activations(
-        prompts=prompts,
-        layers=layers,
-        system_prompt="You are GAIA, a sovereign AI created by Azrael.",
-    )
-    logger.info("Activations recorded: %s", record_stats)
+    # Large corpora: record and train a few layers at a time, so every token of
+    # every layer never sits in memory at once (hglq).
+    groups = [layers[i:i + layer_group] for i in range(0, len(layers), layer_group)] if layer_group else [layers]
+    train_results, record_stats, num_features = {}, {}, 0
+    for g, group in enumerate(groups, 1):
+        logger.info("Phase 1: Recording activations (layers %s, group %d/%d)...", group, g, len(groups))
+        record_stats = trainer.record_activations(
+            prompts=prompts,
+            layers=group,
+            system_prompt="You are GAIA, a sovereign AI created by Azrael.",
+            max_tokens_per_prompt=max_tokens or None,
+        )
+        logger.info("Activations recorded: %s", {k: v for k, v in record_stats.items() if k != "activations_per_layer"})
 
-    # ── Train SAEs ──
-    hidden_size = list(trainer.activations.values())[0][0].shape[-1]
-    num_features = hidden_size * config["num_features_multiplier"]
-
-    logger.info("Phase 2: Training SAEs (hidden=%d, features=%d, sparsity=%s, top_k=%s)...",
-                hidden_size, num_features, sparsity, top_k or None)
-    train_results = trainer.train_sae(
-        layers=layers,
-        num_features=num_features,
-        sparsity_weight=sparsity,
-        lr=1e-3,
-        epochs=config["epochs"],
-        batch_size=256,
-        top_k=top_k or None,
-    )
+        hidden_size = list(trainer.activations.values())[0][0].shape[-1]
+        num_features = hidden_size * config["num_features_multiplier"]
+        logger.info("Phase 2: Training SAEs (hidden=%d, features=%d, sparsity=%s, top_k=%s)...",
+                    hidden_size, num_features, sparsity, top_k or None)
+        train_results.update(trainer.train_sae(
+            layers=group,
+            num_features=num_features,
+            sparsity_weight=sparsity,
+            lr=1e-3,
+            epochs=epochs or config["epochs"],
+            batch_size=256,
+            top_k=top_k or None,
+            outlier_ratio=outlier_ratio or None,
+        ))
+        trainer.activations = {}
+        trainer.save_atlas(str(output_dir))     # as it goes: a stalled run keeps the layers it has
 
     for layer_idx, result in train_results.items():
         logger.info(
@@ -253,7 +260,6 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
 
     # ── Analyze prompts ──
     logger.info("Phase 4: Analyzing prompts per domain...")
-    analyses = {}
     # Use the deepest layer for prompt analysis
     analysis_layer = layers[-1]
 
@@ -263,7 +269,7 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
         # curiosity vs identity, etc.), the interpretability payoff.
         domain_prompts = {}
         for _t, _s in zip(prompts, strata):
-            domain_prompts.setdefault(_s or "unlabeled", []).append(_t)
+            domain_prompts.setdefault(_s or "unlabeled", []).append(_t["user"] if isinstance(_t, dict) else _t)
     else:
         domain_prompts = {
             "identity": ATLAS_PROMPTS[0:4],
@@ -450,7 +456,7 @@ def run_atlas_gguf(tier: str, gguf_path: str, output_base: str = "/shared/atlas"
 
 
 def run_fidelity(tier: str, atlas: str, corpus_path: str = "", model_override: str = "", gguf: str = "",
-                 label: str = "", text_path: str = "") -> dict:
+                 label: str = "", text_path: str = "", max_tokens: int = 0) -> dict:
     """Does an atlas still hold? (hglq) Fresh text through the model, encoded by the atlas.
 
     Text: a stratified corpus JSON ({text, stratum}), or a JSONL of real
@@ -464,9 +470,11 @@ def run_fidelity(tier: str, atlas: str, corpus_path: str = "", model_override: s
     from gaia_engine.sae_trainer import SAETrainer
     config = get_tier_config(tier)
     if text_path:
-        prompts = [_json.loads(ln)["text"] for ln in open(text_path) if ln.strip()]
+        rows = [_json.loads(ln) for ln in open(text_path) if ln.strip()]
+        prompts = [{"user": r["user"], "reply": r["reply"]} if r.get("reply") else r["text"] for r in rows]
     elif corpus_path:
-        prompts = [it["text"] for it in _json.load(open(corpus_path))]
+        prompts = [{"user": it["text"], "reply": it["reply"]} if it.get("reply") else it["text"]
+                   for it in _json.load(open(corpus_path))]
     else:
         prompts = list(ATLAS_PROMPTS)
     layers = sorted(int(p.stem.split("_")[1]) for p in Path(atlas).glob("layer_*.pt"))
@@ -479,7 +487,8 @@ def run_fidelity(tier: str, atlas: str, corpus_path: str = "", model_override: s
         model, tokenizer, device = load_model(model_override or config.get("model_path"))
         trainer = SAETrainer(model, tokenizer, device=device)
         rec = trainer.record_activations(prompts=prompts, layers=layers,
-                                         system_prompt="You are GAIA, a sovereign AI created by Azrael.")
+                                         system_prompt="You are GAIA, a sovereign AI created by Azrael.",
+                                         max_tokens_per_prompt=max_tokens or None)
     trainer.load_atlas(atlas)
     result = {"atlas": atlas, "model": gguf or model_override or config.get("model_path"),
               "text": text_path or corpus_path or "builtin", "prompts": len(prompts),
@@ -488,8 +497,9 @@ def run_fidelity(tier: str, atlas: str, corpus_path: str = "", model_override: s
     name = f"fidelity_{label or 'check'}.json"
     (Path(atlas) / name).write_text(_json.dumps(result, indent=2))
     for layer, r in result["layers"].items():
-        logger.info("  layer %s: fve %.3f  l0 %.1f  active %d/%d  drift %.3f  (%d samples)",
-                    layer, r["fve"], r["l0"], r["active"], r["features"], r["drift"], r["samples"])
+        logger.info("  layer %s: fve %.3f  l0 %.1f  active %d/%d  drift %.3f  (%d samples, %d massive set aside)",
+                    layer, r["fve"], r["l0"], r["active"], r["features"], r["drift"], r["samples"],
+                    r.get("massive_set_aside", 0))
     logger.info("mean fve %s -> %s", result["mean_fve"], Path(atlas) / name)
     return result
 
@@ -505,6 +515,11 @@ def main():
     parser.add_argument("--sparsity", type=float, default=0.01, help="L1 sparsity weight (L1 mode only)")
     parser.add_argument("--topk", type=int, default=0, help="Top-k SAE: keep k features/sample (L0=k, direct sparsity). 0=L1 mode")
     parser.add_argument("--gguf", default="", help="GGUF path (e.g. /models/core.gguf) → capture via gaia_cpp on CPU instead of transformers/GPU")
+    parser.add_argument("--max-tokens", type=int, default=0, help="Sample at most this many tokens per text (large corpora)")
+    parser.add_argument("--layer-group", type=int, default=0, help="Record and train this many layers at a time")
+    parser.add_argument("--epochs", type=int, default=0, help="SAE epochs (default: the tier's)")
+    parser.add_argument("--outlier-ratio", type=float, default=0.0,
+                        help="Leave out tokens above this multiple of the layer's median norm (massive activations)")
     parser.add_argument("--fidelity", default="", help="Atlas dir to check against fresh text instead of building one")
     parser.add_argument("--text", default="", help="--fidelity: JSONL of real generations ({text}), kept local")
     parser.add_argument("--label", default="", help="--fidelity: names the result file fidelity_<label>.json")
@@ -512,14 +527,15 @@ def main():
 
     if args.fidelity:
         run_fidelity(args.tier, args.fidelity, corpus_path=args.corpus, model_override=args.model,
-                     gguf=args.gguf, label=args.label, text_path=args.text)
+                     gguf=args.gguf, label=args.label, text_path=args.text, max_tokens=args.max_tokens)
     elif args.gguf:
         run_atlas_gguf(args.tier, args.gguf, output_base=args.output, tag=args.tag,
                        corpus_path=args.corpus, layers_override=args.layers, top_k=args.topk)
     else:
         run_atlas(args.tier, output_base=args.output, tag=args.tag, model_override=args.model,
                   corpus_path=args.corpus, layers_override=args.layers, sparsity=args.sparsity,
-                  top_k=args.topk)
+                  top_k=args.topk, max_tokens=args.max_tokens, layer_group=args.layer_group,
+                  epochs=args.epochs, outlier_ratio=args.outlier_ratio)
 
 
 if __name__ == "__main__":
