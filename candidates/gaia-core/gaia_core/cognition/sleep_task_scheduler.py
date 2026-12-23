@@ -2718,9 +2718,9 @@ class SleepTaskScheduler:
 
     def _index_study_note(self, filepath: str) -> bool:
         """Ask gaia-study (the vector store's only writer) to add one note to
-        the "studies" index. /index/add, not /index/build: gaia-study's build
-        walks every file under studies/ (sources, report.json) unchunked and
-        would replace the notes-only index build_knowledge_indexes.py made."""
+        the "studies" index. /index/add, not /index/build: one new note
+        doesn't need every study re-embedded. (Both chunk and honour the
+        studies doc_glob, */notes/*.md, since e0db.)"""
         import urllib.request
 
         study_url = os.getenv("STUDY_ENDPOINT", "http://gaia-study:8766")

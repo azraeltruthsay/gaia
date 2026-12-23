@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from gaia_common.utils import get_logger
 
-from .indexer import VectorIndexer
+from .indexer import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, VectorIndexer
 from .study_mode_manager import StudyModeManager, TrainingConfig
 from .adaptive_trainer import AdaptiveTrainer, AdaptiveTrainingState
 
@@ -83,15 +83,26 @@ def get_study_manager() -> StudyModeManager:
 
 
 class IndexBuildRequest(BaseModel):
-    """Request to build/rebuild a vector index."""
+    """Request to build/rebuild a vector index.
+
+    doc_glob: which files under the knowledge base's doc_dir to index; unset,
+    its doc_glob in KNOWLEDGE_BASES (e.g. studies: */notes/*.md), else every
+    text file. chunk_size / chunk_overlap: in tokens, as gaia_common's
+    VectorIndexer and scripts/build_knowledge_indexes.py chunk (e0db).
+    """
     knowledge_base_name: str
     force_rebuild: bool = False
+    doc_glob: Optional[str] = None
+    chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, gt=0)
+    chunk_overlap: int = Field(default=DEFAULT_CHUNK_OVERLAP, ge=0)
 
 
 class DocumentAddRequest(BaseModel):
-    """Request to add a document to the index."""
+    """Request to add a document to the index (chunked like a build)."""
     knowledge_base_name: str
     file_path: str
+    chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, gt=0)
+    chunk_overlap: int = Field(default=DEFAULT_CHUNK_OVERLAP, ge=0)
 
 
 class QueryRequest(BaseModel):
@@ -197,21 +208,38 @@ def create_app() -> FastAPI:
 
         This is a long-running operation that runs in the background.
         """
+        if request.chunk_overlap >= request.chunk_size:
+            raise HTTPException(
+                status_code=422,
+                detail="chunk_overlap must be smaller than chunk_size",
+            )
         indexer = get_indexer(request.knowledge_base_name)
+        doc_glob = request.doc_glob or indexer.doc_glob
 
         def do_build():
             try:
-                indexer.build_index_from_docs()
-                logger.info(f"Index build completed for {request.knowledge_base_name}")
+                counts = indexer.build_index_from_docs(
+                    doc_glob=doc_glob,
+                    chunk_size=request.chunk_size,
+                    chunk_overlap=request.chunk_overlap,
+                )
+                logger.info(
+                    f"Index build completed for {request.knowledge_base_name}: {counts}"
+                )
             except Exception as e:
                 logger.error(f"Index build failed: {e}")
 
         background_tasks.add_task(do_build)
 
+        # Counts land in /index/{name}/status -> last_build when it finishes.
         return {
             "status": "building",
             "knowledge_base_name": request.knowledge_base_name,
-            "message": "Index build started in background"
+            "doc_glob": doc_glob,
+            "chunk_size": request.chunk_size,
+            "chunk_overlap": request.chunk_overlap,
+            "message": "Index build started in background; "
+                       f"counts at /index/{request.knowledge_base_name}/status",
         }
 
     @app.post("/index/add")
@@ -219,14 +247,21 @@ def create_app() -> FastAPI:
         """Add a single document to the index."""
         try:
             indexer = get_indexer(request.knowledge_base_name)
-            indexer.add_document(request.file_path)
+            chunks = indexer.add_document(
+                request.file_path,
+                chunk_size=request.chunk_size,
+                chunk_overlap=request.chunk_overlap,
+            )
             return {
                 "status": "success",
                 "knowledge_base_name": request.knowledge_base_name,
                 "file_path": request.file_path,
+                "chunks": chunks,
             }
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
