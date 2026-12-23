@@ -13,6 +13,8 @@ import json
 import re
 from typing import AsyncIterator, Optional
 
+from gaia_common.utils.control_tokens import ControlTokenFilter, strip_control_tokens
+
 _TAG_RE = re.compile(r"</?(?:nooutput|blockquote)>", re.IGNORECASE)
 _CLOCK_RE = re.compile(r"\[Clock:[^\]\n]*\]\s*")
 _CUE_RE = re.compile(
@@ -69,6 +71,7 @@ def scrub_reply(text: str) -> str:
     left alone: she may really have been asked for the clock."""
     if not text:
         return text
+    text = strip_control_tokens(text)
     s = HeadScrubber()
     cleaned = s.feed(text) + s.flush()
     return cleaned if cleaned.strip() else text
@@ -433,6 +436,7 @@ async def scrub_stream(lines: AsyncIterator[str], drop_apology: bool = False,
     there can be cut if she holds it (esak)."""
     scrubber = HeadScrubber()
     seeds = SeedLineFilter()
+    media = ControlTokenFilter()   # u8op: e.g. "<image|>" mid-sentence
     trim = trim_apology if drop_apology else (
         (lambda t: trim_concession(t, held_answer)) if held_answer else None)
     hold = [""] if trim else None   # reply text held while it may open with one
@@ -463,12 +467,13 @@ async def scrub_stream(lines: AsyncIterator[str], drop_apology: bool = False,
         except (TypeError, ValueError):
             event, is_token = None, False
         if is_token:
-            text = _out(seeds.feed(scrubber.feed(event.get("value") or "")))
+            text = _out(seeds.feed(scrubber.feed(media.feed(event.get("value") or ""))))
             if text:
                 yield json.dumps({"type": "token", "value": text}) + "\n"
             continue
         if isinstance(event, dict) and event.get("type") == "retract":
             # zdrj: the text so far is taken back; what is held goes with it.
+            media.flush()
             scrubber.flush()
             scrubber = HeadScrubber()
             seeds = SeedLineFilter()
@@ -476,13 +481,13 @@ async def scrub_stream(lines: AsyncIterator[str], drop_apology: bool = False,
                 hold[0] = ""
             yield line
             continue
-        held = _out(seeds.feed(scrubber.flush()) + seeds.flush())
+        held = _out(seeds.feed(scrubber.feed(media.flush()) + scrubber.flush()) + seeds.flush())
         if hold and hold[0]:
             held += _release(final=True)
         if held:
             yield json.dumps({"type": "token", "value": held}) + "\n"
         yield line
-    held = _out(seeds.feed(scrubber.flush()) + seeds.flush())
+    held = _out(seeds.feed(scrubber.feed(media.flush()) + scrubber.flush()) + seeds.flush())
     if hold and hold[0]:
         held += _release(final=True)
     if held:
