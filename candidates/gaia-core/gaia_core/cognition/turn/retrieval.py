@@ -94,6 +94,12 @@ def _is_personal(user_input: str, plan, intent_reading, goal_inference) -> bool:
             # ungrounded, both minds made the facts up.
             personal = False
             logger.info("KnowledgeRouter: chat by intent, but a question about the world: grounding")
+        else:
+            # 7tdh: "do some research on it", "the <Company> outage last week".
+            from gaia_core.cognition.nlu.intent_detection import asks_about_dated_event, asks_to_research
+            if asks_to_research(user_input or "") or asks_about_dated_event(user_input or ""):
+                personal = False
+                logger.info("KnowledgeRouter: chat by intent, but a research request or a dated event: grounding")
     if personal and intent_reading is not None and intent_shadow.routes_web():
         # d3px.5: her reading decides whether a "chat" turn needs a
         # lookup after all; the embedding's nearest examples only
@@ -175,6 +181,11 @@ def skip(user_input: str, plan, intent_reading, goal_inference) -> Tuple[bool, b
     if is_creative_request(text):
         logger.info("KnowledgeRouter: skipped — something to compose, not look up")
         return True, True
+    from gaia_core.cognition.nlu.intent_detection import is_self_review
+    if is_self_review(text):
+        # afsf: her own turns answer it; nothing looked up or recalled.
+        logger.info("KnowledgeRouter: skipped — a review of her own turns or work")
+        return True, True
     return _is_personal(user_input, plan, intent_reading, goal_inference), False
 
 
@@ -183,7 +194,8 @@ def kinds(user_input: str, history, lookup_recalled) -> Kinds:
     chitchat and intent gates don't apply to them."""
     from gaia_core.cognition.nlu.intent_detection import (
         is_conversation_followup, is_conversation_recall, is_factual_pushback,
-        is_knowledge_followup, is_own_history, is_recent_recall, mentions_a_conversation)
+        is_knowledge_followup, is_own_history, is_recent_recall, mentions_a_conversation,
+        research_followup)
     k = Kinds()
     # 8xr4.19: a dispute of her last answer is grounded on the web from the
     # whole exchange (her memory holds the answer being disputed). 02m5: unless
@@ -196,7 +208,8 @@ def kinds(user_input: str, history, lookup_recalled) -> Kinds:
     k.own_history = not k.pushback and not k.conv_recall and is_own_history(user_input)
     # 8xr4.20: a follow-up takes its subject from the last exchange.
     k.followup = (not k.pushback and not k.conv_recall and not k.own_history
-                  and is_knowledge_followup(user_input, history))
+                  and (is_knowledge_followup(user_input, history)
+                       or research_followup(user_input, history)))
     # vdaj: "what were we just talking about?" is answered by the turns on screen.
     k.recent_recall = not lookup_recalled and is_recent_recall(user_input)
     if lookup_recalled or k.recent_recall:
@@ -322,10 +335,11 @@ def web_vetoes(user_input: str, history, session_id: str, knowledge_base_name, i
     try:
         from gaia_core.cognition.goal_detector import needs_outside_world
         from gaia_core.cognition.nlu.intent_detection import (
-            asks_to_look_up, is_current_question, is_worked_problem)
+            asks_about_dated_event, asks_to_look_up, asks_to_research, is_current_question, is_worked_problem)
         needs = needs_outside_world(goal_inference, wait=0.5)
         u = user_input or ""
-        if needs is False and not (pushback or is_current_question(u) or is_worked_problem(u) or asks_to_look_up(u)):
+        if needs is False and not (pushback or is_current_question(u) or is_worked_problem(u) or asks_to_look_up(u)
+                                   or asks_to_research(u) or asks_about_dated_event(u)):
             veto = True
             logger.info("KnowledgeRouter: no web — she judged it needs nothing outside her memory")
         elif needs is not None:

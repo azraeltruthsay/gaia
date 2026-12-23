@@ -1008,6 +1008,8 @@ def web_unwarranted(text: str, pushback: bool = False) -> str:
         return "empty"
     if pushback or is_world_question(t) or is_current_question(t) or is_worked_problem(t):
         return ""
+    if asks_to_research(t) or asks_about_dated_event(t):   # 7tdh
+        return ""
     from gaia_core.utils.prompt_builder import is_check_in
     if is_check_in(t) or (_WEB_GREETING_RE.match(t) and not _WEB_ASKS_RE.search(t)):
         return "greeting"
@@ -1050,6 +1052,82 @@ def is_creative_request(text: str) -> bool:
     if not stripped or len(stripped) > 300 or "://" in stripped:
         return False
     return bool(_CREATIVE_RE.search(stripped))
+
+
+# 7tdh: "Can you do some research on it and track your findings?" and "Not
+# just about <Company> generally, but the outage last week" were read as chat
+# and the router stayed out; the second was answered from nothing. A request
+# to research something, or a question about a named, dated event, is a
+# lookup. These are the code check behind her reading (irav), which still
+# decides first.
+_RESEARCH_RE = re.compile(
+    r"^\s*(?:(?:please|so|ok(?:ay)?|now|hey gaia|gaia|go|can you|could you|would you|will you|"
+    r"i want you to|i'd like you to|i need you to)[\s,]+)*"
+    r"(?:do\s+(?:some|a bit of|more|a little|the)\s+(?:more\s+)?research\b"
+    r"|research\b|look\s+into\b|dig\s+into\b|investigate\b|read\s+up\s+on\b|find\s+out\b|track\s+down\b)",
+    re.IGNORECASE)
+_DATED_RE = re.compile(
+    r"\b(?:yesterday|last\s+(?:night|week|weekend|month|year|monday|tuesday|wednesday|thursday|friday|"
+    r"saturday|sunday)|earlier\s+this\s+(?:week|month|year)|this\s+past\s+(?:week|weekend|month)|"
+    r"(?:\d+|a|a few|two|three|several)\s+(?:days?|weeks?|months?)\s+ago)\b",
+    re.IGNORECASE)
+_FIRST_PERSON_RE = re.compile(r"\b(?:i|i'm|i've|i'd|me|my|mine|we|we're|our|us)\b", re.IGNORECASE)
+
+
+def asks_to_research(text: str) -> bool:
+    """A request to research something: "Can you do some research on it?",
+    "Look into the Fabrikam recall", "Find out why the bridge closed"."""
+    stripped = (text or "").strip()
+    return bool(stripped) and len(stripped) <= 300 and bool(_RESEARCH_RE.search(stripped))
+
+
+def asks_about_dated_event(text: str) -> bool:
+    """Something named that happened at a recent date ("the Contoso outage
+    last week"), not the speaker's own day ("I saw Tom yesterday")."""
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > 300 or _FIRST_PERSON_RE.search(stripped):
+        return False
+    if not _DATED_RE.search(stripped):
+        return False
+    return any(m.group(0) not in _NOT_WORLD_NAMES for m in _WORLD_NAME_RE.finditer(stripped))
+
+
+def research_followup(text: str, history=None) -> bool:
+    """7tdh: "Can you do some research on it?" or "but the outage last week"
+    after an exchange takes its subject from that exchange, so the lookup is
+    asked with it (the words alone searched "research on it")."""
+    hist = [h for h in (history or []) if isinstance(h, dict)]
+    if not (any(h.get("role") == "user" and (h.get("content") or "").strip() for h in hist)
+            and any(h.get("role") == "assistant" and (h.get("content") or "").strip() for h in hist)):
+        return False
+    stripped = (text or "").strip()
+    if asks_to_research(stripped):
+        return bool(_FOLLOWUP_ANAPHOR_RE.search(stripped))
+    return asks_about_dated_event(stripped)
+
+
+# afsf: "Use your introspect tool to look back over your turns" went to five
+# search engines verbatim and the junk was kept as a lookup memory. A request
+# to review her own turns or work is answered from the turns, not a lookup.
+_SELF_REVIEW_RE = re.compile(
+    r"\bintrospect\w*\b"
+    r"|\b(?:look(?:ing)?\s+(?:back\s+)?(?:over|at|through)|go(?:ing)?\s+(?:back\s+)?over|review|re-?read|"
+    r"read\s+back|critique|evaluate|assess|reflect\s+on|grade|proofread)\b"
+    r"[^.?!]{0,40}?\b(?:your|you\s+(?:just\s+)?(?:wrote|said|made|gave))\b[^.?!]{0,20}?"
+    r"\b(?:turns?|repl(?:y|ies)|answers?|responses?|messages?|output|work|writing|poems?|haikus?|"
+    r"stor(?:y|ies)|drafts?|code|reasoning|mistakes?|own words)\b",
+    re.IGNORECASE)
+
+
+def is_self_review(text: str) -> bool:
+    """A request to look over her own turns or work. Not when the person asks
+    for a source or research as part of it ("check your answer online")."""
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > 300:
+        return False
+    if asks_to_look_up(stripped) or asks_to_research(stripped):
+        return False
+    return bool(_SELF_REVIEW_RE.search(stripped))
 
 
 # krtr: "Who is the current president?" answered "Joe Biden" from weights.
