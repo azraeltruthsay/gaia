@@ -81,3 +81,21 @@ def test_found_recall_in_project_channel_gets_the_full_prompt(project):
 def test_found_recall_elsewhere_keeps_its_shape(project):
     msgs = prompt_builder.build_from_packet(_recall_packet("discord_dm_100000000000000001", FOUND))
     assert msgs[0]["content"].startswith(TOOL_ANSWER_SYSTEM[:200])
+
+
+def test_what_i_did_block_untouched():
+    # Her deliberate "[What I did]" line names her lookups on purpose; only
+    # reports leaking into the reply itself are cut.
+    from gaia_core.cognition.inner_voice import render_trace, trace
+    block = render_trace(trace(model="prime", conv_recall=True, sources=["web", "mempalace"]))
+    assert "searched the web" in block
+    assert strip_lookup_narration(block) == (block, 0)
+
+
+def test_leak_after_what_i_did_block_cut_block_kept():
+    block = "*[What I did]* answered as Prime · searched the web."
+    said = block + " The search confirmed it: the idea has room to grow."
+    out, n = strip_lookup_narration(said)
+    assert n == 1
+    assert out.startswith(block)
+    assert "confirmed it" not in out and out.endswith("The idea has room to grow.")
