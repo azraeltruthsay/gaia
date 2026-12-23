@@ -204,6 +204,7 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
     logger.info("Sparsity weight: %s", sparsity)
     logger.info("=" * 60)
 
+    import torch
     model_path = model_override or config.get("model_path")
     model, tokenizer, device = load_model(model_path)
 
@@ -213,10 +214,13 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
 
     trainer = SAETrainer(model, tokenizer, device=device)
 
-    # Large corpora: record and train a few layers at a time, so every token of
-    # every layer never sits in memory at once (hglq).
+    # Large corpora: record a few layers at a time and spill them to disk, then
+    # unload the model and train each layer from disk (hglq). On WSL the GPU
+    # layer refused to keep the model and an SAE's training resident together
+    # (dmesg: dxgkio_make_resident -12 at every "device not ready").
     groups = [layers[i:i + layer_group] for i in range(0, len(layers), layer_group)] if layer_group else [layers]
     train_results, record_stats, num_features = {}, {}, 0
+    spill = output_dir / "_activations" if layer_group else None
     for g, group in enumerate(groups, 1):
         logger.info("Phase 1: Recording activations (layers %s, group %d/%d)...", group, g, len(groups))
         record_stats = trainer.record_activations(
@@ -226,11 +230,31 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
             max_tokens_per_prompt=max_tokens or None,
         )
         logger.info("Activations recorded: %s", {k: v for k, v in record_stats.items() if k != "activations_per_layer"})
+        if spill is None:
+            break
+        spill.mkdir(parents=True, exist_ok=True)
+        for layer_idx, acts in trainer.activations.items():
+            torch.save(torch.cat(acts).to(torch.bfloat16), spill / f"layer_{layer_idx}.pt")
+        trainer.activations = {}
 
+    if spill is not None:
+        # the model leaves the GPU while the SAEs train
+        trainer.model = None
+        del model
+        import gc
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            logger.info("Model unloaded for SAE training: GPU %.2f GB allocated", torch.cuda.memory_allocated() / 1e9)
+
+    todo = [[layer] for layer in layers] if spill is not None else [layers]
+    for group in todo:
+        if spill is not None:
+            trainer.activations = {group[0]: [torch.load(spill / f"layer_{group[0]}.pt")]}
         hidden_size = list(trainer.activations.values())[0][0].shape[-1]
         num_features = hidden_size * config["num_features_multiplier"]
-        logger.info("Phase 2: Training SAEs (hidden=%d, features=%d, sparsity=%s, top_k=%s)...",
-                    hidden_size, num_features, sparsity, top_k or None)
+        logger.info("Phase 2: Training SAEs for layers %s (hidden=%d, features=%d, sparsity=%s, top_k=%s)...",
+                    group, hidden_size, num_features, sparsity, top_k or None)
         train_results.update(trainer.train_sae(
             layers=group,
             num_features=num_features,
@@ -243,6 +267,12 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
         ))
         trainer.activations = {}
         trainer.save_atlas(str(output_dir))     # as it goes: a stalled run keeps the layers it has
+
+    if spill is not None:
+        import shutil
+        shutil.rmtree(spill, ignore_errors=True)
+        logger.info("Reloading the model for the per-stratum analysis...")
+        trainer.model, _, _ = load_model(model_path)
 
     for layer_idx, result in train_results.items():
         logger.info(
