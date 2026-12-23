@@ -1992,24 +1992,33 @@ class AgentCore:
         if len(lines) > 10:
             text = self._dedup_line_blocks(text)
 
-        try:
-            import regex as _re
-            sentences = _re.split(r'(?<=[.!?])\s+', text)
-        except Exception:
-            sentences = text.splitlines()
+        # Sentence pass. The whitespace between sentences is kept as written:
+        # joined back with " ", every paragraph break was flattened, and a
+        # stray "." the model put on a line of its own after a short answer
+        # came out as "Excalibur. ." (weco). A fragment that is nothing but
+        # sentence-ending punctuation, after a sentence, is that stray: no
+        # words, nothing to say, and kept it went into her history.
+        import re as _re_sent
+        pieces = _re_sent.split(r'((?<=[.!?])\s+)', text)
         seen: Dict[str, int] = {}
-        result: List[str] = []
-        for sentence in sentences:
-            key = sentence.strip().lower()
+        out: List[str] = []
+        sep = ""
+        for i, piece in enumerate(pieces):
+            if i % 2:
+                sep = piece
+                continue
+            key = piece.strip().lower()
             if not key:
+                continue
+            if out and _re_sent.fullmatch(r'[.!?]+', key):
                 continue
             count = seen.get(key, 0) + 1
             seen[key] = count
             if count <= max_repeat:
-                result.append(sentence)
-        if not result:
+                out.append((sep if out else "") + piece)
+        if not out:
             return text
-        return " ".join(result)
+        return "".join(out)
 
     @staticmethod
     def _dedup_block(text: str, min_block: int = 40, similarity_threshold: float = 0.85) -> str:
