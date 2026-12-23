@@ -404,6 +404,16 @@ def followup(reply: str, known: str, result: dict, generate: Callable[[str], str
     return first if named and 0 < len(first) <= _MAX_SENTENCE_CHARS and first[0] not in '<{["*' else plain
 
 
+_UNAVAILABLE_RE = re.compile(r"\b503\b|not loaded|standby|cannot reach|connection (?:refused|failed)"
+                             r"|prime unavailable|training holds the gpu", re.IGNORECASE)
+
+
+def observer_unavailable(error: BaseException) -> bool:
+    """The error says the other mind wasn't there to ask (standby, not loaded,
+    unreachable), not that the check itself went wrong."""
+    return bool(_UNAVAILABLE_RE.search(str(error)))
+
+
 def review(question: str, reply: str, known: str, generate: Callable[[str], str], observer: str,
            session_id: str = "", ran_tool: bool = False, had_source: bool = False) -> str:
     """Check a reply and write down what was found. Returns a follow-up if one
@@ -421,8 +431,14 @@ def review(question: str, reply: str, known: str, generate: Callable[[str], str]
         _write({**entry, "seconds": round(time.time() - t0, 1), **(result or {"verdict": "ok"}), "followup": said})
         return said
     except Exception as e:
-        logger.info("Second mind: check failed: %s", e)
-        _write({**entry, "verdict": "error", "error": str(e)[:200]})
+        # Never a doubt because the checker couldn't answer: the reply goes
+        # unchecked and the log says why (jtwf).
+        if observer_unavailable(e):
+            logger.info("Second mind: skipped, %s is unavailable: %s", observer, str(e)[:160])
+            _write({**entry, "verdict": "skipped_unavailable", "error": str(e)[:200]})
+        else:
+            logger.info("Second mind: check failed: %s", e)
+            _write({**entry, "verdict": "error", "error": str(e)[:200]})
         return ""
     finally:
         _busy.release()

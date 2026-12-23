@@ -312,7 +312,12 @@ def _second_mind_followup(agent_core, question: str, reply: str, known: str, ses
             chat_template_kwargs={"enable_thinking": False})
         return out["choices"][0]["message"].get("content") or ""
 
-    return review(question, reply, known, generate, observer, session_id, ran_tool, had_source)
+    # jtwf: a check after the turn is background work. With the observer in
+    # standby (503) it asked the orchestrator to wake Prime and retried three
+    # times; now it fails fast and the check is skipped, never doubted.
+    from gaia_core.models.vllm_remote_model import no_wake
+    with no_wake():
+        return review(question, reply, known, generate, observer, session_id, ran_tool, had_source)
 
 
 def _resolve_cfr_recall(history, rid, tool_ledger=None):
@@ -402,7 +407,7 @@ def initialize_cognitive_system():
                     adapter_name, str(adapter_path),
                 )
                 if registered:
-                    logger.info("Default persona adapter '%s' registered with vLLM", adapter_name)
+                    logger.info("Default persona adapter '%s' registered with Prime", adapter_name)
                 else:
                     logger.warning("Could not register default persona adapter '%s'", adapter_name)
             else:

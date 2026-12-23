@@ -1307,10 +1307,12 @@ class ModelPool:
         return name
 
     def register_adapter_with_prime(self, adapter_name: str, adapter_path: str) -> bool:
-        """Register a LoRA adapter with the remote vLLM server (gaia-prime).
+        """Register a LoRA adapter with gaia-prime.
 
-        Uses the ``/v1/load_lora_adapter`` API to dynamically load an adapter
-        without restarting the server.  Returns True on success, False on failure.
+        The GAIA engine loads adapters at ``POST /adapter/load``
+        (``{"name", "path"}``); real vLLM at ``/v1/load_lora_adapter``. Only
+        the vLLM route was called before, so the engine 404'd it on every
+        start (bw95). Returns True on success, False on failure.
         """
         prime_model = self.models.get("prime")
         if prime_model is None:
@@ -1322,6 +1324,30 @@ class ModelPool:
             return False
         try:
             import requests as _req
+            detect = getattr(prime_model, "_detect_engine_kind", None)
+            kind = detect() if callable(detect) else "vllm"
+            if kind == "gaia":
+                resp = _req.post(f"{endpoint}/adapter/load", json={
+                    "name": adapter_name,
+                    "path": adapter_path,
+                }, timeout=120)
+                body = {}
+                try:
+                    body = resp.json() if resp.content else {}
+                except ValueError:
+                    pass
+                if resp.status_code == 200 and body.get("ok"):
+                    loaded = getattr(prime_model, "_loaded_adapters_remote", None)
+                    if isinstance(loaded, set):
+                        loaded.add(adapter_name)
+                    logger.info("Registered adapter '%s' with the GAIA engine from %s",
+                                adapter_name, adapter_path)
+                    return True
+                logger.warning(
+                    "Failed to register adapter '%s': HTTP %s — %s",
+                    adapter_name, resp.status_code, resp.text[:200],
+                )
+                return False
             url = f"{endpoint}/v1/load_lora_adapter"
             resp = _req.post(url, json={
                 "lora_name": adapter_name,
