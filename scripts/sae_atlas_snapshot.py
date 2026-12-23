@@ -178,7 +178,7 @@ def load_model(model_path: str):
 def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baseline", model_override: str = "",
               corpus_path: str = "", layers_override: str = "", sparsity: float = 0.01,
               top_k: int = 0, max_tokens: int = 0, layer_group: int = 0, epochs: int = 0,
-              outlier_ratio: float = 0.0):
+              outlier_ratio: float = 0.0, lr: float = 1e-3, keep_activations: bool = False):
     """Run the full SAE atlas pipeline.
 
     corpus_path: optional path to a stratified corpus JSON (list of {text, stratum});
@@ -285,7 +285,7 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
             layers=group,
             num_features=num_features,
             sparsity_weight=sparsity,
-            lr=1e-3,
+            lr=lr,
             epochs=epochs or config["epochs"],
             batch_size=256,
             top_k=top_k or None,
@@ -295,8 +295,9 @@ def run_atlas(tier: str, output_base: str = "/shared/atlas", tag: str = "baselin
         trainer.save_atlas(str(output_dir))     # as it goes: a stalled run keeps the layers it has
 
     if spill is not None:
-        import shutil
-        shutil.rmtree(spill, ignore_errors=True)
+        if not keep_activations:
+            import shutil
+            shutil.rmtree(spill, ignore_errors=True)
         logger.info("Reloading the model for the per-stratum analysis...")
         trainer.model, _, _ = load_model(model_path)
 
@@ -576,6 +577,10 @@ def main():
     parser.add_argument("--epochs", type=int, default=0, help="SAE epochs (default: the tier's)")
     parser.add_argument("--outlier-ratio", type=float, default=0.0,
                         help="Leave out tokens above this multiple of the layer's median norm (massive activations)")
+    parser.add_argument("--lr", type=float, default=1e-3,
+                        help="SAE learning rate (hglq: 3e-4 beat 1e-3 by ~8 points of fve on Prime's deep layers)")
+    parser.add_argument("--keep-activations", action="store_true",
+                        help="Keep the recorded activations (_activations/) for another build")
     parser.add_argument("--fidelity", default="", help="Atlas dir to check against fresh text instead of building one")
     parser.add_argument("--text", default="", help="--fidelity: JSONL of real generations ({text}), kept local")
     parser.add_argument("--label", default="", help="--fidelity: names the result file fidelity_<label>.json")
@@ -591,7 +596,8 @@ def main():
         run_atlas(args.tier, output_base=args.output, tag=args.tag, model_override=args.model,
                   corpus_path=args.corpus, layers_override=args.layers, sparsity=args.sparsity,
                   top_k=args.topk, max_tokens=args.max_tokens, layer_group=args.layer_group,
-                  epochs=args.epochs, outlier_ratio=args.outlier_ratio)
+                  epochs=args.epochs, outlier_ratio=args.outlier_ratio, lr=args.lr,
+                  keep_activations=args.keep_activations)
 
 
 if __name__ == "__main__":
