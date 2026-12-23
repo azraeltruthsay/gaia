@@ -3877,6 +3877,10 @@ class AgentCore:
         model-free check otherwise, so the caller does any classification."""
         who = speaker(source, session_id, metadata)
         fact = told_fact(user_input, soft_intent)
+        if fact and not (metadata or {}).get("addressed_to_gaia", True):
+            # 496d: "remember that ..." said between two people isn't hers to
+            # keep: no knowledge(add) on a turn not addressed to her.
+            fact = None
         if fact and not who.get("operator"):
             from gaia_core.cognition.told_facts import needs_operator
             _why = needs_operator(fact)
@@ -6236,7 +6240,8 @@ Start your response with the first line of the file."""
                                user_input, forced=forced_tool is not None)
             # ...and no action at all on a message that wasn't to her.
             _why = _why or refuse_on_ambient(primary_tool.tool_name, primary_tool.params or {},
-                                             (metadata or {}).get("addressed_to_gaia", True))
+                                             (metadata or {}).get("addressed_to_gaia", True),
+                                             user_input or "")
             if _why:
                 logger.info("Tool routing: dropped %s(%s): %s", primary_tool.tool_name,
                             (primary_tool.params or {}).get("action", ""), _why)

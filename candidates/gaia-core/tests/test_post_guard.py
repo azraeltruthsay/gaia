@@ -74,4 +74,7 @@ def test_reads_may_still_run_on_an_ambient_turn():
              if is_read_only(t, p)]
     assert reads, "expected at least one read-only action in the catalog"
     for tool, params in reads:
-        assert refuse_on_ambient(tool, params, addressed=False) == ""
+        # n89x: only when the message asks for something.
+        assert refuse_on_ambient(tool, params, False, "Pat: what's save scumming?") == ""
+        assert refuse_on_ambient(tool, params, False, "Pat: save scumming for victory!")
+        assert refuse_on_ambient(tool, params, addressed=False)

@@ -35,17 +35,47 @@ def asks_to_post(text: str) -> bool:
     return False
 
 
-def refuse_on_ambient(tool: str, params: dict, addressed: bool) -> str:
+# A message that asks for something: a question, or a request to look
+# something up. "Or reading every page, but deciding when you want to
+# intervene" asks for nothing (n89x, 2026-12-11).
+_SPEAKER_RE = re.compile(r"^([^:\n]{1,64}):\s")
+_ASK_START_RE = re.compile(
+    r"^\W*(?:(?:hey|ok|okay|so|um|well|also|and|but|gaia)\b[,\s]*)*"
+    r"(?:can|could|would|will|does|do|did|is|are|was|were|has|have|what|what's|whats|who|who's|whom|whose|"
+    r"where|where's|when|which|why|how|anyone|anybody|someone|somebody|search|look\s+up|find|check|"
+    r"google|pull\s+up|show\s+me|tell\s+me|remind\s+me)\b", re.IGNORECASE)
+
+
+def chat_asks(text: str) -> bool:
+    """The message itself asks for something: a question, or a request to
+    look something up. A remark in a conversation doesn't."""
+    body = _SPEAKER_RE.sub("", text or "", count=1).strip()
+    if not body:
+        return False
+    try:
+        from gaia_core.cognition.ambient_interject import not_for_her
+        if not_for_her(text):
+            return False
+    except Exception:
+        pass
+    return "?" in body or bool(_ASK_START_RE.match(body))
+
+
+def refuse_on_ambient(tool: str, params: dict, addressed: bool, user_input: str = "") -> str:
     """On a turn not addressed to her (she decided to chime in on a chat she
     overheard), she talks; she doesn't act. 2026-12-11: "To GAIA?" re-posted
     someone's message, and "Save scumming for victory!" became a file write
-    of victory.txt (the approval gate stopped it). Read-only picks may run."""
+    of victory.txt (the approval gate stopped it). A read-only pick (T1,
+    not a write) may run only when the message itself asks for something;
+    nothing above the read tier runs at all (496d, n89x)."""
     if addressed:
         return ""
     from gaia_core.cognition.tool_selector import is_read_only
-    if is_read_only(tool, params or {}):
-        return ""
-    return "an action on a message that wasn't addressed to her"
+    if not is_read_only(tool, params or {}):
+        return "an action on a message that wasn't addressed to her"
+    if not chat_asks(user_input):
+        return "a lookup nobody asked for, on a message that wasn't addressed to her"
+    return ""
 
 
 def refuse_post(tool: str, params: dict, session_id: str, user_input: str, forced: bool = False) -> str:

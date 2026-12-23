@@ -326,6 +326,30 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
     """Generator; returns a Routed."""
     routed = Routed(packet=packet)
     routed.lookup_recalled = earlier_lookup(agent, packet, user_input, session_id)
+    # 496d/n89x: a turn not addressed to her (she chose to chime in on a chat
+    # she overheard). No keyword fires a lookup ("search for it", a campaign
+    # name); a lookup runs only when the message asks for one, and then only
+    # a read-only pick gets past refuse_on_ambient in the routing loop.
+    if not (metadata or {}).get("addressed_to_gaia", True):
+        if routed.lookup_recalled:
+            return routed
+        from gaia_core.cognition.post_guard import chat_asks
+        if not chat_asks(user_input):
+            logger.info("Tool routing skipped: ambient turn, nothing asked for")
+            return routed
+        if skip_reason(routed, user_input, False, asks_sp):
+            return routed
+        if in_project_channel(session_id):
+            return routed
+        decide = False
+        if not agent._should_use_tool_routing(plan, user_input):
+            decide = bool(agent._decide_every_turn(
+                plan, user_input, intent_reading.minds if intent_reading is not None else None))
+            if not decide:
+                return routed
+        routed.packet, routed.ended = yield from route_loop(
+            agent, plan, packet, user_input, session_id, source, metadata, None, decide, False)
+        return routed
     tr = packet.tool_routing
     if (asks_for_web(user_input) and not routed.lookup_recalled
             and not (tr and tr.execution_status == ToolExecutionStatus.EXECUTED)):

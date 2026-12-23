@@ -2075,7 +2075,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     _pe_params = dict(pe.tool_params or {}, action=pe.tool_action
                                                       or (pe.tool_params or {}).get("action", ""))
                                     _no_post = (_refuse_post(pe.tool_name, _pe_params, session_id, user_input or "")
-                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed))
+                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed, user_input or ""))
                                     if _no_post:
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
                                         continue
