@@ -15,6 +15,27 @@ from gaia_common.utils.totp import load_totp_verifier
 
 logger = get_logger(__name__)
 
+# Limits on approvals. Pure safety: none of them stops a right code from the
+# right person in time.
+MAX_TTL_S = 900.0                       # a pending action waits 15 minutes at most
+LONG_WAIT_S = {"adapter_activate": 86400.0}   # proposed from sleep, approved when he's back
+MAX_PENDING = 200                       # live pending actions at once
+MAX_FAILS_PER_ACTION = 5                # wrong codes before an action is dropped
+GLOBAL_FAIL_BUDGET = 10                 # wrong codes, any action, within the window...
+GLOBAL_FAIL_WINDOW_S = 600.0
+LOCKOUT_S = 900.0                       # ...lock every approval this long
+
+
+class ApprovalRefused(PermissionError):
+    """Not something that can be approved for who asked; no code is asked for."""
+    authority = True
+
+
+def _who(speaker: Any) -> str:
+    if isinstance(speaker, dict):
+        return str(speaker.get("who") or speaker.get("id") or "someone")
+    return "unknown (no speaker sent)"
+
 
 class ApprovalStore:
     """
@@ -49,6 +70,10 @@ class ApprovalStore:
         self._store: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._ttl = ttl_seconds
+        self._fails_recent: List[float] = []
+        self._fails_total = 0
+        self._dropped_for_fails = 0
+        self._locked_until = 0.0
         self._totp_verifier = load_totp_verifier(
             "/run/secrets/gaia_mcp_totp_secret",
             env_var="GAIA_MCP_TOTP_SECRET_FILE",
@@ -223,25 +248,55 @@ class ApprovalStore:
     ) -> Tuple[str, float, float]:
         """
         Create a pending action awaiting approval.
+
+        The requester is the call's `_speaker` (kept in params: the approved
+        call runs with it). A request from a person other than Azrael can't be
+        approved by his code; under MCP_SPEAKER_MODE=enforce it isn't parked.
         """
         # ── 🛡️ BLAST SHIELD CHECK ──
         self.validate_against_blast_shield(method, params)
 
+        from gaia_common.utils.domain_tools import speaker_kind
+        from gaia_common.utils.flag_defaults import mcp_speaker_mode
+        requester = params.get("_speaker") if isinstance(params, dict) else None
+        if speaker_kind(requester) == "person":
+            if mcp_speaker_mode() == "enforce":
+                raise ApprovalRefused(
+                    f"'{method}' needs Azrael's own approval, and this request came from "
+                    f"{_who(requester)}; it can't be approved for them.")
+            logger.warning("harden-log: would refuse to park '%s' requested by %s (not the operator)",
+                           method, _who(requester))
+
+        if ttl_seconds is not None:
+            try:
+                ttl_req = float(ttl_seconds)
+            except (TypeError, ValueError):
+                raise ValueError("ttl_seconds must be a number of seconds")
+            if ttl_req <= 0:
+                raise ValueError("ttl_seconds must be greater than 0")
+        else:
+            ttl_req = None
+
         with self._lock:
-            action_id = str(uuid.uuid4())
             now = time.time()
-            # a request may carry its own expiry (an adapter activation waits
-            # for Azrael for up to a day); 15 minutes otherwise
-            ttl = min(float(ttl_seconds), 86400.0) if ttl_seconds else self._ttl
+            self._prune(now)
+            if len(self._store) >= MAX_PENDING:
+                raise ValueError(f"too many actions are waiting for approval ({MAX_PENDING}); "
+                                 f"approve or cancel some first")
+            action_id = str(uuid.uuid4())
+            cap = LONG_WAIT_S.get(method, MAX_TTL_S)
+            ttl = min(ttl_req, cap) if ttl_req else min(float(self._ttl), cap)
             expiry = now + ttl
 
             # Generate proposal if not provided
             if proposal is None:
                 try:
                     import json
-                    proposal = json.dumps(params or {}, indent=2, ensure_ascii=False)
+                    shown = {k: v for k, v in (params or {}).items() if not str(k).startswith("_")}
+                    proposal = json.dumps(shown, indent=2, ensure_ascii=False)
                 except Exception:
                     proposal = str(params)
+            proposal = f"Requested by: {_who(requester)}\n{proposal}"
 
             self._store[action_id] = {
                 "method": method,
@@ -249,7 +304,9 @@ class ApprovalStore:
                 "created_at": now,
                 "expiry": expiry,
                 "proposal": proposal,
-                "allow_pending": allow_pending
+                "allow_pending": allow_pending,
+                "requester": requester if isinstance(requester, dict) else None,
+                "fails": 0,
             }
 
             logger.info(
@@ -258,6 +315,38 @@ class ApprovalStore:
             )
 
             return action_id, now, expiry
+
+    def _prune(self, now: float) -> int:
+        """Drop expired actions. Caller holds the lock."""
+        expired = [aid for aid, item in self._store.items() if now > item["expiry"]]
+        for aid in expired:
+            del self._store[aid]
+        return len(expired)
+
+    def _note_failure(self, now: float) -> None:
+        """A wrong code. Caller holds the lock."""
+        self._fails_total += 1
+        self._fails_recent = [t for t in self._fails_recent if now - t < GLOBAL_FAIL_WINDOW_S] + [now]
+        if len(self._fails_recent) >= GLOBAL_FAIL_BUDGET:
+            self._locked_until = now + LOCKOUT_S
+            self._fails_recent = []
+            logger.critical("Approvals locked for %d min after %d wrong authenticator codes in %d min",
+                            int(LOCKOUT_S // 60), GLOBAL_FAIL_BUDGET, int(GLOBAL_FAIL_WINDOW_S // 60))
+
+    def stats(self) -> Dict[str, Any]:
+        """For /health: the doctor alarms while approvals are locked."""
+        with self._lock:
+            now = time.time()
+            self._prune(now)
+            return {
+                "pending": len(self._store),
+                "failed_codes_total": self._fails_total,
+                "failed_codes_recent": len([t for t in self._fails_recent if now - t < GLOBAL_FAIL_WINDOW_S]),
+                "dropped_after_failed_codes": self._dropped_for_fails,
+                "locked": now < self._locked_until,
+                "locked_until": (datetime.utcfromtimestamp(self._locked_until).isoformat()
+                                 if now < self._locked_until else None),
+            }
 
     def list_pending(self) -> List[Dict[str, Any]]:
         """
@@ -291,33 +380,60 @@ class ApprovalStore:
 
             return result
 
-    def approve(self, action_id: str, totp_code: str) -> Dict[str, Any]:
+    def approve(self, action_id: str, totp_code: str, speaker: Any = None) -> Dict[str, Any]:
         """
         Approve a pending action.
 
         Args:
             action_id: The action ID to approve
             totp_code: The human's current 6-digit authenticator code
+            speaker: who sent the code (gaia-core's speaker for that turn);
+                under MCP_SPEAKER_MODE=enforce it must be Azrael
 
         Returns:
             The approved action details
 
         Raises:
             KeyError: If action not found or expired
-            ValueError: If no TOTP secret is enrolled, or the code is invalid
+            ValueError: If no TOTP secret is enrolled, the code is invalid, the
+                action was dropped after too many wrong codes, or approvals
+                are locked
+            ApprovalRefused: the code didn't come from Azrael (enforce mode)
         """
+        from gaia_common.utils.domain_tools import speaker_kind
+        from gaia_common.utils.flag_defaults import mcp_speaker_mode
         with self._lock:
+            now = time.time()
+            self._prune(now)
+            if now < self._locked_until:
+                mins = max(1, int((self._locked_until - now) // 60) + 1)
+                raise ValueError(f"approvals are locked for about {mins} min after repeated wrong codes")
+
             item = self._store.get(action_id)
             if not item:
                 raise KeyError("action_id not found or expired")
 
-            if time.time() > item["expiry"]:
-                del self._store[action_id]
-                raise KeyError("action expired")
+            if speaker_kind(speaker) != "operator":
+                if mcp_speaker_mode() == "enforce":
+                    raise ApprovalRefused(
+                        f"Only Azrael can approve this; the code came from {_who(speaker)}.")
+                logger.warning("harden-log: would refuse approval of %s ('%s', requested by %s) "
+                               "sent by %s (not the operator)", action_id, item["method"],
+                               _who(item.get("requester")), _who(speaker))
 
             # Fail closed: no enrolled secret means nothing can be approved,
             # not that approval is skipped.
             if not self._totp_verifier or not self._totp_verifier.verify(totp_code):
+                self._note_failure(now)
+                item["fails"] = item.get("fails", 0) + 1
+                if item["fails"] >= MAX_FAILS_PER_ACTION:
+                    del self._store[action_id]
+                    self._dropped_for_fails += 1
+                    logger.warning("Dropped pending action %s after %d wrong codes", action_id,
+                                   MAX_FAILS_PER_ACTION)
+                    raise ValueError(f"invalid or expired authenticator code; after "
+                                     f"{MAX_FAILS_PER_ACTION} wrong codes the action was dropped, "
+                                     f"ask for it again")
                 raise ValueError("invalid or expired authenticator code")
 
             # Remove from pending
@@ -356,13 +472,7 @@ class ApprovalStore:
             Number of expired actions removed
         """
         with self._lock:
-            now = time.time()
-            expired = [
-                aid for aid, item in self._store.items()
-                if now > item["expiry"]
-            ]
-            for aid in expired:
-                del self._store[aid]
-            if expired:
-                logger.info(f"Cleaned up {len(expired)} expired actions")
-            return len(expired)
+            n = self._prune(time.time())
+            if n:
+                logger.info(f"Cleaned up {n} expired actions")
+            return n

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from gaia_common.config import Config
 from gaia_common.utils.gaia_rescue_helper import GAIARescueHelper
-from .approval import ApprovalStore
+from .approval import ApprovalStore, ApprovalRefused
 from .notebooklm_tools import _close_client as _close_notebooklm_client
 from .tools import execute_limb, preflight, TOOLS, SENSITIVE_TOOLS
 from gaia_common.utils.domain_tools import DOMAIN_TOOLS
@@ -89,7 +89,8 @@ authority_pin.apply()
 @app.get("/health")
 async def health_check():
     """Health check endpoint for container orchestration."""
-    return {"status": "healthy", "service": "gaia-mcp", "authority": authority_pin.state()}
+    return {"status": "healthy", "service": "gaia-mcp", "authority": authority_pin.state(),
+            "approvals": approval_store.stats()}
 
 
 def create_app() -> FastAPI:
@@ -229,9 +230,16 @@ async def request_approval_endpoint(request: Request):
         _adopting = method == "authority_adopt" or (
             method == "manage" and isinstance(params, dict) and params.get("action") == "adopt_authority")
         proposal = authority_pin.changes_text() if _adopting else None
-        action_id, created_at, expiry = approval_store.create_pending(
-            method, params, proposal=proposal, allow_pending=allow_pending, ttl_seconds=body.get("ttl_seconds")
-        )
+        try:
+            action_id, created_at, expiry = approval_store.create_pending(
+                method, params, proposal=proposal, allow_pending=allow_pending,
+                ttl_seconds=body.get("ttl_seconds")
+            )
+        except ApprovalRefused as e:
+            logger.info("Approval not parked for '%s': %s", method, e)
+            return JSONResponse(content={"ok": False, "authority": True, "error": str(e)}, status_code=403)
+        except ValueError as e:
+            return JSONResponse(content={"ok": False, "error": str(e)}, status_code=400)
 
         # 2. Log for the user
         logger.warning(f"🚨 APPROVAL REQUIRED: '{method}' (ID: {action_id})")
@@ -275,7 +283,9 @@ async def approve_action_endpoint(request: Request):
         # agent_core.py was calling into a server endpoint that was
         # ALSO broken).
         try:
-            pending = approval_store.approve(action_id, approval_response)
+            pending = approval_store.approve(action_id, approval_response, speaker=body.get("speaker"))
+        except ApprovalRefused as e:
+            return JSONResponse(content={"ok": False, "authority": True, "error": str(e)}, status_code=403)
         except (KeyError, ValueError) as e:
             return JSONResponse(content={"ok": False, "error": f"Invalid action_id or incorrect authenticator code: {e}"}, status_code=403)
 

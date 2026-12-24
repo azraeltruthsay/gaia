@@ -2695,10 +2695,12 @@ def _check_authority_pin():
     global _authority_pin
     try:
         resp = urlopen(MCP_HEALTH_URL, timeout=5)
-        pin = json.loads(resp.read().decode("utf-8")).get("authority") or {}
+        health = json.loads(resp.read().decode("utf-8"))
+        pin = health.get("authority") or {}
     except Exception:
         return   # gaia-mcp's own health check covers it being down
     _authority_pin = pin
+    _check_approvals(health.get("approvals") or {})
     status = pin.get("status")
     why = None
     if status == "differs":
@@ -2715,6 +2717,24 @@ def _check_authority_pin():
         raise_alarm("authority_pin", why)
     elif not why:
         _alarmed_services.discard("authority_pin")
+
+
+_approvals: dict = {}
+
+
+def _check_approvals(stats: dict):
+    """gaia-mcp locks approvals after repeated wrong authenticator codes;
+    say so while it lasts, with the counts."""
+    global _approvals
+    _approvals = dict(stats)
+    if stats.get("locked"):
+        if "approval_lockout" not in _alarmed_services:
+            raise_alarm("approval_lockout",
+                        f"gaia-mcp locked approvals until {stats.get('locked_until')} UTC after "
+                        f"repeated wrong authenticator codes ({stats.get('failed_codes_total')} wrong "
+                        f"in all, {stats.get('dropped_after_failed_codes')} action(s) dropped)")
+    else:
+        _alarmed_services.discard("approval_lockout")
 
 
 # ── Neural Handoff (gqqd) ────────────────────────────────────────────────
@@ -4425,6 +4445,7 @@ def _build_status() -> dict:
         "cfr_library": {k: _cfr_library[k] for k in ("running", "last")},
         "blueprint_gate": {"last": _gate_state["last"], "deploys_held": sorted(_gate_waiting)},
         "cognitive_index": dict(_cil_index),
+        "approvals": dict(_approvals),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},
         "active_alarms": list(_alarmed_services),

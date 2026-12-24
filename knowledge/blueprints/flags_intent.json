@@ -1172,6 +1172,20 @@
     "judge"
    ]
   },
+  "MCP_SPEAKER_MODE": {
+   "does": "log|enforce (default log): refuse T2 tool calls with no speaker, T3 requests from non-operators, and approval codes not sent by Azrael; log mode only logs (harden-log:).",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "authority",
+    "approval"
+   ]
+  },
   "OBSERVER_FORCE_LLM": {
    "does": "The Observer always uses its LLM.",
    "kind": "tuning",

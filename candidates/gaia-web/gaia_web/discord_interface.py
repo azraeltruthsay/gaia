@@ -386,7 +386,9 @@ class DiscordInterface:
                     content = with_link_notes(content)
 
                 if content:
-                    logger.info(f"Discord processing message from {message.author.display_name}: {content[:50]}")
+                    from gaia_common.utils.approval_code import redact_approval_code
+                    _shown = "[approval reply]" if _answers_approval else redact_approval_code(content)[:50]
+                    logger.info(f"Discord processing message from {message.author.display_name}: {_shown}")
                     self._note_activity(str(message.channel.id), +1)
                     try:
                         await self._handle_message(

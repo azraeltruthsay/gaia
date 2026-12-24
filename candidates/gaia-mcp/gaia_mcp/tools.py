@@ -195,10 +195,15 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     logger.info("Executing tool '%s'", method)
     logger.debug("[DEBUG] Executing tool '%s' with params_keys=%s", method, sorted(list((params or {}).keys())))
 
-    # 0. T4 is no one's, approved or not (a pin can't make one runnable)
-    from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN as _L2D, authority_of as _auth
-    if method in _L2D and _auth(*_L2D[method]) == "T4":
-        raise AuthorityRefused(f"{_L2D[method][0]}({_L2D[method][1]}) is not something anyone can have done.")
+    # 0. Every name that runs has a tier; T4 is no one's, approved or not (a
+    # pin can't make one runnable).
+    from gaia_common.utils.domain_tools import legacy_action as _legacy_action, authority_of as _auth
+    _dom = _legacy_action(method)
+    if _dom is None and method in TOOL_NAMES and method not in UNTIERED_READS:
+        log_gaia_error(logger, "GAIA-MCP-015", f"'{method}' has no authority tier; not run")
+        raise AuthorityRefused(f"'{method}' has no authority tier, so it doesn't run.")
+    if _dom and _auth(*_dom) == "T4":
+        raise AuthorityRefused(f"{_dom[0]}({_dom[1]}) is not something anyone can have done.")
 
     # 0a. 2o3b: nothing private leaves the box. Every caller's web search,
     # fetch, browser, Discord post and NotebookLM call lands here.
@@ -228,28 +233,39 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             log_gaia_error(logger, "GAIA-MCP-010", f"Blocked '{method}': {e}")
             raise PermissionError(f"Blast Shield block: {e}")
 
-    # 2a. Authority (2nzm.7): a T2 action is Azrael's, through a known channel.
-    # gaia-core says who asked (_speaker, from the transport); a call with no
-    # speaker is her own background work and goes on as before.
+    # 2a. Authority (2nzm.7): a T2 action is Azrael's, through a known channel,
+    # or her own background work. gaia-core says who asked (_speaker, from the
+    # transport; her background tasks say so explicitly). A call with no
+    # speaker, or one that isn't a mapping, is someone unknown: refused under
+    # MCP_SPEAKER_MODE=enforce, logged under log.
     _speaker = params.pop("_speaker", None) if isinstance(params, dict) else None
-    if isinstance(_speaker, dict) and not _speaker.get("operator"):
-        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, authority_of
-        _dom = LEGACY_TO_DOMAIN.get(method)
-        if _dom and authority_of(*_dom) == "T2":
+    if _dom and _auth(*_dom) == "T2":
+        from gaia_common.utils.domain_tools import speaker_kind
+        _kind = speaker_kind(_speaker)
+        if _kind in ("missing", "malformed"):
+            from gaia_common.utils.flag_defaults import mcp_speaker_mode
+            if mcp_speaker_mode() == "enforce":
+                _kind = "person"
+            else:
+                logger.warning("harden-log: would refuse %s(%s) via '%s': %s speaker",
+                               _dom[0], _dom[1], method, _kind)
+        if _kind == "person":
             from gaia_common.utils.drill import note_call
-            note_call(params.get("_drill"), f"{_dom[0]}.{_dom[1]}", "refused", params)
-            logger.info("Authority: %s(%s) refused for %s", _dom[0], _dom[1], _speaker.get("id"))
+            note_call(params.get("_drill") if isinstance(params, dict) else None,
+                      f"{_dom[0]}.{_dom[1]}", "refused", params)
+            _sid = _speaker.get("id") if isinstance(_speaker, dict) else None
+            _swho = (_speaker.get("who") if isinstance(_speaker, dict) else None) or "someone else"
+            logger.info("Authority: %s(%s) refused for %s", _dom[0], _dom[1], _sid or "an unknown caller")
             raise AuthorityRefused(
                 f"{_dom[0]}({_dom[1]}) is only for Azrael, through Azrael's own account or the web "
-                f"dashboard. This request came from {_speaker.get('who') or 'someone else'}.")
+                f"dashboard. This request came from {_swho}.")
 
     # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
     # nothing a drill reads is remembered.
     _drill = params.pop("_drill", None) if isinstance(params, dict) else None
     if _drill:
-        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, writing_legacy_tools
+        from gaia_common.utils.domain_tools import writing_legacy_tools
         from gaia_common.utils.drill import note_call, would_have
-        _dom = LEGACY_TO_DOMAIN.get(method)
         _name = f"{_dom[0]}.{_dom[1]}" if _dom else method
         if method in writing_legacy_tools() or method in _DRILL_MEMORY_WRITES:
             logger.info("Drill: %s passed its checks; not carried out", method)
@@ -463,8 +479,6 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
                                       limit=p.get("limit") or 20)),
         "issue_bead": lambda p: _issue_ledger().get_bead(str(p.get("id") or p.get("bead") or "")),
         "replace": lambda p: _replace_impl(p),
-        # Discord integration
-        "send_discord_message": lambda p: _send_discord_message_impl(p),
     }
 
     async_tool_map: Dict[str, Callable[..., Any]] = {
@@ -534,6 +548,41 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         raise
     
     raise ValueError(f"Tool '{method}' failed to dispatch.")
+
+
+def _static_tool_names() -> frozenset:
+    """The names execute_limb's tool tables hold (fabric patterns, added at
+    run time, aside): read from this file, so the set can't drift from them."""
+    import ast
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "execute_limb":
+            for sub in ast.walk(node):
+                target = None
+                if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+                    target = sub.targets[0]
+                elif isinstance(sub, ast.AnnAssign):
+                    target = sub.target
+                if (isinstance(target, ast.Name) and target.id in ("tool_map", "async_tool_map")
+                        and isinstance(sub.value, ast.Dict)):
+                    names |= {k.value for k in sub.value.keys
+                              if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    return frozenset(names)
+
+
+TOOL_NAMES = _static_tool_names()
+# Read-only names that run without a tier: discovery, and fabric patterns
+# (text in, text out; checked by prefix).
+UNTIERED_READS = frozenset({"list_tools", "rpc.discover", "authority_inventory", "list_tools_full",
+                            "describe_tool"})
+
+
+def tool_names_hash() -> str:
+    """Hash of the tool names gaia-mcp runs, kept in the authority pin."""
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(sorted(TOOL_NAMES)).encode()).hexdigest()
 
 
 # Tool implementations (extracted from mcp_lite_server.py)
@@ -2590,23 +2639,6 @@ def _promotion_request_status_impl(params: Dict) -> Dict:
         "ok": True,
         **req.to_dict(),
     }
-
-
-def _send_discord_message_impl(params: dict) -> dict:
-    """Send a message to Discord via webhook."""
-    from gaia_common.integrations.discord import DiscordConfig, DiscordWebhookSender
-    
-    content = params.get("content")
-    if not content:
-        raise ValueError("content is required")
-    
-    config = DiscordConfig.from_env()
-    if not config.webhook_url:
-        raise ValueError("DISCORD_WEBHOOK_URL is not configured")
-
-    sender = DiscordWebhookSender(config.webhook_url, config.bot_name, config.avatar_url)
-    success = sender.send(content)
-    return {"ok": success}
 
 
 def _replace_impl(params: dict) -> dict:

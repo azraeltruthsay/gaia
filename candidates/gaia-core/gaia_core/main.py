@@ -1624,7 +1624,8 @@ async def process_packet(packet_data: Dict[str, Any]):
             # the inbound content.attachments.
             _inbound_attachments = list(getattr(getattr(packet, 'content', None), 'attachments', None) or [])
 
-            logger.info(f"Processing packet {packet.header.packet_id}: '{user_input[:50]}...' from {source}")
+            from gaia_common.utils.approval_code import redact_approval_code as _redact_code
+            logger.info(f"Processing packet {packet.header.packet_id}: '{_redact_code(user_input)[:50]}...' from {source}")
 
             # Log to event buffer for episodic memory
             try:
@@ -1640,7 +1641,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                 set_speaker(session_id, _spk_of(source, session_id, metadata))
                 if not is_drill_session(session_id):
                     log_event("conversation",
-                              f"Message from {source}: \"{user_input[:80]}\"",
+                              f"Message from {source}: \"{_redact_code(user_input)[:80]}\"",
                               source="cognitive_pipeline")
             except Exception:
                 pass

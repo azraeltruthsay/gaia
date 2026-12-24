@@ -23,7 +23,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 import pyotp
 
@@ -43,8 +43,8 @@ class TotpVerifier:
     def __init__(self, secret: str, reuse_window_s: int = 90):
         self._totp = pyotp.TOTP(secret)
         self._reuse_window_s = reuse_window_s
-        self._last_code: Optional[str] = None
-        self._last_code_at: float = 0.0
+        # every code accepted within the reuse window, not only the last one
+        self._used: Dict[str, float] = {}
         self._lock = threading.Lock()
 
     def verify(self, code: str) -> bool:
@@ -53,7 +53,8 @@ class TotpVerifier:
             return False
         with self._lock:
             now = time.time()
-            if code == self._last_code and (now - self._last_code_at) < self._reuse_window_s:
+            self._used = {c: t for c, t in self._used.items() if now - t < self._reuse_window_s}
+            if code in self._used:
                 logger.warning(
                     "TOTP code reuse rejected (replay within %ds window)",
                     self._reuse_window_s,
@@ -61,8 +62,7 @@ class TotpVerifier:
                 return False
             if not self._totp.verify(code, valid_window=1):
                 return False
-            self._last_code = code
-            self._last_code_at = now
+            self._used[code] = now
             return True
 
 

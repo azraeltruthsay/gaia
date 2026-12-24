@@ -197,6 +197,8 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         from gaia_core.cognition import approval_reply
         reply = approval_reply.handle(sm, session_id, user_input)
         if reply:
+            # the code itself isn't kept in her history (later prompts, fallbacks)
+            t.user_input = approval_reply.history_text(user_input)
             yield from t.answer(reply)
             return Pre(True, t.persisted, reading)
     except Exception:

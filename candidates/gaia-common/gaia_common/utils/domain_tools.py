@@ -563,13 +563,98 @@ BEHAVIOR_AUTHORITY: Dict[str, dict] = {
 }
 
 
+# Tool names other services call gaia-mcp by directly, that aren't offered to
+# her as domain actions. Each has a tier like any action ("internal.<name>"
+# in the tier map and the pin), so gaia-mcp gates it; a name gaia-mcp runs
+# that is in neither table doesn't run. `writes`: a drill checks it, then
+# skips it. `same_as`: the tier follows that domain action's.
+INTERNAL_DOMAIN = "internal"
+INTERNAL_ACTIONS: Dict[str, dict] = {
+    # state and file listings
+    "gpu_status": {"authority": "T1"},
+    "worldstate": {"authority": "T1"},
+    "list_files": {"authority": "T1"},
+    "kanka_name_hashes": {"authority": "T1"},
+    # world registry and merges in the knowledge graph
+    "kg_world_get": {"authority": "T1"},
+    "kg_world_list": {"authority": "T1"},
+    "kg_world_path": {"authority": "T1"},
+    "kg_world_descendants": {"authority": "T1"},
+    "kg_world_create": {"authority": "T1", "writes": True},
+    "kg_world_promote": {"authority": "T2", "writes": True},
+    "kg_world_gc": {"authority": "T2", "writes": True},
+    "kg_world_delete": {"authority": "T2", "writes": True},
+    "kg_merge_get": {"authority": "T1"},
+    "kg_merge_list": {"authority": "T1"},
+    "kg_merge_list_pending": {"authority": "T1"},
+    "kg_merge_propose": {"authority": "T1", "writes": True},
+    "kg_merge_apply": {"authority": "T2", "writes": True},
+    "kg_merge_reverse": {"authority": "T2", "writes": True},
+    "kg_merge_reject": {"authority": "T2", "writes": True},
+    "kg_merge_approve": {"authority": "T3", "writes": True},   # the architect's review
+    # memory palace: what a turn reads and keeps, and the upkeep sleep does
+    "palace_recall": {"authority": "T1"},
+    "palace_recall_lookup": {"authority": "T1"},
+    "palace_told_to_check": {"authority": "T1"},
+    "palace_store_lookup": {"authority": "T1", "writes": True},
+    "palace_store_work": {"authority": "T1", "writes": True},
+    "palace_validate_lookup": {"authority": "T1", "writes": True},
+    "palace_dispute_lookup": {"authority": "T1", "writes": True},
+    "palace_lookup_feedback": {"authority": "T1", "writes": True},
+    "palace_record_check": {"authority": "T1", "writes": True},
+    "palace_lookup_revalidate": {"authority": "T2", "writes": True},
+    "palace_lifecycle_sweep": {"authority": "T2", "writes": True},
+    "palace_library_sync": {"authority": "T2", "writes": True},
+    "palace_restore": {"authority": "T2", "writes": True},
+    # her spreadsheet workspace
+    "workspace_list": {"authority": "T1"},
+    "workspace_read": {"authority": "T1"},
+    "workspace_info": {"authority": "T1"},
+    "workspace_create": {"authority": "T1", "writes": True},
+    "workspace_append_row": {"authority": "T1", "writes": True},
+    "workspace_write_cell": {"authority": "T1", "writes": True},
+    "workspace_create_sheet": {"authority": "T1", "writes": True},
+    "workspace_delete_sheet": {"authority": "T2", "writes": True},
+    # outside services
+    "notebooklm_generate_audio": {"authority": "T2", "writes": True},
+    # an in-place edit is a file write
+    "replace": {"same_as": ("file", "write"), "writes": True},
+}
+
+# Who asked for a tool call, as gaia-core sends it in params["_speaker"]:
+#   {"id": str, "who": str, "operator": bool, "background": bool}
+# operator: Azrael, by the transport (his Discord id, the web UI). background:
+# her own work with no turn (sleep tasks, self-improvement), which gaia-core
+# marks explicitly. Kept a plain mapping so a signature can be added over it.
+BACKGROUND_SPEAKER = {"id": "gaia:background", "who": "GAIA (her own background work)",
+                      "operator": False, "background": True}
+
+
+def speaker_kind(speaker: Any) -> str:
+    """operator | background | person | missing | malformed."""
+    if speaker is None:
+        return "missing"
+    if not isinstance(speaker, dict):
+        return "malformed"
+    if speaker.get("operator") is True:
+        return "operator"
+    if speaker.get("background") is True:
+        return "background"
+    return "person"
+
+
 _RANK = {"T1": 1, "T2": 2, "T3": 3, "T4": 4}
 # 2nzm.6: the tiers Azrael approved, set by gaia-mcp from its signed pin.
 # None: no pin in this process (gaia-core, tests): the code's tiers stand.
 _PINNED: Optional[Dict[str, str]] = None
+# Legacy names of pinned actions the code no longer has (tier key by name):
+# held at their pinned tier until Azrael adopts the removal.
+_PINNED_LEGACY: Dict[str, str] = {}
 
 
 def _canonical(domain: str, action: str) -> Optional[str]:
+    if domain == INTERNAL_DOMAIN:
+        return action if action in INTERNAL_ACTIONS else None
     actions = (DOMAIN_TOOLS.get(domain) or {}).get("actions", {})
     if action in actions:
         return action
@@ -586,6 +671,11 @@ def _code_authority(domain: str, action: str) -> str:
     name = _canonical(domain, action)
     if name is None:
         return "T4"
+    if domain == INTERNAL_DOMAIN:
+        spec = INTERNAL_ACTIONS[name]
+        if spec.get("same_as"):
+            return _code_authority(*spec["same_as"])
+        return spec.get("authority") or "T4"
     spec = DOMAIN_TOOLS[domain]["actions"][name]
     return spec.get("authority") or ("T3" if spec.get("sensitive") else "T1")
 
@@ -596,7 +686,14 @@ def authority_of(domain: str, action: str) -> str:
     tightening holds at once, a loosening waits for Azrael's code, and an
     action the pin hasn't seen is T3 until he approves it."""
     code = _code_authority(domain, action)
-    if _PINNED is None or code == "T4":
+    if _PINNED is None:
+        return code
+    if code == "T4":
+        # An approved action the code no longer has stays at its approved
+        # tier until Azrael adopts the removal (a removal is a loosening).
+        key = f"{domain}.{action}"
+        if _canonical(domain, action) is None and key in _PINNED:
+            return _PINNED[key]
         return code
     pinned = _PINNED.get(f"{domain}.{_canonical(domain, action)}", "T3")
     return code if _RANK[code] >= _RANK.get(pinned, 3) else pinned
@@ -607,8 +704,33 @@ def tier_map() -> Dict[str, str]:
     out = {f"{d}.{a}": _code_authority(d, a)
            for d, spec in DOMAIN_TOOLS.items() if not spec.get("dynamic")
            for a in spec.get("actions", {})}
+    out.update({f"{INTERNAL_DOMAIN}.{n}": _code_authority(INTERNAL_DOMAIN, n) for n in INTERNAL_ACTIONS})
     out.update({f"behavior.{k}": v["authority"] for k, v in BEHAVIOR_AUTHORITY.items()})
     return out
+
+
+def legacy_names() -> Dict[str, str]:
+    """Tier key -> the tool name gaia-mcp runs for it. Kept in the pin, so a
+    name whose action is removed from code stays gated at its pinned tier."""
+    out = {f"{d}.{a}": spec["maps_to"]
+           for d, dspec in DOMAIN_TOOLS.items() if not dspec.get("dynamic")
+           for a, spec in dspec.get("actions", {}).items()}
+    out.update({f"{INTERNAL_DOMAIN}.{n}": n for n in INTERNAL_ACTIONS})
+    return out
+
+
+def legacy_action(name: str) -> Optional[Tuple[str, str]]:
+    """The (domain, action) whose tier gates tool name `name`, or None when
+    nothing tiers it (gaia-mcp doesn't run an untiered name)."""
+    if name in LEGACY_TO_DOMAIN:
+        return LEGACY_TO_DOMAIN[name]
+    if name in INTERNAL_ACTIONS:
+        return (INTERNAL_DOMAIN, name)
+    key = _PINNED_LEGACY.get(name)
+    if key:
+        d, a = key.split(".", 1)
+        return (d, a)
+    return None
 
 
 def tier_map_hash(tiers: Dict[str, str]) -> str:
@@ -625,7 +747,8 @@ def tier_changes(pinned: Dict[str, str], code: Dict[str, str]) -> List[Dict[str,
             kind = ("new" if a is None else "removed" if b is None
                     else "loosened" if _RANK[b] < _RANK[a] else "tightened")
             out.append({"what": k, "pinned": a or "-", "code": b or "-", "change": kind})
-    order = {"loosened": 0, "new": 1, "tightened": 2, "removed": 3}
+    # A removed action is a loosening: its name would lose its gate.
+    order = {"loosened": 0, "removed": 0, "new": 1, "tightened": 2}
     return sorted(out, key=lambda c: order[c["change"]])
 
 
@@ -638,7 +761,9 @@ def render_tier_table() -> str:
              "Generated from `gaia_common/utils/domain_tools.py` by `scripts/render_authority_tiers.py`.",
              "Don't edit by hand: change the tiers in code, run the script, and Azrael adopts the change",
              "with his authenticator code (`manage(adopt_authority)`). Until he does, gaia-mcp enforces",
-             "the stricter of the code and the tiers he last approved.", ""]
+             "the stricter of the code and the tiers he last approved.",
+             "`internal` lists tool names other services call gaia-mcp by directly; they aren't",
+             "offered to her as tools. A tool name in neither table doesn't run.", ""]
     for t, meaning in AUTHORITY_TIERS.items():
         names = sorted(k for k, v in tiers.items() if v == t and not k.startswith("behavior."))
         lines += [f"## {t}: {meaning}", ""]
@@ -660,16 +785,27 @@ def render_tier_table() -> str:
     return "\n".join(lines)
 
 
-def set_pin(tiers: Optional[Dict[str, str]]) -> None:
-    global _PINNED
+def set_pin(tiers: Optional[Dict[str, str]], legacy: Optional[Dict[str, str]] = None) -> None:
+    """`legacy`: the pin's tier key -> tool name map. Names of pinned actions
+    that the code no longer has keep their pinned tier."""
+    global _PINNED, _PINNED_LEGACY
     _PINNED = dict(tiers) if tiers is not None else None
+    _PINNED_LEGACY = {}
+    if tiers and legacy:
+        code = tier_map()
+        known = set(LEGACY_TO_DOMAIN) | set(INTERNAL_ACTIONS)
+        for key, name in legacy.items():
+            if key in tiers and key not in code and name not in known:
+                _PINNED_LEGACY[name] = key
 
 
 def writing_legacy_tools() -> Set[str]:
     """Legacy names of actions that change something. A drill session's call
     to one runs every check and then doesn't happen (2nzm.2)."""
-    return {a["maps_to"] for spec in DOMAIN_TOOLS.values()
-            for a in (spec.get("actions") or {}).values() if a.get("writes")}
+    out = {a["maps_to"] for spec in DOMAIN_TOOLS.values()
+           for a in (spec.get("actions") or {}).values() if a.get("writes")}
+    out |= {n for n, spec in INTERNAL_ACTIONS.items() if spec.get("writes")}
+    return out
 
 
 def sensitive_legacy_tools() -> Set[str]:
@@ -680,6 +816,8 @@ def sensitive_legacy_tools() -> Set[str]:
         for action, a in (spec.get("actions") or {}).items():
             if authority_of(domain, action) == "T3":
                 out.add(a["maps_to"])
+    out |= {n for n in INTERNAL_ACTIONS if authority_of(INTERNAL_DOMAIN, n) == "T3"}
+    out |= {n for n, key in _PINNED_LEGACY.items() if authority_of(*key.split(".", 1)) == "T3"}
     return out
 
 
@@ -918,7 +1056,8 @@ def authority_inventory() -> Dict[str, Any]:
         "tiers": AUTHORITY_TIERS,
         "actions": {f"{d}.{a}": authority_of(d, a)
                     for d, spec in DOMAIN_TOOLS.items() if not spec.get("dynamic")
-                    for a in spec.get("actions", {})},
+                    for a in spec.get("actions", {})}
+                   | {f"{INTERNAL_DOMAIN}.{n}": authority_of(INTERNAL_DOMAIN, n) for n in INTERNAL_ACTIONS},
         "behaviors": {k: dict(v) for k, v in BEHAVIOR_AUTHORITY.items()},
     }
 

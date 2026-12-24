@@ -12,12 +12,15 @@ nothing left to check locally), "cancel" drops it, anything else is an
 ordinary message.
 """
 import json
+import logging
 import os
 import re
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger("GAIA.ApprovalReply")
 
 KEY = "pending_mcp_approval"
 TTL_S = 15 * 60  # gaia-mcp's own expiry
@@ -127,6 +130,22 @@ def _show(result) -> str:
     return str(result)[:1800]
 
 
+def _speaker(session_id: str) -> Optional[dict]:
+    """Who sent this session's current message, as gaia-mcp is told."""
+    try:
+        from gaia_core.utils.mcp_client import speaker_of
+        return speaker_of(session_id)
+    except Exception:
+        logger.debug("approval reply: speaker unavailable", exc_info=True)
+        return None
+
+
+def history_text(text: str) -> str:
+    """The message as the history keeps it: an authenticator code is not kept."""
+    from gaia_common.utils.approval_code import redact_approval_code
+    return redact_approval_code(text)
+
+
 def handle(session_manager, session_id: str, text: str, approve=None,
            cancel=None) -> Optional[str]:
     """A reply if `text` answers this session's pending approval, else None."""
@@ -175,8 +194,19 @@ def handle(session_manager, session_id: str, text: str, approve=None,
         mins = max(1, round((time.time() - pending.get("at", time.time())) / 60))
         return (f"I didn't use that code. The one thing waiting for approval is {what}, "
                 f"from {mins} min ago. To approve it, send a fresh code; or say cancel.")
+    # Only Azrael's own code approves: a code typed by anyone else in a shared
+    # channel isn't sent (MCP_SPEAKER_MODE=enforce; logged under log).
+    speaker = _speaker(session_id)
+    if speaker is not None and not speaker.get("operator"):
+        from gaia_common.utils.flag_defaults import mcp_speaker_mode
+        if mcp_speaker_mode() == "enforce":
+            return f"Only Azrael can approve `{label}`, with his own authenticator code."
+        logger.warning("harden-log: would not forward an approval code for %s from %s (not the operator)",
+                       pending.get("action_id"), speaker.get("id"))
     if approve is None:
-        from gaia_core.utils.mcp_client import approve_action_via_mcp as approve
+        import functools
+        from gaia_core.utils.mcp_client import approve_action_via_mcp
+        approve = functools.partial(approve_action_via_mcp, speaker=speaker)
     r = approve(pending["action_id"], said)
     if not r.get("ok"):
         # Wrong or stale code -- leave it parked so they can just retry.

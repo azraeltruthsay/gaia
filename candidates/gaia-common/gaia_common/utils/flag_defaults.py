@@ -98,3 +98,13 @@ def service_auth_dev() -> bool:
     """GAIA_SERVICE_AUTH_DEV=1: a service with no service key lets calls through
     in enforce mode too (throwaway and development runs only)."""
     return truthy(os.getenv("GAIA_SERVICE_AUTH_DEV", "0"))
+
+def mcp_speaker_mode() -> str:
+    """MCP_SPEAKER_MODE=log|enforce (default log): who asked for a call.
+    enforce: gaia-mcp refuses a T2 call that carries no speaker (or one that
+    isn't a mapping), refuses to park a T3 request from someone other than
+    Azrael, and approves a code only when Azrael's turn sent it; gaia-core
+    doesn't forward a code typed by anyone else. log: those go on as before and
+    each is logged at WARNING with the prefix "harden-log:"."""
+    v = os.getenv("MCP_SPEAKER_MODE", "log").strip().lower()
+    return "enforce" if v == "enforce" else "log"
