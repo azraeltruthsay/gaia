@@ -430,7 +430,9 @@ def attach(packet, ctx, user_input: str, k: Kinds, memory_answer: bool, disputed
     if ctx and ctx.has_grounding:
         if not k.pushback:
             disputed = ""
-        if k.pushback or k.followup or memory_answer or k.conv_recall or k.own_history:
+        if (k.pushback or k.followup or memory_answer or k.conv_recall or k.own_history
+                or (k.told_here and any(r.source == "conversation" for r in ctx.results))):
+            # yj81.1: a told-here question whose record was found, too.
             # The semantic probe's per-entity search came first and the prompt
             # builder renders only the first web_grounding; a question-level
             # result beats per-entity results.

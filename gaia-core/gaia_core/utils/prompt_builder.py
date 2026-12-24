@@ -199,6 +199,37 @@ def _recall_full_prompt_reason(packet, tool_name: str, action, output, text: str
     return ""
 
 
+def told_here_found(packet) -> bool:
+    """Whether this turn's search of this conversation's record found what was
+    said here about the question (a told-here question: the record joined the
+    full prompt's grounding)."""
+    for df in getattr(getattr(packet, "content", None), "data_fields", None) or []:
+        value = getattr(df, "value", None)
+        if getattr(df, "key", "") != "web_grounding" or not isinstance(value, dict):
+            continue
+        for info in value.values():
+            for r in (info or {}).get("results") or [] if isinstance(info, dict) else []:
+                if (isinstance(r, dict) and r.get("conversation")
+                        and str(r.get("snippet") or "").startswith("Earlier in this conversation")):
+                    return True
+    return False
+
+
+def _held_here_reason(packet, tool_name: str, params) -> str:
+    """yj81.1: a lookup the selector chose, on a turn whose answer this
+    conversation's record found, goes to the full prompt, which carries both.
+    "What is my archive key?" went to introspect(world); the record held it,
+    but the tool-answer shape showed only the world state and she said she
+    had no archive key (both gears)."""
+    try:
+        from gaia_core.cognition.finding_grounding import _read_only
+        if _read_only(tool_name, params or {}) and told_here_found(packet):
+            return "the conversation record holds the answer"
+    except Exception:
+        logger.debug("held-here check failed", exc_info=True)
+    return ""
+
+
 def _unrelated_recall_text(packet, tool_name: str, action, text: str) -> str:
     """4xw7 (THIS_CONVERSATION_RECALL): a recall whose result shares at most one
     word with the question ("locker code" against a page about a locker room)
@@ -1645,7 +1676,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     # conversation, or one that found nothing about the
                     # question, is answered from the full prompt (which carries
                     # the conversation), not the recall's bare result.
-                    _why = _recall_full_prompt_reason(packet, tool_name, _action, output, _text)
+                    _why = (_recall_full_prompt_reason(packet, tool_name, _action, output, _text)
+                            or _held_here_reason(packet, tool_name, tr.get('params')))
                     if _why:
                         logger.info("PromptBuilder: routed %s %s; full prompt (nyaj)", tool_name, _why)
                         break
