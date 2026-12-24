@@ -80,6 +80,30 @@ def _closest(name: str, options: List[str]) -> Optional[str]:
     return by_norm[close[0]] if len(close) == 1 else None
 
 
+_PROVENANCE_PREFIX = "#stored_by "
+
+
+def provenance_line(stored_by: dict) -> str:
+    """The line recording who asked for a memory to be kept."""
+    return _PROVENANCE_PREFIX + json.dumps({"who": str(stored_by.get("who") or "someone"),
+                                            "id": str(stored_by.get("id") or ""),
+                                            "operator": bool(stored_by.get("operator"))},
+                                           ensure_ascii=False)
+
+
+def split_provenance(content: str) -> tuple:
+    """(content without its provenance line, who stored it or None)."""
+    head, sep, last = (content or "").rpartition("\n")
+    line = last if sep else content or ""
+    if not line.startswith(_PROVENANCE_PREFIX):
+        return content, None
+    try:
+        who = json.loads(line[len(_PROVENANCE_PREFIX):])
+    except ValueError:
+        return content, None
+    return (head if sep else ""), (who if isinstance(who, dict) else None)
+
+
 def _norm_name(name) -> str:
     """'Operational Wing' -> 'operational'; 'Core Principles' -> 'core_principles'."""
     s = str(name or "").strip().lower()
@@ -258,7 +282,8 @@ class MemPalace:
 
     # ── Store ────────────────────────────────────────────────────────────
 
-    def store(self, text: str, source: str = "unknown", date_str: str = None) -> dict:
+    def store(self, text: str, source: str = "unknown", date_str: str = None,
+              stored_by: Optional[dict] = None) -> dict:
         """Store a memory through the full pipeline.
 
         1. Classify via general_extractor -> memory_type
@@ -304,6 +329,10 @@ class MemPalace:
             "date": date_str,
         }
         compressed = self._dialect.compress(text, metadata=metadata)
+        # Who asked for it to be kept (gaia-mcp's _stored_by): the last line,
+        # so the first line stays the memory's title.
+        if isinstance(stored_by, dict):
+            compressed += "\n" + provenance_line(stored_by)
 
         # 4. Write to disk
         palace_id = self._generate_id(text, date_str)
@@ -567,11 +596,13 @@ class MemPalace:
                     wing = parts[0] if len(parts) > 1 else "unknown"
                     room = parts[1] if len(parts) > 2 else "unknown"
 
+                    body, stored_by = split_provenance(content)
                     results.append({
                         "palace_id": aaak_file.stem,
                         "wing": wing,
                         "room": room,
-                        "content": content,
+                        "content": body,
+                        **({"stored_by": stored_by} if stored_by else {}),
                         "score": score,
                         "archived": archived,
                         "_path": aaak_file,

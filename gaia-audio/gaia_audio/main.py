@@ -166,7 +166,17 @@ app = FastAPI(
 try:
     from gaia_common.utils.service_auth import AuthMiddleware
     if AuthMiddleware:
-        app.add_middleware(AuthMiddleware)
+        app.add_middleware(AuthMiddleware, service="gaia-audio")
+    # Every call from this process to a gaia-* host carries a signature.
+    from gaia_common.utils.service_auth import install_outbound_signing
+    install_outbound_signing()
+except ImportError:
+    pass
+
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-audio")
 except ImportError:
     pass
 

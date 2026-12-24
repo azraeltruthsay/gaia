@@ -224,16 +224,52 @@ def _query_mempalace(query: str, timeout: float = 2.0) -> List[GroundingResult]:
                 logger.debug("MemPalace: skipping AAAK-only memory %s", mem.get("palace_id", "?") if isinstance(mem, dict) else "?")
                 continue
             if content and len(content) > 10:
+                tier, content = _remembered(content[:300], _teller_of(mem))
                 results.append(GroundingResult(
                     source="mempalace",
-                    trust_tier="own_record",
-                    content=content[:300],
+                    trust_tier=tier,
+                    content=content,
                     utility_score=get_utility_score("general", "mempalace"),
                     query=query,
                 ))
     except Exception as e:
         logger.debug("MemPalace query failed: %s", e)
     return results
+
+
+def _lookup_text(hit: dict) -> str:
+    """A remembered lookup as prompt text. A told fact says so wherever it's
+    read (anyone can tell her anything); one not from the operator is quoted
+    as untrusted text."""
+    from gaia_common.utils.untrusted import defuse, mark_untrusted
+    snippet = str(hit.get("snippet") or "")
+    if not hit.get("told_by"):
+        return defuse(snippet)
+    if not any(isinstance(t, dict) and t.get("operator") for t in hit.get("told_by") or []):
+        snippet = mark_untrusted(snippet, "memory")
+    else:
+        snippet = defuse(snippet)
+    return f"{snippet} ({provenance_note(hit)})"
+
+
+def _teller_of(mem) -> Optional[str]:
+    """Who asked for a palace memory to be kept, when it wasn't the operator
+    or her own work; None otherwise (entries from before this was recorded
+    included)."""
+    stored_by = mem.get("stored_by") if isinstance(mem, dict) else None
+    if isinstance(stored_by, dict) and not stored_by.get("operator"):
+        return str(stored_by.get("who") or "someone")
+    return None
+
+
+def _remembered(content: str, teller: Optional[str]) -> tuple:
+    """(trust tier, prompt text) for a remembered entry. One someone else had
+    her keep is what they told her, quoted as untrusted text; her own and the
+    operator's stay her notes, with any markup in them made inert."""
+    from gaia_common.utils.untrusted import defuse, mark_untrusted
+    if teller:
+        return "told", f"told by {teller}: {mark_untrusted(content, 'memory')}"
+    return "own_record", defuse(content)
 
 
 _AAAK_RECORD_RE = re.compile(r"^\w+\|\w+\|\d{4}-\d{2}-\d{2}\|")
@@ -305,7 +341,7 @@ def _query_lookup_memory(query: str, top_k: int = 3,
                 source="memory",
                 trust_tier=trust_level(hit),
                 # A told fact says so wherever it's read: anyone can tell her anything.
-                content=f"{hit['snippet']} ({provenance_note(hit)})" if hit.get("told_by") else hit["snippet"],
+                content=_lookup_text(hit),
                 url=hit.get("url", ""),
                 query=query,
                 title=hit.get("title") or hit.get("domain") or "",
@@ -500,10 +536,13 @@ def _query_knowledge_graph(query: str) -> List[GroundingResult]:
             else:
                 content = str(triple)
             if content and len(content) > 5:
+                from gaia_common.utils.knowledge_graph import told_by_of
+                tier, content = _remembered(content[:200], told_by_of(
+                    triple.get("source") if isinstance(triple, dict) else None))
                 results.append(GroundingResult(
                     source="kg",
-                    trust_tier="own_record",
-                    content=content[:200],
+                    trust_tier=tier,
+                    content=content,
                     utility_score=get_utility_score("general", "kg"),
                     query=query,
                 ))

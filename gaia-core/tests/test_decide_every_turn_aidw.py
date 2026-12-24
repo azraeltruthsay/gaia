@@ -19,7 +19,8 @@ def _plan(intent):
 @pytest.mark.parametrize("intent,text,want", [
     ("list_tree", "What's in your Operational wing?", True),
     ("chat", "Who won the most recent Formula 1 race?", True),
-    ("brainstorming", "Write a two-line poem about rain.", True),   # the selector says none, not the gate
+    ("brainstorming", "Write a two-line poem about rain.", False),  # nxxl: new writing, no selector
+    ("brainstorming", "Write a poem about my garden.", True),       # her things: the selector decides
     ("gratitude", "Thanks, that was really helpful!", False),
     ("greeting", "Hi GAIA!", False),
     ("smalltalk", "How's it going?", False),

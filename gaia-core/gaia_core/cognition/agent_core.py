@@ -54,6 +54,7 @@ from gaia_common.utils.people import people_answer as _people_answer
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages
 from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure, own_words
 from gaia_common.utils.lookup_memory import provenance_note
+from gaia_common.utils.untrusted import defuse
 from gaia_common.utils.doc_sections import excerpt_for
 from gaia_common.utils.doc_sections import asked_articles
 from gaia_common.utils.founding_docs import asks_opinion, named_document, names_a_document, refers_back, wants_whole
@@ -1020,6 +1021,10 @@ class AgentCore:
             msg_id = msg.get('id', f"auto_{i}")
             msg_role = msg.get('role', 'unknown')
             msg_content = msg.get('content', '')
+            if msg_role == 'user':
+                # What people said (strangers in a channel included) stays words:
+                # no chat-template or tool markup from it reaches her prompt.
+                msg_content = defuse(msg_content or '')
             relevant_history_snippet.append(
                 RelevantHistorySnippet(id=msg_id, role=msg_role, summary=strip_think_tags(msg_content[:2000]))
             )
@@ -3877,6 +3882,10 @@ class AgentCore:
         model-free check otherwise, so the caller does any classification."""
         who = speaker(source, session_id, metadata)
         fact = told_fact(user_input, soft_intent)
+        if fact and not (metadata or {}).get("addressed_to_gaia", True):
+            # 496d: "remember that ..." said between two people isn't hers to
+            # keep: no knowledge(add) on a turn not addressed to her.
+            fact = None
         if fact and not who.get("operator"):
             from gaia_core.cognition.told_facts import needs_operator
             _why = needs_operator(fact)
@@ -6236,7 +6245,8 @@ Start your response with the first line of the file."""
                                user_input, forced=forced_tool is not None)
             # ...and no action at all on a message that wasn't to her.
             _why = _why or refuse_on_ambient(primary_tool.tool_name, primary_tool.params or {},
-                                             (metadata or {}).get("addressed_to_gaia", True))
+                                             (metadata or {}).get("addressed_to_gaia", True),
+                                             user_input or "")
             if _why:
                 logger.info("Tool routing: dropped %s(%s): %s", primary_tool.tool_name,
                             (primary_tool.params or {}).get("action", ""), _why)
@@ -6990,6 +7000,12 @@ Start your response with the first line of the file."""
             return False
         text = asking_text(user_input or "").strip()
         if not text:
+            return False
+        # nxxl: new writing she makes herself needs no lookup; asked anyway,
+        # the selector's answer was the place a made-up tool got started.
+        from gaia_core.cognition.nlu.intent_detection import needs_no_tool
+        if needs_no_tool(text):
+            logger.info("Tool routing: no selector — a creative request, she writes it herself")
             return False
         # d3px.5: the turn's one reading decides; the label only without it.
         from gaia_core.cognition.intent_shadow import minds_say_just_talk

@@ -29,7 +29,8 @@ class TestApprovalStoreCreate:
         )
         pending = approval_store.list_pending()
         assert len(pending) == 1
-        assert pending[0]["proposal"] == "List directory contents"
+        assert pending[0]["proposal"].endswith("List directory contents")
+        assert pending[0]["proposal"].startswith("Requested by: ")
 
     def test_create_multiple_pending(self, approval_store):
         approval_store.create_pending(method="tool_a", params={})
@@ -116,7 +117,8 @@ class TestApprovalStoreCleanup:
         store.create_pending(method="b", params={})
         time.sleep(0.01)
         removed = store.cleanup_expired()
-        assert removed == 2
+        # creating "b" already pruned "a", which had expired
+        assert removed == 1
         assert len(store.list_pending()) == 0
 
     def test_cleanup_preserves_valid(self, approval_store):

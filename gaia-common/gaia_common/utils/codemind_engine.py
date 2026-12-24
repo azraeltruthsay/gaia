@@ -152,8 +152,10 @@ def classify_scope(file_path: str) -> ScopeTier:
 
 
 def is_vital_organ(file_path: str) -> bool:
-    """Check if a file is a vital organ requiring Azrael approval."""
-    return Path(file_path).name in VITAL_ORGANS
+    """Check if a file is a vital organ requiring Azrael approval: a vital
+    basename, or a protected repo path (gaia_common.utils.protected_paths)."""
+    from gaia_common.utils.protected_paths import is_protected
+    return Path(file_path).name in VITAL_ORGANS or is_protected(file_path)
 
 
 # ── Circuit Breaker ──────────────────────────────────────────────────────

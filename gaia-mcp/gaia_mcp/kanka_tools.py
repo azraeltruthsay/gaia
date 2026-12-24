@@ -21,7 +21,7 @@ it she sees only public entries and can't propose changes. Every write still
 waits for Azrael's authenticator code (SENSITIVE_TOOLS / the worldbuild
 domain's sensitive actions).
 
-Kanka API 1.0 notes (1iq0, found writing the Dusk in Leshen batch): an
+Kanka API 1.0 notes (1iq0, found writing the Dusk in Varrowmere batch): an
 entity id (search, /entities) differs from its module id (/locations/<id>);
 a location's parent is parent_id = the parent's ENTITY id; characters,
 families, organisations and items take locations: [location MODULE ids]; a
@@ -42,7 +42,7 @@ import requests as req_lib
 logger = logging.getLogger("GAIA.KankaTools")
 
 _KANKA_API_BASE = "https://api.kanka.io/1.0"
-# Default campaign when a call names none. 162151 = "Sunrise in the Valley" (active campaign
+# Default campaign when a call names none. 162151 = "Lanterns in the Marsh" (active campaign
 # since 2026-11-08); 36323 = "Dawn of An Age" (the original Strauthauk world).
 _DEFAULT_CAMPAIGN_ID = int(os.getenv("KANKA_DEFAULT_CAMPAIGN_ID", "162151"))
 
@@ -58,6 +58,22 @@ _VALID_ENTITY_TYPES = frozenset({
 # KankaClient
 # ---------------------------------------------------------------------------
 
+_KANKA_SECRET_PATH = "/run/secrets/kanka_api_key"
+
+
+def resolve_kanka_api_key() -> str:
+    """The Kanka API key: the Docker secret file first, then KANKA_API_KEY.
+    "" when neither is set. KANKA_SECRET_FILE names another file (tests)."""
+    try:
+        with open(os.getenv("KANKA_SECRET_FILE", _KANKA_SECRET_PATH), "r", encoding="utf-8") as fh:
+            key = fh.read().strip()
+            if key:
+                return key
+    except OSError:
+        pass
+    return os.getenv("KANKA_API_KEY", "").strip()
+
+
 class KankaClient:
     """HTTP client for the Kanka.io API with rate limiting and TTL cache."""
 
@@ -68,7 +84,7 @@ class KankaClient:
         max_requests_per_minute: int = 25,
         cache_ttl_seconds: int = 300,
     ):
-        self.api_key = api_key or os.getenv("KANKA_API_KEY", "")
+        self.api_key = api_key or resolve_kanka_api_key()
         self.base_url = base_url.rstrip("/")
         self._max_rpm = max_requests_per_minute
         self._request_timestamps: List[float] = []
@@ -102,7 +118,8 @@ class KankaClient:
         if not self.api_key:
             return {
                 "ok": False,
-                "error": "KANKA_API_KEY is not set. Add it to .env and restart gaia-mcp.",
+                "error": ("No Kanka API key: put it in the kanka_api_key Docker secret "
+                          "(/run/secrets/kanka_api_key; KANKA_API_KEY is the fallback) and recreate gaia-mcp."),
             }
 
         # Cache check (GET only)
@@ -311,7 +328,7 @@ _NOT_HERE = ("Changes to the campaign can only be proposed in a conversation wit
              "(a direct message), not here.")
 _ENTRY_MAX = 4000
 
-# 2026-11-20: shown worldbuild's result for "Sunrise in the Valley", she said
+# 2026-11-20: shown worldbuild's result for "Lanterns in the Marsh", she said
 # "I checked my worldbuild index ... I don't have any pre-authorized
 # integrations with external sites like Kanka". Every result names where it
 # came from: the site itself, read live.
@@ -381,7 +398,7 @@ def entry_text(entry_html: str) -> str:
 
 
 def _module_ref(api_url: str) -> Tuple[str, Optional[int]]:
-    """'.../campaigns/1/locations/2288193' -> ('locations', 2288193)."""
+    """'.../campaigns/1/locations/2000001' -> ('locations', 2000001)."""
     m = re.search(r"/campaigns/\d+/([a-z_]+)/(\d+)", api_url or "")
     return (m.group(1), int(m.group(2))) if m else ("", None)
 
@@ -482,7 +499,7 @@ def kanka_search(params: dict) -> dict:
             out["content"] = (got.get("entry") or "(no text yet)") + (
                 "\n\nOther entries matching: " + ", ".join(others) if others else "")
     # Said as a fact either way (an empty result with only "public entries
-    # shown" read as room to fill: she described the Witcher's leshen,
+    # shown" read as room to fill: she described an unrelated namesake,
     # 2026-11-17), and worded the same whether DM-only matches exist or not.
     if not shown:
         out["note"] = (f"{_SOURCE}. Nothing in the campaign matches {query!r}" +
@@ -738,8 +755,8 @@ def name_hash(name: str) -> str:
 
 def kanka_name_hashes(params: dict) -> dict:
     """Hashes of every entry's name, for gaia-core to tell the campaign's own
-    names from words worth a web search ("Leshen" is a city here, not the
-    Witcher monster, 2026-11-17). Hashes, not names: DM-only names are
+    names from words worth a web search ("Varrowmere" is a city here, not its
+    web namesake, 2026-11-17). Hashes, not names: DM-only names are
     spoilers too, and a match needs the name already in the message."""
     campaign_id = _resolve_campaign_id(params or {})
     client = _get_client()

@@ -97,7 +97,7 @@ def test_off_by_default(bp, monkeypatch):
 
 def test_an_exam_runs_near_its_likeliest_answers_and_practice_keeps_variety(bp, monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="", extra=0:
+    monkeypatch.setattr(bp, "run", lambda work, mind, levels, only, rounds, temps, think, label="", extra=0, parallel=1:
                         seen.update(temps=temps, label=label))
     monkeypatch.setattr(bp, "load_draws", lambda work: {"w1": {"exam": ["t"], "practice": ["u"]}})
     for part, want, label in (("exam", [0.2], "exam"), ("practice", [0.6, 0.6, 0.7], "")):
@@ -206,3 +206,47 @@ def test_each_call_keeps_its_thought_and_seconds(bp, monkeypatch):
     assert answer == "```python\nx = 1\n```"
     assert practice.LAST_CALL["thought"] == "Read the spec once." and practice.LAST_CALL["seconds"] >= 0
     assert set(bp.last_call("fix_")) == {"fix_thought", "fix_seconds"}
+
+
+WRITE = """=== title
+Add.
+=== file
+add.py
+=== spec
+Write add(a, b). None counts as 0.
+=== visible
+from add import add
+def test_add():
+    assert add(1, 2) == 3
+=== hidden
+from add import add
+def test_none_SECRET():
+    assert add(None, 2) == 2
+=== solution
+def add(a, b):
+    return (a or 0) + (b or 0)
+"""
+FILE_HALF = "```python\ndef add(a, b):\n    return a + b\n```"
+FILE_FULL = "```python\ndef add(a, b):\n    return (a or 0) + (b or 0)\n```"
+
+
+def test_a_whole_file_task_gets_her_tests_and_one_whole_file_fix(bp):
+    asked = []
+    answers = [FILE_HALF, MY_TESTS, FILE_FULL]
+
+    def ask(prompt, temperature):
+        asked.append(prompt)
+        return answers[len(asked) - 1]
+    row = bp.run_task(bp.parse_task(WRITE, "w", 1), ask, 3, [0.6])
+    assert row["outcome"] == "built" and row["self_check"]["outcome"] == "fixed; her tests pass"
+    assert "SECRET" not in "".join(asked)
+    assert "test_none_counts_as_zero" in asked[2] and "Write the complete add.py again" in asked[2]
+    assert "SCOPE" not in asked[2]
+
+
+def test_blind_tests_are_written_without_her_code(bp, monkeypatch):
+    monkeypatch.setenv("PRACTICE_SELF_TESTS_BLIND", "1")
+    row, asked = play(bp, HALF, MY_TESTS, FULL)
+    assert "return a + b + c" not in asked[1] and "None counts as 0" in asked[1]
+    assert "return a + b + c" in asked[2]                        # the fix still works on her code
+    assert row["outcome"] == "built"

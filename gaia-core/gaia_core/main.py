@@ -707,7 +707,17 @@ app = FastAPI(
 try:
     from gaia_common.utils.service_auth import AuthMiddleware
     if AuthMiddleware:
-        app.add_middleware(AuthMiddleware)
+        app.add_middleware(AuthMiddleware, service="gaia-core")
+    # Every call from this process to a gaia-* host carries a signature.
+    from gaia_common.utils.service_auth import install_outbound_signing
+    install_outbound_signing()
+except ImportError:
+    pass
+
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-core")
 except ImportError:
     pass
 
@@ -1345,7 +1355,7 @@ _TURNS_IN_FLIGHT: Dict[str, int] = {}
 
 
 @app.post("/process_packet")
-async def process_packet(packet_data: Dict[str, Any]):
+async def process_packet(packet_data: Dict[str, Any], request: Request):
     """
     Process a CognitionPacket through the cognitive loop with streaming support.
     Yields chunks of data: tokens as they are generated, and finally the completed packet.
@@ -1408,6 +1418,12 @@ async def process_packet(packet_data: Dict[str, Any]):
             _engine_not_ready = True
     except ImportError:
         pass  # httpx not available — skip gate
+
+    # Whether this request came signed by a GAIA service (told_facts.speaker
+    # decides the operator from it, never from the packet's own labels).
+    from gaia_core.cognition.told_facts import transport_verified as _transport_verified
+    from gaia_common.utils.service_auth import AUTH_HEADER as _AUTH_HEADER
+    _signed = _transport_verified(request.headers.get(_AUTH_HEADER), request.method, request.url.path)
 
     _after_turn: dict = {}
     try:
@@ -1550,6 +1566,11 @@ async def process_packet(packet_data: Dict[str, Any]):
                         "catch_up": bool((routing.primary.metadata or {}).get("catch_up")),
                     }
 
+            # Set here, never taken from the packet (told_facts.speaker).
+            metadata["transport_verified"] = _signed
+            metadata["source_declared"] = bool(packet.header.output_routing
+                                               and packet.header.output_routing.source_destination)
+
             # k4vi: the gaia CLI speaks as the operator only with a signature
             # made with the key only his user can read (cli_auth); otherwise
             # it is someone. Set here, never taken from the packet.
@@ -1560,6 +1581,17 @@ async def process_packet(packet_data: Dict[str, Any]):
                     ((_primary.metadata or {}).get("cli_auth") if _primary else None), session_id, user_input)
                 from gaia_core.utils.cli_auth import note_turn as _cli_note
                 _cli_note(session_id, metadata["cli_verified"])
+
+            # What a person wrote can't carry chat-template or tool markup into
+            # her prompt: every special token is broken (untrusted.defuse).
+            # After the CLI signature check, which signs the words as sent.
+            from gaia_common.utils.untrusted import defuse as _defuse
+            if user_input:
+                _defused = _defuse(user_input)
+                if _defused != user_input:
+                    logger.info("Inbound text: chat-template/tool markup made inert (%s)", session_id)
+                    user_input = _defused
+                    packet.content.original_prompt = _defused
 
             # v0.5: Pass audio_payloads through metadata for NeuralRouter (Proposal 11)
             _audio = getattr(getattr(packet, 'content', None), 'audio_payloads', None)
@@ -1621,7 +1653,8 @@ async def process_packet(packet_data: Dict[str, Any]):
             # the inbound content.attachments.
             _inbound_attachments = list(getattr(getattr(packet, 'content', None), 'attachments', None) or [])
 
-            logger.info(f"Processing packet {packet.header.packet_id}: '{user_input[:50]}...' from {source}")
+            from gaia_common.utils.approval_code import redact_approval_code as _redact_code
+            logger.info(f"Processing packet {packet.header.packet_id}: '{_redact_code(user_input)[:50]}...' from {source}")
 
             # Log to event buffer for episodic memory
             try:
@@ -1637,7 +1670,7 @@ async def process_packet(packet_data: Dict[str, Any]):
                 set_speaker(session_id, _spk_of(source, session_id, metadata))
                 if not is_drill_session(session_id):
                     log_event("conversation",
-                              f"Message from {source}: \"{user_input[:80]}\"",
+                              f"Message from {source}: \"{_redact_code(user_input)[:80]}\"",
                               source="cognitive_pipeline")
             except Exception:
                 pass
@@ -1953,13 +1986,15 @@ async def process_packet(packet_data: Dict[str, Any]):
             # meaningless noise for a tool that was never real, and it's
             # exactly what showed up as a bare "failed tool call" with no
             # actual poem (live repro, 2026-09-02).
-            _META_VERBS = {"search", "do", "learn", "remember", "ask"}
-            _tool_allowlist_active = bool(getattr(packet.context, "available_mcp_tools", None))
-            _valid_tool_names = (
-                {n.lower() for n in (packet.context.available_mcp_tools or [])}
-                | _META_VERBS | {"expand_context"}
-            )
+            # nxxl (2026-12-23): a packet without a list (Discord's) used to
+            # skip this check, and so did a real tool with an action it doesn't
+            # have (worldbuild(poe)); both went to MCP with their status shown.
+            # call_problem checks both, against every tool gaia-mcp knows when
+            # the packet names none.
+            from gaia_common.utils.domain_tools import call_problem as _call_problem
+            _turn_allowlist = list(getattr(packet.context, "available_mcp_tools", None) or [])
             _invalid_tool_ids: set = set()
+            _unknown_action_ids: set = set()  # of those, a real tool's made-up action
 
             # Degenerate-repetition guard (live repro, 2026-09-02): Core
             # occasionally never closes a single <tool_call>/<tool_calling:>
@@ -2075,14 +2110,25 @@ async def process_packet(packet_data: Dict[str, Any]):
                                     _pe_params = dict(pe.tool_params or {}, action=pe.tool_action
                                                       or (pe.tool_params or {}).get("action", ""))
                                     _no_post = (_refuse_post(pe.tool_name, _pe_params, session_id, user_input or "")
-                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed))
+                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed, user_input or ""))
                                     if _no_post:
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
                                         continue
 
-                                    if _tool_allowlist_active and pe.tool_name.lower() not in _valid_tool_names:
+                                    _problem = _call_problem(pe.tool_name, pe.tool_action or "", _turn_allowlist)
+                                    if _problem == "unknown_action":
+                                        # The tool is real: the failure path below
+                                        # plants 72sk's action-gap seed, not vp52's.
                                         logger.warning(
-                                            "Hallucinated tool call (not in available_mcp_tools): %s(%s) — "
+                                            "Hallucinated action on a real tool: %s(%s) — "
+                                            "skipping MCP round-trip, no plumbing shown to user",
+                                            pe.tool_name, pe.tool_action,
+                                        )
+                                        _invalid_tool_ids.add(id(pe))
+                                        _unknown_action_ids.add(id(pe))
+                                    elif _problem:
+                                        logger.warning(
+                                            "Hallucinated tool call (no such tool): %s(%s) — "
                                             "skipping MCP round-trip, no plumbing shown to user",
                                             pe.tool_name, pe.tool_action,
                                         )
@@ -2248,7 +2294,9 @@ async def process_packet(packet_data: Dict[str, Any]):
                             # return the same "not a valid, implemented tool" error).
                             rpc_result = {
                                 "ok": False,
-                                "error": f"Tool '{tc.tool_name}' is not a valid, implemented tool.",
+                                "error": (f"Unknown action '{tc.tool_action}' for domain '{tc.tool_name}'."
+                                          if id(tc) in _unknown_action_ids
+                                          else f"Tool '{tc.tool_name}' is not a valid, implemented tool."),
                             }
                         elif tc.tool_name == "expand_context":
                             # CFR Phase 2b page-fault: resolve a BLURred turn's full
@@ -2436,8 +2484,12 @@ async def process_packet(packet_data: Dict[str, Any]):
                                 # hallucinated attempt in production (2026-09-02
                                 # live repro) — name the false belief directly
                                 # instead of a vague failure acknowledgment.
+                                _false_belief = (
+                                    f"The tool '{tc.tool_name}' has no action '{tc.tool_action}'"
+                                    if id(tc) in _unknown_action_ids else
+                                    f"There is no tool named '{tc.tool_name}'")
                                 _hint = (
-                                    f"There is no tool named '{tc.tool_name}' — you do not have that "
+                                    f"{_false_belief} — you do not have that "
                                     "capability and never did. Do not attempt any other tool call for "
                                     "this request. Write the content the user asked for yourself, "
                                     "directly, in plain text, right now."
@@ -2838,7 +2890,10 @@ async def process_packet(packet_data: Dict[str, Any]):
             # Fail-safe; flag OBSERVER_ON_STREAM.
             try:
                 from gaia_core.cognition.voice_gate import filter_voiced
-                _vg_out, _vg_dbg = filter_voiced(full_response)
+                from gaia_core.cognition.deliberation import _speaker_is_azrael
+                _vg_out, _vg_dbg = filter_voiced(full_response, operator=_speaker_is_azrael(session_id))
+                if _vg_dbg.get("scrubbed"):
+                    full_response = _vg_out
                 if _vg_dbg.get("dropped") and not _vg_dbg.get("measure_only"):
                     logger.info("Observer remediation (strip): %d meta sentence(s) | e.g. %r",
                                 len(_vg_dbg["dropped"]), _vg_dbg["dropped"][0]["sent"][:80])
@@ -3347,7 +3402,10 @@ async def api_voice_gate(req: Request):
         if not text.strip():
             return {"text": text, "dropped": 0}
         from gaia_core.cognition.voice_gate import filter_voiced
-        out, dbg = filter_voiced(text, measure_only=False)
+        from gaia_core.cognition.deliberation import _speaker_is_azrael
+        # the speaker is looked up here from the session, never taken from the body
+        out, dbg = filter_voiced(text, measure_only=False,
+                                 operator=_speaker_is_azrael(body.get("session_id") or ""))
         return {
             "text": out,
             "dropped": len(dbg.get("dropped", [])),

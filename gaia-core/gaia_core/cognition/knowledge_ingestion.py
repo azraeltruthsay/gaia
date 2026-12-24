@@ -52,7 +52,7 @@ _DND_ENTITY_PATTERNS = re.compile(
     # Locations
     r"bra[eē]n[eē]age|snowreach|rogue'?s?\s*end|ruadh\s*craic|rusthook|the\s+thorn|"
     r"dragonfjord|heartport|njivelun|heimr|strauthauk|co'?lire|vedania|qabaeth|"
-    r"llasak|moon\s*gate|the\s+shine|antcelu|astral\s*sea|primordis|nondis|"
+    r"moon\s*gate|the\s+shine|antcelu|astral\s*sea|primordis|nondis|"
     # Items, factions, deities, events
     r"blueshot|r\.?s\.?s\.?\s*alice|ur\s*machine|arcani|"
     r"tower\s+faction|autonomes|jade\s*phoenix|"

@@ -38,3 +38,11 @@ def approval_store(totp_secret):
 def totp_code(secret: str) -> str:
     """Helper: the current valid code for a test secret."""
     return pyotp.TOTP(secret).now()
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Tests run without DNS: any name resolves to a documentation-range
+    public address unless a test says otherwise."""
+    from gaia_mcp import egress_guard
+    monkeypatch.setattr(egress_guard, "_resolve", lambda host: ["93.184.216.34"])

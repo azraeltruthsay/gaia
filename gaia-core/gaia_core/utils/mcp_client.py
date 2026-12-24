@@ -51,13 +51,21 @@ def _rpc_outcome(body: Any) -> Dict:
     return {"ok": True, "response": body}
 
 
+class TurnParamsError(RuntimeError):
+    """The turn's drill mark or speaker could not be worked out; the call
+    is not sent without them."""
+
+
 def turn_params(params: Dict, session_id: str = "") -> Dict:
     """The call's params with what this turn adds: the drill mark (2nzm.2: a
     drill's calls are checked but write nothing) and who asked (2nzm.7).
 
     The session is the caller's if given, else this thread's turn, else the
     request's (a turn's work on other threads: 8wom, the semantic probe's
-    direct calls carried neither, so drills refreshed lookup memory)."""
+    direct calls carried neither, so drills refreshed lookup memory).
+
+    Raises TurnParamsError when either can't be worked out: a call never
+    goes out without who asked."""
     try:
         from gaia_common.utils.drill import is_drill_session
         from gaia_core.models.turn_context import current_session
@@ -65,22 +73,34 @@ def turn_params(params: Dict, session_id: str = "") -> Dict:
         if is_drill_session(_sid):
             params = {**(params or {}), "_drill": _sid}
         # 2nzm.7: who asked, for gaia-mcp's authority check. Set here, last, so
-        # nothing the model wrote into the call can claim to be Azrael. No turn
-        # (her own background tasks) means no speaker.
-        from gaia_core.models.turn_context import speaker_for
-        _who = speaker_for(_sid)
-        if _sid and _who is None:
-            _who = {"operator": False, "id": f"session:{_sid}", "who": "someone"}  # fail closed
-        if _who is not None:
-            params = {**(params or {}), "_speaker": {"operator": bool(_who.get("operator")),
-                                                     "id": _who.get("id"), "who": _who.get("who")}}
-    except Exception:
-        pass
+        # nothing the model wrote into the call can claim to be Azrael.
+        params = {**(params or {}), "_speaker": speaker_of(_sid)}
+    except Exception as exc:
+        logger.warning("turn_params: could not mark the call (%s); not sending it", exc, exc_info=True)
+        raise TurnParamsError(str(exc)) from exc
     return params
 
 
+def speaker_of(session_id: str) -> Dict:
+    """The speaker gaia-mcp is told about, for a call made for `session_id`
+    (the format is domain_tools.BACKGROUND_SPEAKER's). No session: her own
+    background work, marked as such. A session with no known speaker fails
+    closed (someone, not Azrael)."""
+    from gaia_common.utils.domain_tools import BACKGROUND_SPEAKER
+    from gaia_core.models.turn_context import speaker_for
+    if not session_id:
+        return dict(BACKGROUND_SPEAKER)
+    who = speaker_for(session_id)
+    if who is None:
+        return {"operator": False, "id": f"session:{session_id}", "who": "someone"}
+    return {"operator": bool(who.get("operator")), "id": who.get("id"), "who": who.get("who")}
+
+
 def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int = None) -> Dict:
-    params = turn_params(params)
+    try:
+        params = turn_params(params)
+    except TurnParamsError as exc:
+        return {"ok": False, "error": f"call not sent: who asked could not be determined ({exc})"}
     result = _call_jsonrpc(method, params, endpoint, timeout)
     _note_for_turn(method, params, result)
     return result
@@ -453,6 +473,14 @@ def request_approval_via_mcp(method: str, params: Dict) -> Dict:
         if isinstance(params, dict) and "_ttl_seconds" in params:
             params = dict(params)
             ttl = params.pop("_ttl_seconds")
+        # Who asked: callers that went through call_jsonrpc already carry it;
+        # her own requests (self-improvement, self-review) get it here.
+        if isinstance(params, dict) and "_speaker" not in params:
+            try:
+                from gaia_core.models.turn_context import current_session
+                params = {**params, "_speaker": speaker_of(current_session())}
+            except Exception:
+                logger.debug("approval request: speaker unavailable", exc_info=True)
         payload: Dict[str, Any] = {"method": method, "params": params}
         if allow_pending:
             payload["allow_pending"] = True
@@ -470,10 +498,11 @@ def request_approval_via_mcp(method: str, params: Dict) -> Dict:
         except Exception:
             _hdrs = {}
         r = requests.post(url, json=payload, headers=_hdrs, timeout=10)
-        if r.status_code == 422:
+        if r.status_code in (400, 403, 422):
             # 96xm: the call couldn't run even if approved (a path outside the
-            # writable volumes, a blast-shield block); no human is asked.
-            return {"ok": False, "error": _body_error(r)}
+            # writable volumes, a blast-shield block), or it can't be approved
+            # for who asked; no human is asked.
+            return {"ok": False, "error": _body_error(r), **({"authority": True} if r.status_code == 403 else {})}
         r.raise_for_status()
         data = r.json()
         # Include any human-friendly proposal text and timestamps if provided by server
@@ -507,7 +536,7 @@ def _body_error(r) -> str:
         return (r.text or f"HTTP {r.status_code}")[:500]
 
 
-def approve_action_via_mcp(action_id: str, approval: str) -> Dict:
+def approve_action_via_mcp(action_id: str, approval: str, speaker: Dict = None) -> Dict:
     """Submit the human's current TOTP code to the MCP server to execute a
     pending action (GAIA_Project-96xm; `approval` used to be a
     server-generated challenge string reversed by hand).
@@ -524,7 +553,11 @@ def approve_action_via_mcp(action_id: str, approval: str) -> Dict:
         logger.info(f"Submitting MCP approval: url={url} action_id={action_id}")
         # Signed like /request_approval: unsigned, every approval-gated call
         # (the reflex list_files/list_tree, ai_write) failed with 401.
-        r = requests.post(url, json={"action_id": action_id, "approval": approval},
+        # `speaker`: who sent the code; gaia-mcp approves Azrael's codes only.
+        body: Dict[str, Any] = {"action_id": action_id, "approval": approval}
+        if speaker is not None:
+            body["speaker"] = speaker
+        r = requests.post(url, json=body,
                           headers=_signed("POST", "/approve_action"), timeout=10)
         if r.status_code == 403:
             return {"ok": False, "error": _body_error(r)}

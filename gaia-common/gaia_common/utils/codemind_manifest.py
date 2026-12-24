@@ -12,6 +12,7 @@ restart. Pure functions — the sleep scheduler does the file I/O.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -31,6 +32,14 @@ _DIR_TO_SERVICE = {
 }
 
 _CAND_RE = re.compile(r"^candidates/([^/]+)/")
+
+# Where self-deploy manifests go: a volume only gaia-core (writer) and
+# gaia-doctor (reader) mount, not the /shared volume every service has.
+DEFAULT_RESTART_REQUESTS_DIR = "/deploy_requests/restart_requests"
+
+
+def restart_requests_dir() -> str:
+    return os.environ.get("GAIA_DEPLOY_REQUESTS_DIR") or DEFAULT_RESTART_REQUESTS_DIR
 
 
 def service_for_candidate_file(path: str) -> Optional[str]:

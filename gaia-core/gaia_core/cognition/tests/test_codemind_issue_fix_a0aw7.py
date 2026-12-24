@@ -29,6 +29,7 @@ def _setup(tmp_path, monkeypatch, filename):
     monkeypatch.setenv("GAIA_REPO_ROOT", str(repo))
     monkeypatch.setenv("GAIA_ISSUES_DIR", str(shared / "issues"))
     monkeypatch.setenv("SHARED_DIR", str(shared))
+    monkeypatch.setenv("GAIA_DEPLOY_REQUESTS_DIR", str(shared / "doctor" / "restart_requests"))
     monkeypatch.setenv("CODEMIND_CHANGELOG_PATH", str(tmp_path / "changelog.jsonl"))
     L.record_shown(["tool routing fired (intent brainstorming)"])
     iid = L.file_issue("Haiku routed to a tool", "a haiku about a cat went through tool routing",

@@ -8,40 +8,40 @@ from gaia_core.behavior import persona_switcher as ps
 from gaia_core.cognition.nlu.intent_detection import (
     is_own_name, mentions_own_name, names_introduced, own_names)
 
-LLASAK = ("Oh there are native humanoids all over the place. They live in small villages "
-          "and hamlets dotting the countryside. The nation is called Llasak and the capital "
-          "city is called Leshen. The ruling family are the Neraly family.")
+BRENNMARK = ("Oh there are native humanoids all over the place. They live in small villages "
+             "and hamlets dotting the countryside. The nation is called Brennmark and the capital "
+             "city is called Varrowmere. The ruling family are the Quillon family.")
 
 
 def test_names_introduced_from_the_campaign_message():
-    assert set(names_introduced(LLASAK)) == {"Llasak", "Leshen", "Neraly"}
+    assert set(names_introduced(BRENNMARK)) == {"Brennmark", "Varrowmere", "Quillon"}
 
 
 @pytest.mark.parametrize("text, names", [
     ("Their seat is House Varrow, east of the river", {"Varrow"}),
     ("my dog is named Biscuit", {"Biscuit"}),
     ("What is the capital of Australia?", set()),
-    ("The Witcher has a monster called a leshen", set()),   # not capitalized: not a name
+    ("The bestiary has a monster called a varrowmere", set()),   # not capitalized: not a name
 ])
 def test_names_introduced_cases(text, names):
     assert set(names_introduced(text)) == names
 
 
 def test_own_names_collects_the_conversation():
-    history = [{"role": "user", "content": LLASAK},
-               {"role": "assistant", "content": "The Neraly family — called the Night Court?"}]
-    names = own_names(history, "and House Ostrel rules the south")
-    assert {"Llasak", "Leshen", "Neraly", "Ostrel"} <= set(names)
+    history = [{"role": "user", "content": BRENNMARK},
+               {"role": "assistant", "content": "The Quillon family — called the Ember Court?"}]
+    names = own_names(history, "and House Tamberlin rules the south")
+    assert {"Brennmark", "Varrowmere", "Quillon", "Tamberlin"} <= set(names)
     assert "Night" not in names            # her words aren't theirs
 
 
 def test_plural_and_possessive_still_theirs():
-    names = ["Neraly", "Leshen"]
-    assert is_own_name("Neralys", names)
-    assert is_own_name("Neraly's", names)
-    assert is_own_name("The Neralys", names)
+    names = ["Quillon", "Varrowmere"]
+    assert is_own_name("Quillons", names)
+    assert is_own_name("Quillon's", names)
+    assert is_own_name("The Quillons", names)
     assert not is_own_name("Canberra", names)
-    assert mentions_own_name("The Neralys keep the peasants scared", names)
+    assert mentions_own_name("The Quillons keep the peasants scared", names)
     assert not mentions_own_name("what is the capital of Australia?", names)
 
 
@@ -69,7 +69,7 @@ def _prev(minutes_ago=5):
 
 
 def test_campaign_persona_is_kept(clf):
-    assert ps.sticky_persona(_prev(), LLASAK, embed_model=object()) == (
+    assert ps.sticky_persona(_prev(), BRENNMARK, embed_model=object()) == (
         "dnd_player_assistant", "dnd_campaign")
 
 
@@ -79,9 +79,9 @@ def test_other_topic_is_not_kept(clf):
 
 
 def test_kept_only_for_a_while(clf):
-    assert ps.sticky_persona(_prev(minutes_ago=ps.STICKY_PERSONA_MINUTES + 1), LLASAK,
+    assert ps.sticky_persona(_prev(minutes_ago=ps.STICKY_PERSONA_MINUTES + 1), BRENNMARK,
                              embed_model=object()) is None
 
 
 def test_nothing_to_keep(clf):
-    assert ps.sticky_persona(None, LLASAK, embed_model=object()) is None
+    assert ps.sticky_persona(None, BRENNMARK, embed_model=object()) is None

@@ -60,8 +60,23 @@ def _sign(body: Dict[str, Any], key: bytes) -> str:
     return hmac.new(key, json.dumps(body, sort_keys=True).encode(), hashlib.sha256).hexdigest()
 
 
+def _tool_names() -> list:
+    try:
+        from gaia_mcp import tools
+        return sorted(tools.TOOL_NAMES)
+    except Exception:
+        logger.warning("Could not read gaia-mcp's tool names for the pin", exc_info=True)
+        return []
+
+
+def _names_hash(names: list) -> str:
+    return hashlib.sha256(json.dumps(sorted(names)).encode()).hexdigest()
+
+
 def _write(tiers: Dict[str, str], by: str, key: bytes) -> Dict[str, Any]:
+    names = _tool_names()
     body = {"tiers": tiers, "hash": dt.tier_map_hash(tiers), "by": by,
+            "legacy": dt.legacy_names(), "tool_names": names, "tool_names_hash": _names_hash(names),
             "pinned_at": datetime.now(timezone.utc).isoformat()}
     PIN_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PIN_PATH.with_suffix(".tmp")
@@ -115,8 +130,22 @@ def apply() -> Dict[str, Any]:
 
 def _settle(body: Dict[str, Any], code: Dict[str, str]) -> Dict[str, Any]:
     global _state
-    dt.set_pin(body["tiers"])
+    dt.set_pin(body["tiers"], body.get("legacy") or {})
     changes = dt.tier_changes(body["tiers"], code)
+    # The set of tool names gaia-mcp runs is part of what Azrael approved: a
+    # name added or removed shows until he adopts.
+    names = _tool_names()
+    pinned_names = body.get("tool_names")
+    if pinned_names is None:
+        changes.append({"what": "tool names", "pinned": "-", "code": _names_hash(names)[:12],
+                        "change": "new"})
+    elif _names_hash(pinned_names) != _names_hash(names):
+        added = sorted(set(names) - set(pinned_names))
+        gone = sorted(set(pinned_names) - set(names))
+        changes.append({"what": "tool names", "pinned": f"{len(pinned_names)} names",
+                        "code": f"{len(names)} names (+{','.join(added[:8]) or '-'}; "
+                                f"-{','.join(gone[:8]) or '-'})",
+                        "change": "removed" if gone and not added else "new"})
     _state = {"status": "matches" if not changes else "differs",
               "pinned_hash": body["hash"], "code_hash": dt.tier_map_hash(code),
               "by": body.get("by"), "pinned_at": body.get("pinned_at"),

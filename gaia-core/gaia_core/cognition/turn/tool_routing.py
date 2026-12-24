@@ -3,7 +3,7 @@
 In order: an earlier search answers a question about it (bxzc); an explicit
 "search the web" runs the search directly (the LLM selector failed on GGUF
 models); a campaign entry named in the message is looked up in the campaign
-(she once invented a Fey Pact familiar for "Leshen"). Otherwise, unless a
+(she once invented a Fey Pact familiar for "Varrowmere"). Otherwise, unless a
 gate says the conversation, the people lines or a coded check answers it,
 the routing loop picks a tool (or she decides, aidw.1).
 
@@ -46,7 +46,7 @@ class Routed:
     @property
     def tool_already_executed(self) -> bool:
         """Tool results need the full pipeline; the slim path never reads them
-        (the campaign lookup's included: she invented Leshen, 2026-11-17)."""
+        (the campaign lookup's included: she invented Varrowmere, 2026-11-17)."""
         tr = self.packet.tool_routing
         return bool((tr and tr.execution_status == ToolExecutionStatus.EXECUTED)
                     or self.campaign_pre_executed)
@@ -326,6 +326,30 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
     """Generator; returns a Routed."""
     routed = Routed(packet=packet)
     routed.lookup_recalled = earlier_lookup(agent, packet, user_input, session_id)
+    # 496d/n89x: a turn not addressed to her (she chose to chime in on a chat
+    # she overheard). No keyword fires a lookup ("search for it", a campaign
+    # name); a lookup runs only when the message asks for one, and then only
+    # a read-only pick gets past refuse_on_ambient in the routing loop.
+    if not (metadata or {}).get("addressed_to_gaia", True):
+        if routed.lookup_recalled:
+            return routed
+        from gaia_core.cognition.post_guard import chat_asks
+        if not chat_asks(user_input):
+            logger.info("Tool routing skipped: ambient turn, nothing asked for")
+            return routed
+        if skip_reason(routed, user_input, False, asks_sp):
+            return routed
+        if in_project_channel(session_id):
+            return routed
+        decide = False
+        if not agent._should_use_tool_routing(plan, user_input):
+            decide = bool(agent._decide_every_turn(
+                plan, user_input, intent_reading.minds if intent_reading is not None else None))
+            if not decide:
+                return routed
+        routed.packet, routed.ended = yield from route_loop(
+            agent, plan, packet, user_input, session_id, source, metadata, None, decide, False)
+        return routed
     tr = packet.tool_routing
     if (asks_for_web(user_input) and not routed.lookup_recalled
             and not (tr and tr.execution_status == ToolExecutionStatus.EXECUTED)):

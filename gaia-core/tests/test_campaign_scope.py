@@ -71,14 +71,14 @@ def _names(monkeypatch, names):
 
 
 def test_campaign_names_found_by_hash(monkeypatch):
-    _names(monkeypatch, ["Leshen", "Dusk in Leshen", "Llasak"])
-    assert cs.campaign_names_in("Can you look up Leshen in the Kanka campaign?") == ["Kanka", "Leshen"]
-    assert cs.campaign_names_in("What happens at Dusk in Leshen?") == ["Dusk", "Leshen"]
-    assert cs.campaign_names_in("Who rules Llasak's capital?") == ["Llasak"]
+    _names(monkeypatch, ["Varrowmere", "Dusk in Varrowmere", "Brennmark"])
+    assert cs.campaign_names_in("Can you look up Varrowmere in the Kanka campaign?") == ["Kanka", "Varrowmere"]
+    assert cs.campaign_names_in("What happens at Dusk in Varrowmere?") == ["Dusk", "Varrowmere"]
+    assert cs.campaign_names_in("Who rules Brennmark's capital?") == ["Brennmark"]
 
 
 def test_ordinary_words_are_not_campaign_names(monkeypatch):
-    _names(monkeypatch, ["Leshen"])
+    _names(monkeypatch, ["Varrowmere"])
     assert cs.campaign_names_in("What's the capital of Australia?") == []
     assert cs.campaign_names_in("") == []
 
@@ -86,28 +86,28 @@ def test_ordinary_words_are_not_campaign_names(monkeypatch):
 def test_no_campaign_reachable_means_no_names(monkeypatch):
     import time
     monkeypatch.setattr(cs, "_names_cache", {"at": time.time(), "hashes": frozenset(), "max_words": 1})
-    assert cs.campaign_names_in("Tell me about Leshen") == []
+    assert cs.campaign_names_in("Tell me about Varrowmere") == []
 
 
 def test_own_names_keep_campaign_names_off_the_web(monkeypatch):
     from gaia_core.cognition.nlu.intent_detection import is_own_name
-    _names(monkeypatch, ["Leshen"])
-    own = cs.campaign_names_in("look up Leshen in the Kanka campaign")
-    assert is_own_name("Leshen", own) and is_own_name("Kanka campaign", own)
+    _names(monkeypatch, ["Varrowmere"])
+    own = cs.campaign_names_in("look up Varrowmere in the Kanka campaign")
+    assert is_own_name("Varrowmere", own) and is_own_name("Kanka campaign", own)
 
 
 def test_entries_as_written_longest_first(monkeypatch):
-    _names(monkeypatch, ["Leshen", "Dusk in Leshen", "Llasak"])
-    assert cs.campaign_entries_in("What happens at Dusk in Leshen?") == ["Dusk in Leshen"]
-    assert cs.campaign_entries_in("What is Leshen, in the campaign?") == ["Leshen"]
-    assert cs.campaign_entries_in("Is Leshen in Llasak's south?") == ["Leshen", "Llasak"]
+    _names(monkeypatch, ["Varrowmere", "Dusk in Varrowmere", "Brennmark"])
+    assert cs.campaign_entries_in("What happens at Dusk in Varrowmere?") == ["Dusk in Varrowmere"]
+    assert cs.campaign_entries_in("What is Varrowmere, in the campaign?") == ["Varrowmere"]
+    assert cs.campaign_entries_in("Is Varrowmere in Brennmark's south?") == ["Varrowmere", "Brennmark"]
     assert cs.campaign_entries_in("what is the weather") == []
 
 
 def test_change_requests_go_to_routing():
-    assert cs.asks_for_change("Add to Leshen's entry that the lords meet at dusk")
-    assert cs.asks_for_change("Can you make a note about Llasak")
-    assert not cs.asks_for_change("What is Leshen?")
+    assert cs.asks_for_change("Add to Varrowmere's entry that the lords meet at dusk")
+    assert cs.asks_for_change("Can you make a note about Brennmark")
+    assert not cs.asks_for_change("What is Varrowmere?")
 
 
 class FakeModel:
@@ -120,16 +120,16 @@ class FakeModel:
 
 
 def test_change_params_from_a_narrow_answer():
-    m = FakeModel('```json\n{"entity": "leshen", "append_entry": "The Lords of Llasak meet at dusk."}\n```')
-    p = cs.change_params(m, "add to Leshen's entry that the Lords meet at dusk", ["Leshen", "Llasak"])
-    assert p == {"action": "update", "entity": "Leshen", "append_entry": "The Lords of Llasak meet at dusk."}
-    assert "Leshen, Llasak" in m.kw["messages"][0]["content"]
+    m = FakeModel('```json\n{"entity": "varrowmere", "append_entry": "The Lords of Brennmark meet at dusk."}\n```')
+    p = cs.change_params(m, "add to Varrowmere's entry that the Lords meet at dusk", ["Varrowmere", "Brennmark"])
+    assert p == {"action": "update", "entity": "Varrowmere", "append_entry": "The Lords of Brennmark meet at dusk."}
+    assert "Varrowmere, Brennmark" in m.kw["messages"][0]["content"]
 
 
 def test_change_params_rejects_an_entry_not_named_or_no_text():
-    assert cs.change_params(FakeModel('{"entity": "Oakhaven", "append_entry": "x"}'), "r", ["Leshen"]) is None
-    assert cs.change_params(FakeModel('{"entity": "Leshen", "append_entry": ""}'), "r", ["Leshen"]) is None
-    assert cs.change_params(FakeModel("I can't"), "r", ["Leshen"]) is None
+    assert cs.change_params(FakeModel('{"entity": "Oakhaven", "append_entry": "x"}'), "r", ["Varrowmere"]) is None
+    assert cs.change_params(FakeModel('{"entity": "Varrowmere", "append_entry": ""}'), "r", ["Varrowmere"]) is None
+    assert cs.change_params(FakeModel("I can't"), "r", ["Varrowmere"]) is None
 
 
 def test_a_stale_cache_is_served_while_it_refreshes(monkeypatch):
@@ -145,11 +145,11 @@ def test_a_stale_cache_is_served_while_it_refreshes(monkeypatch):
     monkeypatch.setattr(cs, "_fetch", slow_fetch)
     monkeypatch.setattr(cs, "_refresher", None)
     monkeypatch.setattr(cs, "_names_cache", {"at": time.time() - cs.NAME_TTL_S - 1,
-                                             "hashes": frozenset({cs._name_hash("Leshen")}), "max_words": 1})
+                                             "hashes": frozenset({cs._name_hash("Varrowmere")}), "max_words": 1})
     t = time.perf_counter()
-    assert cs.campaign_names_in("look up Leshen in the Kanka campaign") == ["Kanka", "Leshen"]
+    assert cs.campaign_names_in("look up Varrowmere in the Kanka campaign") == ["Kanka", "Varrowmere"]
     assert time.perf_counter() - t < 1
-    cs.campaign_names_in("Tell me about Leshen")
+    cs.campaign_names_in("Tell me about Varrowmere")
     gate.set()
     cs._refresher.join(2)
     assert calls == [1]   # one refresh, not one per turn
@@ -159,17 +159,17 @@ def test_before_the_first_fill_only_a_kanka_message_waits(monkeypatch):
     import time
     def fetch():
         time.sleep(0.3)
-        cs._names_cache.update(at=time.time(), hashes=frozenset({cs._name_hash("Leshen")}), max_words=1)
+        cs._names_cache.update(at=time.time(), hashes=frozenset({cs._name_hash("Varrowmere")}), max_words=1)
     monkeypatch.setattr(cs, "_fetch", fetch)
     monkeypatch.setattr(cs, "_refresher", None)
     monkeypatch.setattr(cs, "_names_cache", {"at": 0.0, "hashes": frozenset(), "max_words": 1})
     t = time.perf_counter()
-    assert cs.campaign_names_in("Tell me about Leshen") == []
+    assert cs.campaign_names_in("Tell me about Varrowmere") == []
     assert time.perf_counter() - t < 0.2
     cs._refresher.join(2)
     monkeypatch.setattr(cs, "_names_cache", {"at": 0.0, "hashes": frozenset(), "max_words": 1})
     monkeypatch.setattr(cs, "_refresher", None)
-    assert cs.campaign_names_in("look up Leshen in the Kanka campaign") == ["Kanka", "Leshen"]
+    assert cs.campaign_names_in("look up Varrowmere in the Kanka campaign") == ["Kanka", "Varrowmere"]
 
 
 def test_a_signed_cli_turn_gets_dm_view_and_an_unsigned_one_loses_it(monkeypatch):

@@ -20,11 +20,18 @@ TEXT_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".scss",
     ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
     ".md", ".txt", ".rst", ".csv", ".log", ".sh", ".bash", ".zsh",
-    ".env", ".dockerfile", ".xml", ".sql", ".graphql",
+    ".dockerfile", ".xml", ".sql", ".graphql",
 }
 
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
-WRITABLE_ROOTS = {"project"}
+# Roots the editor may save into: none unless FILE_WRITABLE_ROOTS names them
+# (production mounts /app and /knowledge read-only).
+def _writable_roots() -> set[str]:
+    return {r.strip() for r in os.environ.get("FILE_WRITABLE_ROOTS", "").split(",") if r.strip()}
+
+
+def _hidden(parts) -> bool:
+    return any(p.startswith(".") and p != ".." for p in parts)
 
 
 def _parse_roots() -> dict[str, Path]:
@@ -43,10 +50,14 @@ def _parse_roots() -> dict[str, Path]:
 
 
 def _safe_path(root: Path, subpath: str) -> Path:
-    """Resolve subpath under root, raising 403 on traversal."""
+    """Resolve subpath under root, raising 403 outside it or on a dot-name."""
+    if _hidden(Path(subpath).parts):
+        raise HTTPException(status_code=403, detail="Hidden files are not served")
     resolved = (root / subpath).resolve()
-    if not str(resolved).startswith(str(root)):
+    if not resolved.is_relative_to(root):
         raise HTTPException(status_code=403, detail="Path traversal blocked")
+    if _hidden(resolved.relative_to(root).parts):
+        raise HTTPException(status_code=403, detail="Hidden files are not served")
     return resolved
 
 
@@ -56,7 +67,7 @@ def _safe_path(root: Path, subpath: str) -> Path:
 async def list_roots():
     """Return configured file browser roots."""
     roots = _parse_roots()
-    return [{"name": name, "path": str(path), "writable": name in WRITABLE_ROOTS} for name, path in sorted(roots.items())]
+    return [{"name": name, "path": str(path), "writable": name in _writable_roots()} for name, path in sorted(roots.items())]
 
 
 # ── Browse ──────────────────────────────────────────────────────────────────
@@ -147,7 +158,7 @@ async def write_file(root: str, path: str, req: WriteRequest):
     if root not in roots:
         raise HTTPException(status_code=404, detail=f"Unknown root: {root}")
 
-    if root not in WRITABLE_ROOTS:
+    if root not in _writable_roots():
         raise HTTPException(status_code=403, detail=f"Root '{root}' is read-only")
 
     target = _safe_path(roots[root], path)

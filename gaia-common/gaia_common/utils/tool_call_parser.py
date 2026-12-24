@@ -120,6 +120,29 @@ def parse_meta_verb(raw: str) -> Optional[Dict[str, Any]]:
     return {"tool": verb, "params": params}
 
 
+_FENCE_RE = re.compile(r"^\s*(```|~~~)", re.MULTILINE)
+_OPEN_QUOTES = ("\u201c", "\u00ab", "\u300c", "\u2018")
+_CLOSE_QUOTES = {"\u201c": "\u201d", "\u00ab": "\u00bb", "\u300c": "\u300d", "\u2018": "\u2019"}
+
+
+def quoted_context(before: str) -> str:
+    """Where text that follows `before` sits, if it is quoted: "code block",
+    "blockquote", "inline code" or "quotation"; "" where a call can be."""
+    if len(_FENCE_RE.findall(before or "")) % 2:
+        return "code block"
+    line = (before or "").rsplit("\n", 1)[-1]
+    if line.lstrip().startswith(">"):
+        return "blockquote"
+    if line.replace("```", "").count("`") % 2:
+        return "inline code"
+    if line.count('"') % 2:
+        return "quotation"
+    for o in _OPEN_QUOTES:
+        if line.count(o) > line.count(_CLOSE_QUOTES[o]):
+            return "quotation"
+    return ""
+
+
 class ParseEventType(Enum):
     TEXT = "text"
     TOOL_CALL_DETECTED = "tool_call_detected"
@@ -156,6 +179,7 @@ class ToolCallParser:
         self._in_tool_calling_header = False
         self._pending_tool_calling_header = None
         self._tool_calls_found: List[Dict] = []
+        self._emitted = ""   # the plain text let through so far, to tell a quote from a call
 
     def reset(self):
         """Reset parser state for a new generation."""
@@ -165,6 +189,7 @@ class ToolCallParser:
         self._in_tool_calling_header = False
         self._pending_tool_calling_header = None
         self._tool_calls_found = []
+        self._emitted = ""
 
     def feed(self, token: str) -> List[ParseEvent]:
         """
@@ -219,13 +244,19 @@ class ToolCallParser:
                     _longest_tag = max(len(META_TOOL_OPEN), len(TOOL_RESPONSE_OPEN), len(TOOL_CALLING_OPEN_PREFIX))
                     safe_len = len(self._buffer) - _longest_tag
                     if safe_len > 0:
-                        events.append(ParseEvent(type=ParseEventType.TEXT, text=self._buffer[:safe_len]))
+                        events.append(self._text(self._buffer[:safe_len]))
                         self._buffer = self._buffer[safe_len:]
                     break
                 else:
                     # Emit text before the tag
                     if open_idx > 0:
-                        events.append(ParseEvent(type=ParseEventType.TEXT, text=self._buffer[:open_idx]))
+                        events.append(self._text(self._buffer[:open_idx]))
+                    if self._quoted(open_tag):
+                        # Quoted markup (a reply repeating what someone wrote)
+                        # is shown as written, never run.
+                        events.append(self._text(open_tag))
+                        self._buffer = self._buffer[open_idx + len(open_tag):]
+                        continue
                     self._buffer = self._buffer[open_idx + len(open_tag):]
                     if is_tool_calling:
                         self._in_tool_calling_header = True
@@ -281,6 +312,27 @@ class ToolCallParser:
 
         return events
 
+    def _text(self, text: str) -> ParseEvent:
+        self._emitted = (self._emitted + text)[-20000:]
+        return ParseEvent(type=ParseEventType.TEXT, text=text)
+
+    def _quoted(self, open_tag: str) -> bool:
+        """Whether a tag starting here sits inside quoted text rather than where
+        the model makes a call: a blockquote line, an open quotation mark or
+        inline code span on its line, or (QUOTED_TOOL_CALL_MODE=enforce) a
+        fenced code block."""
+        where = quoted_context(self._emitted)
+        if not where:
+            return False
+        if where == "code block":
+            from gaia_common.utils.flag_defaults import quoted_tool_call_mode
+            if quoted_tool_call_mode() != "enforce":
+                logger.warning("harden-log: tool call %s inside a code block would be shown as text under "
+                               "QUOTED_TOOL_CALL_MODE=enforce; running it", open_tag)
+                return False
+        logger.info("Tool-call markup inside %s shown as text, not run", where)
+        return True
+
     def drain(self) -> str:
         """The plain text held back in case it opens a tool call, handed over
         now (a flush in the stream: that message is complete). Nothing while
@@ -288,6 +340,7 @@ class ToolCallParser:
         if self._in_tool_call or self._in_tool_calling_header:
             return ""
         text, self._buffer = self._buffer, ""
+        self._emitted = (self._emitted + text)[-20000:]
         return text
 
     def flush(self) -> List[ParseEvent]:

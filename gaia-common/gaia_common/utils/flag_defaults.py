@@ -80,3 +80,93 @@ def autoload_models() -> bool:
                 "only makes entrypoint.sh load the engine's weights at start.")
         return AUTOLOAD_MODELS_DEFAULT
     return os.getenv("GAIA_AUTOLOAD_MODELS", "0").strip() == "1"
+
+
+# SERVICE_AUTH_MODE: how a service treats a call without a valid service
+# signature (service_auth.py, the doctor and the monkey read the same flag).
+# log: the call goes through and a "harden-log:" warning names the caller and
+# route; enforce: the call is refused with 401. Unknown values read as log.
+SERVICE_AUTH_MODE_DEFAULT = "log"
+
+
+def service_auth_mode() -> str:
+    raw = os.getenv("SERVICE_AUTH_MODE", "log").strip().lower()
+    return "enforce" if raw == "enforce" else SERVICE_AUTH_MODE_DEFAULT
+
+
+def service_auth_dev() -> bool:
+    """GAIA_SERVICE_AUTH_DEV=1: a service with no service key lets calls through
+    in enforce mode too (throwaway and development runs only)."""
+    return truthy(os.getenv("GAIA_SERVICE_AUTH_DEV", "0"))
+
+def mcp_speaker_mode() -> str:
+    """MCP_SPEAKER_MODE=log|enforce (default log): who asked for a call.
+    enforce: gaia-mcp refuses a T2 call that carries no speaker (or one that
+    isn't a mapping), refuses to park a T3 request from someone other than
+    Azrael, and approves a code only when Azrael's turn sent it; gaia-core
+    doesn't forward a code typed by anyone else. log: those go on as before and
+    each is logged at WARNING with the prefix "harden-log:"."""
+    v = os.getenv("MCP_SPEAKER_MODE", "log").strip().lower()
+    return "enforce" if v == "enforce" else "log"
+
+def _mode(name: str, raw: str) -> str:
+    """log|enforce. Anything else is log: a typo never cuts a caller off."""
+    value = (raw or "").strip().lower()
+    if value not in ("log", "enforce"):
+        if value:
+            logger.warning("%s=%r is not log or enforce; using log", name, raw)
+        return "log"
+    return value
+
+
+def operator_identity_mode() -> str:
+    """OPERATOR_IDENTITY_MODE: enforce = operator only from a signed transport
+    (and never for a packet with no source); log = the label still decides,
+    and a turn that enforce would not treat as the operator is logged."""
+    return _mode("OPERATOR_IDENTITY_MODE", os.getenv("OPERATOR_IDENTITY_MODE", "log"))
+
+
+def quoted_tool_call_mode() -> str:
+    """QUOTED_TOOL_CALL_MODE: enforce = a tool call inside a fenced code block
+    of a reply is shown as text, not run; log = it runs, and is logged."""
+    return _mode("QUOTED_TOOL_CALL_MODE", os.getenv("QUOTED_TOOL_CALL_MODE", "log"))
+
+# READ_FILE_SCOPE_MODE: gaia-mcp's read_file keeps out of version-control
+# internals, logs, conversation transcripts and session stores. "log" (the
+# default) still reads them and logs each read it would refuse with the
+# prefix "harden-log:"; "enforce" refuses them.
+READ_FILE_SCOPE_MODE_DEFAULT = "log"
+
+
+def read_file_scope_mode() -> str:
+    """READ_FILE_SCOPE_MODE: "log" or "enforce"; anything else reads as log."""
+    raw = os.getenv("READ_FILE_SCOPE_MODE", "log").strip().lower()
+    return "enforce" if raw == "enforce" else READ_FILE_SCOPE_MODE_DEFAULT
+
+# Edge hardening switches. "log" lets a request through and logs, at WARNING
+# with the prefix "harden-log:", what enforce would refuse; "enforce" refuses.
+_MODES = ("log", "enforce")
+
+
+def _mode(name: str, raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if value in _MODES:
+        return value
+    if value:
+        logger.warning("%s=%r is not one of %s; using log", name, raw, "/".join(_MODES))
+    return "log"
+
+
+def web_auth_mode() -> str:
+    """WEB_AUTH_MODE: gaia-web's operator login and dashboard-header check."""
+    return _mode("WEB_AUTH_MODE", os.getenv("WEB_AUTH_MODE", "log"))
+
+
+def trusted_host_mode() -> str:
+    """TRUSTED_HOST_MODE: the Host header allowlist on every HTTP service."""
+    return _mode("TRUSTED_HOST_MODE", os.getenv("TRUSTED_HOST_MODE", "log"))
+
+
+def terminal_enabled() -> bool:
+    """TERMINAL_ENABLED: gaia-web's container terminal websocket. Off unless set."""
+    return truthy(os.getenv("TERMINAL_ENABLED", "0"))

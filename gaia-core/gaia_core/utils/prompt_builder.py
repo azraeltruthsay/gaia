@@ -544,6 +544,15 @@ def offers_tools(intent: str, packet=None) -> bool:
     """
     if (intent or "").lower() in TOOL_FREE_INTENTS:
         return False
+    if packet is not None:
+        # nxxl: a plain creative ask ("make a haiku") gets no tool schema; with
+        # it in front of her she called poetry(rhyme) instead of writing.
+        try:
+            from gaia_core.cognition.nlu.intent_detection import needs_no_tool
+            if needs_no_tool(getattr(getattr(packet, "content", None), "original_prompt", "") or ""):
+                return False
+        except Exception:
+            logger.debug("creative-request check failed (non-fatal)", exc_info=True)
     return not (packet is not None and tool_already_executed(packet))
 
 
@@ -705,6 +714,12 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
                 messages[0] = {**messages[0], "content": f"{messages[0]['content']}\n\n{_recap}"}
     except Exception:
         logger.debug("Speaker line unavailable", exc_info=True)
+    try:   # its long lines are left out of replies to anyone but Azrael
+        from gaia_core.cognition.voice_gate import remember_system_prompt
+        if messages and messages[0].get("role") == "system":
+            remember_system_prompt(str(messages[0].get("content") or ""))
+    except Exception:
+        logger.debug("system prompt not remembered for the reply scrub", exc_info=True)
     return messages
 
 
@@ -1102,7 +1117,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 "and hands you the result next turn. Worked example:\n"
                 "  User: What's in my D&D campaign?\n"
                 "  You: Let me pull that from the campaign knowledge base.\n"
-                "  <tool_call>{\"tool\": \"worldbuild\", \"action\": \"search\", \"query\": \"Leshen\"}</tool_call>\n"
+                "  <tool_call>{\"tool\": \"worldbuild\", \"action\": \"search\", \"query\": \"Varrowmere\"}</tool_call>\n"
                 "Never invent file contents, campaign details, or search results — "
                 "call the tool instead. Use only actions from the tool catalog."
             )

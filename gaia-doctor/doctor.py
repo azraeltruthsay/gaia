@@ -205,8 +205,14 @@ COMPOSE_SANITY_INTERVAL = int(os.environ.get("COMPOSE_SANITY_INTERVAL", "3600"))
 # Self-deploy supervision (kmcb) — manifest drop-box + deadman rollback.
 # Contract: contracts/schemas/restart_manifest.yaml
 # Design:   knowledge/blueprints/GAIA_SELF_RESTART.md
-RESTART_REQUESTS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "restart_requests"
-LKG_FILE = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "lkg.json"
+# The drop-box lives on a volume only gaia-core (writer) and the doctor mount
+# (gaia_common.utils.codemind_manifest.restart_requests_dir). The old /shared
+# drop-box is no longer read: a manifest found there is logged and left alone.
+RESTART_REQUESTS_DIR = Path(os.environ.get("GAIA_DEPLOY_REQUESTS_DIR")
+                            or "/deploy_requests/restart_requests")
+LEGACY_RESTART_REQUESTS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "restart_requests"
+# The last-known-good commit is the orchestrator's (GET /deploy/lkg), kept on
+# a volume only it mounts.
 SELF_DEPLOY_ENABLED = os.environ.get("SELF_DEPLOY_ENABLED", "0") == "1"
 DEADMAN_TIMEOUT = int(os.environ.get("DEADMAN_TIMEOUT", "300"))
 # Battery slice: CPU-aware since nfi3 — a small section with a per-query
@@ -276,6 +282,19 @@ def _read_tenant_policy_safe() -> dict:
     return {}
 
 
+def _read_outbound_privacy_safe() -> dict | None:
+    """2o3b: how often gaia-mcp's outbound privacy check blocked or trimmed a
+    call (counts and kinds only, never what matched)."""
+    path = Path(os.environ.get("OUTBOUND_PRIVACY_STATS", "/shared/privacy/outbound.json"))
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict):
+            return {k: data.get(k) for k in ("blocked", "redacted", "by_kind", "by_method", "last_at", "last")}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
+
 def _tenant_default_stopped(name: str) -> bool:
     """85mb: durable per-container policy — a tenant whose default lifecycle
     is 'stopped' is engaged only for testing; the doctor must not revive it.
@@ -290,6 +309,84 @@ _SELF_DEPLOY_SERVICES: dict = {
     "study": "gaia-study", "audio": "gaia-audio",
     "orchestrator": "gaia-orchestrator", "common": None,
 }
+# Logical service -> its source dir under candidates/
+_SELF_DEPLOY_SRC_DIRS: dict = {
+    "core": "gaia-core", "web": "gaia-web", "mcp": "gaia-mcp",
+    "study": "gaia-study", "audio": "gaia-audio",
+    "orchestrator": "gaia-orchestrator", "common": "gaia-common",
+}
+
+# Files that never self-deploy: a manifest touching one goes to the
+# architect queue. Repo paths, with or without the candidates/ prefix ("*"
+# also matches "/"). Kept in step with gaia_common/utils/protected_paths.py
+# (CodeMind's copy) by tests/test_self_deploy_gates.py.
+PROTECTED_REPO_PATHS: tuple = (
+    "gaia-common/gaia_common/utils/service_auth.py",
+    "gaia-common/gaia_common/utils/domain_tools.py",
+    "gaia-common/gaia_common/utils/totp.py",
+    "gaia-common/gaia_common/utils/outbound_privacy.py",
+    "gaia-common/gaia_common/utils/untrusted.py",
+    "gaia-common/gaia_common/utils/flag_defaults.py",
+    "gaia-common/gaia_common/utils/protected_paths.py",
+    "gaia-core/gaia_core/cognition/told_facts.py",
+    "gaia-core/gaia_core/utils/cli_auth.py",
+    "gaia-core/gaia_core/utils/mcp_client.py",
+    "gaia-common/gaia_common/utils/codemind_*.py",
+    "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
+    "gaia-mcp/gaia_mcp/approval.py",
+    "gaia-mcp/gaia_mcp/authority_pin.py",
+    "gaia-mcp/gaia_mcp/server.py",
+    "gaia-mcp/gaia_mcp/tools.py",
+    "gaia-mcp/gaia_mcp/main.py",
+    "gaia-doctor/*",
+    "gaia-orchestrator/gaia_orchestrator/main.py",
+)
+PROTECTED_NAMES: tuple = ("docker-compose*.yml", "docker-compose*.yaml", "Dockerfile*")
+
+
+def is_protected_path(path: str) -> bool:
+    """True when a change to this repo file must go to the architect."""
+    import fnmatch
+    from pathlib import PurePosixPath
+    if not isinstance(path, str) or not path:
+        return False
+    pp = PurePosixPath(path.replace("\\", "/"))
+    if any(fnmatch.fnmatchcase(pp.name, pat) for pat in PROTECTED_NAMES):
+        return True
+    parts = [x for x in pp.parts if x not in ("", "/", ".")]
+    if "candidates" in parts:
+        idx = len(parts) - 1 - parts[::-1].index("candidates")
+        parts = parts[idx + 1:]
+    else:
+        start = next((i for i, x in enumerate(parts) if x.startswith("gaia-")), None)
+        if start is None:
+            return False
+        parts = parts[start:]
+    rel = "/".join(parts)
+    return any(fnmatch.fnmatchcase(rel, pat) for pat in PROTECTED_REPO_PATHS)
+
+
+def manifest_file_problems(manifest: dict) -> tuple:
+    """(reason, protected): why a manifest's promote_files can't deploy as
+    written (None if they can), and the protected files among them.
+
+    Every file must be a plain candidates/<service dir>/... path belonging to
+    one of the manifest's services; common never deploys alone."""
+    services = manifest.get("services") or []
+    if not isinstance(services, list) or not all(isinstance(x, str) for x in services):
+        return "services must be a list of names", []
+    if set(services) == {"common"}:
+        return "common is a library: it deploys with a service that loads it", []
+    files = manifest.get("promote_files") or []
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+        return "promote_files must be a list of paths", []
+    allowed = {f"candidates/{_SELF_DEPLOY_SRC_DIRS[x]}/" for x in services if x in _SELF_DEPLOY_SRC_DIRS}
+    for f in files:
+        if f.startswith("/") or ".." in f.split("/") or "\\" in f:
+            return f"illegal path {f!r}", []
+        if not f.startswith(tuple(allowed)):
+            return f"{f!r} is not in the listed services {sorted(services)}", []
+    return None, [f for f in files if is_protected_path(f)]
 
 
 MONKEY_ENDPOINT = os.environ.get("MONKEY_ENDPOINT", "http://gaia-monkey:6420")
@@ -302,6 +399,171 @@ logging.basicConfig(
     datefmt="%Y-%m-%dT%H:%M:%S",
 )
 log = logging.getLogger("gaia-doctor")
+
+# ---------------------------------------------------------------------------
+# Service signatures (stdlib copy of gaia_common.utils.service_auth's v2 format)
+# ---------------------------------------------------------------------------
+# The doctor signs every call it makes to a gaia-* host and checks the
+# signature on its own POST routes. SERVICE_AUTH_MODE=log (default) lets an
+# unsigned POST through and logs "harden-log:"; enforce answers it 401.
+
+import hmac as _hmac
+import io as _io
+import secrets as _secrets_mod
+import urllib.request as _urlreq
+from urllib.parse import unquote as _unquote, urlsplit as _urlsplit
+
+_SVC_AUTH_HEADER = "X-GAIA-Auth"
+_SVC_AUTH_HEADER_V2 = "X-GAIA-Auth-V2"
+_SVC_UNSIGNED = "UNSIGNED"
+_SVC_TOLERANCE = 30
+_svc_nonces = {}
+_svc_nonce_lock = threading.Lock()
+_svc_key_cache = []
+
+
+def _svc_key():
+    """The shared service key (Docker secret, GAIA_SERVICE_KEY_PATH, or env)."""
+    if _svc_key_cache:
+        return _svc_key_cache[0]
+    key = None
+    for path in ("/run/secrets/gaia_service_key", os.environ.get("GAIA_SERVICE_KEY_PATH", "")):
+        if path and os.path.exists(path):
+            try:
+                with open(path, "rb") as fh:
+                    key = fh.read().strip() or None
+            except OSError:
+                key = None
+            if key:
+                break
+    if not key and os.environ.get("GAIA_SERVICE_KEY"):
+        key = os.environ["GAIA_SERVICE_KEY"].encode()
+    _svc_key_cache.append(key)
+    return key
+
+
+def _svc_mode():
+    return "enforce" if os.environ.get("SERVICE_AUTH_MODE", "log").strip().lower() == "enforce" else "log"
+
+
+def _svc_dev():
+    return os.environ.get("GAIA_SERVICE_AUTH_DEV", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _svc_digest(body):
+    if body is None:
+        return _SVC_UNSIGNED
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    if isinstance(body, (bytes, bytearray)):
+        return hashlib.sha256(bytes(body)).hexdigest()
+    return _SVC_UNSIGNED
+
+
+def _svc_mac(key, ts, nonce, method, path, query, digest):
+    msg = "\n".join(["gaia-svc/v2", ts, nonce, method.upper(), path, query, digest]).encode("utf-8")
+    return _hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def svc_sign_headers(method, target, body=None, key=None, ts=None, nonce=None):
+    """Signature headers for one outbound request ({} without a key)."""
+    key = key if key is not None else _svc_key()
+    if not key:
+        return {}
+    parts = _urlsplit(target or "/")
+    path, query = _unquote(parts.path or "/"), parts.query
+    ts_s = str(int(time.time()) if ts is None else int(ts))
+    nonce = nonce or _secrets_mod.token_hex(8)
+    method = (method or "GET").upper()
+    legacy = _hmac.new(key, f"{ts_s}:{method}:{path}".encode(), hashlib.sha256).hexdigest()
+    return {
+        _SVC_AUTH_HEADER_V2: f"v2:{ts_s}:{nonce}:{_svc_mac(key, ts_s, nonce, method, path, query, _svc_digest(body))}",
+        _SVC_AUTH_HEADER: f"{ts_s}:{legacy}",
+    }
+
+
+def svc_verify(value, method, path, query, body, unsigned_ok, key=None, now=None):
+    """"ok", or why a v2 header doesn't check (missing, invalid, stale,
+    replayed-nonce, body-not-signed, no-key)."""
+    key = key if key is not None else _svc_key()
+    if not key:
+        return "no-key"
+    if not value:
+        return "missing"
+    parts = value.split(":")
+    if len(parts) != 4 or parts[0] != "v2" or not parts[2] or len(parts[3]) != 64:
+        return "invalid"
+    _, ts_s, nonce, sig = parts
+    now = time.time() if now is None else now
+    try:
+        if abs(now - int(ts_s)) > _SVC_TOLERANCE:
+            return "stale"
+    except ValueError:
+        return "invalid"
+    unsigned = _hmac.compare_digest(sig, _svc_mac(key, ts_s, nonce, method, path, query, _SVC_UNSIGNED))
+    if not unsigned and not _hmac.compare_digest(
+            sig, _svc_mac(key, ts_s, nonce, method, path, query, _svc_digest(body or b""))):
+        return "invalid"
+    with _svc_nonce_lock:
+        for n, t in list(_svc_nonces.items()):
+            if now - t > 2 * _SVC_TOLERANCE:
+                del _svc_nonces[n]
+        if nonce in _svc_nonces:
+            return "replayed-nonce"
+        _svc_nonces[nonce] = now
+    if unsigned and not unsigned_ok:
+        return "body-not-signed"
+    return "ok"
+
+
+class _SvcSigningHandler(_urlreq.BaseHandler):
+    """Signs urllib requests bound for a gaia-* host."""
+    handler_order = 900
+
+    def http_request(self, req):
+        try:
+            host = (req.host or "").split(":")[0].lower()
+            if host.startswith("gaia-") and not req.has_header(_SVC_AUTH_HEADER_V2.capitalize()):
+                data = req.data if isinstance(req.data, (bytes, bytearray)) else None
+                for k, v in svc_sign_headers(req.get_method(), req.selector, data).items():
+                    req.add_unredirected_header(k, v)
+        except Exception:
+            log.debug("could not sign outbound request", exc_info=True)
+        return req
+
+    https_request = http_request
+
+
+def install_outbound_signing():
+    """Every urlopen() in this process signs calls to gaia-* hosts."""
+    _urlreq.install_opener(_urlreq.build_opener(_SvcSigningHandler()))
+
+
+def _svc_check_post(handler, body):
+    """True when a POST may run. Logs or refuses an unsigned one per
+    SERVICE_AUTH_MODE."""
+    client = handler.client_address[0] if handler.client_address else "?"
+    parts = _urlsplit(handler.path)
+    path, query = _unquote(parts.path or "/"), parts.query
+    ctype = (handler.headers.get("Content-Type") or "").lower()
+    unsigned_ok = ctype.startswith("multipart/") or not body
+    verdict = svc_verify(handler.headers.get(_SVC_AUTH_HEADER_V2, ""), "POST", path, query,
+                         body, unsigned_ok)
+    if verdict == "ok":
+        return True
+    mode = _svc_mode()
+    if mode == "enforce" and not (verdict == "no-key" and _svc_dev()):
+        log.warning("Service auth REJECTED: POST %s (from %s, %s)", path, client, verdict)
+        return False
+    if mode != "enforce":
+        log.warning("harden-log: service-auth gaia-doctor would refuse POST %s from %s (%s)",
+                    path, client, verdict)
+    return True
+
+
+# A maintenance window longer than this is clamped: a stuck flag would keep
+# the doctor from healing anything.
+MAINTENANCE_TTL_MAX_SECONDS = 86400
 
 # ---------------------------------------------------------------------------
 # Service registry
@@ -812,6 +1074,25 @@ def _manifest_archive(path: Path) -> None:
         log.warning("Failed to archive manifest %s", path, exc_info=True)
 
 
+_legacy_manifests_noted: set = set()
+
+
+def _note_legacy_manifests() -> None:
+    """Log (once each) manifests left in the old /shared drop-box; they are
+    never acted on."""
+    if LEGACY_RESTART_REQUESTS_DIR == RESTART_REQUESTS_DIR:
+        return
+    try:
+        pending = sorted(LEGACY_RESTART_REQUESTS_DIR.glob("*.json"))
+    except OSError:
+        return
+    for p in pending:
+        if p.name not in _legacy_manifests_noted:
+            _legacy_manifests_noted.add(p.name)
+            log.warning("Self-deploy manifest %s in %s ignored: the drop-box is %s",
+                        p.name, LEGACY_RESTART_REQUESTS_DIR, RESTART_REQUESTS_DIR)
+
+
 def process_restart_manifests() -> None:
     """Poll-cycle hook: pick up at most one pending restart manifest.
 
@@ -820,6 +1101,7 @@ def process_restart_manifests() -> None:
     the manifest stays pending for the next cycle.
     """
     global _self_deploy_running
+    _note_legacy_manifests()
     if _self_deploy_running or not RESTART_REQUESTS_DIR.exists():
         return
     for path in sorted(RESTART_REQUESTS_DIR.glob("*.json")):
@@ -846,6 +1128,23 @@ def process_restart_manifests() -> None:
             reason = "the deadman supervisor cannot supervise its own restart"
         elif not set(manifest["services"]) <= set(_SELF_DEPLOY_SERVICES):
             reason = f"unknown services: {sorted(set(manifest['services']) - set(_SELF_DEPLOY_SERVICES))}"
+        protected: list = []
+        if not reason:
+            reason, protected = manifest_file_problems(manifest)
+        if not reason and protected:
+            # Never self-deployed: staged for the Architect, like image tier.
+            log.warning("Self-deploy %s staged to architect queue: protected file(s) %s", mid, protected)
+            record_drift_alert("self_deploy_architect", mid, f"protected files: {protected}")
+            _manifest_write(path, manifest, status="awaiting_architect", protected_files=protected,
+                            result={"reason": "protected files go to the Architect",
+                                    "completed_at": _utcnow_iso()})
+            try:
+                ARCHITECT_QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+                path.rename(ARCHITECT_QUEUE_DIR / path.name)
+            except OSError:
+                log.warning("Failed to stage %s to architect queue", mid, exc_info=True)
+                _manifest_archive(path)
+            continue
         if reason:
             log.warning("Self-deploy %s REJECTED: %s", mid, reason)
             record_drift_alert("self_deploy_rejected", mid, reason)
@@ -935,7 +1234,8 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
         if promote_files:
             try:
                 pres = _orch_json("/deploy/promote",
-                                  payload={"files": promote_files}, timeout=60)
+                                  payload={"files": promote_files,
+                                           "services": manifest["services"]}, timeout=60)
                 if not pres.get("ok"):
                     raise RuntimeError(f"promote errors: {pres.get('errors')}")
                 log.warning("SELF-DEPLOY %s: promoted %d file(s) candidates->prod",
@@ -1007,12 +1307,6 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
             except Exception as e:
                 # 409 = nothing staged (change was committed already) — non-fatal
                 log.warning("Self-deploy %s: auto-commit skipped/failed: %s", mid, e)
-            if commit_sha:
-                try:
-                    LKG_FILE.write_text(json.dumps(
-                        {"sha": commit_sha, "manifest_id": mid, "time": _utcnow_iso()}, indent=2))
-                except OSError:
-                    log.warning("Failed to rotate lkg.json", exc_info=True)
             log.warning("SELF-DEPLOY %s: DEPLOYED (commit=%s)", mid, (commit_sha or "none")[:8])
             _manifest_write(path, manifest, status="deployed",
                             result={"health_ok": True, "battery_score": battery_score,
@@ -1020,9 +1314,12 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
         else:
             rb_sha = pre_sha
             try:
-                rb_sha = json.loads(LKG_FILE.read_text()).get("sha") or pre_sha
-            except (OSError, json.JSONDecodeError):
-                pass
+                lkg = _orch_json("/deploy/lkg", timeout=10).get("sha")
+                if isinstance(lkg, str) and lkg:
+                    rb_sha = lkg
+            except Exception as e:
+                log.warning("Self-deploy %s: no last-known-good from the orchestrator (%s); "
+                            "rolling back to the pre-deploy commit", mid, e)
             log.error("SELF-DEPLOY %s: DEADMAN FAILED (%s) — rolling back to %s",
                       mid, detail, rb_sha[:8])
             captured = ""
@@ -1698,6 +1995,24 @@ def repair_candidate_file(service: str, file_path: str, max_retries: int = 3) ->
     }
 
 
+def chaos_target_problem(service, file_path) -> str | None:
+    """Why a chaos notification can't be acted on, or None. Drills are on
+    candidates only: the service is a known *-candidate container and the
+    file sits inside that candidate's own source tree."""
+    if not isinstance(service, str) or not service.endswith("-candidate") \
+            or service not in SERVICE_CODE_DIRS:
+        return f"not a candidate service: {service!r}"
+    if not isinstance(file_path, str) or not file_path or file_path.startswith("/") \
+            or ".." in file_path.replace("\\", "/").split("/"):
+        return f"not a repo-relative file: {file_path!r}"
+    code_dir = SERVICE_CODE_DIRS[service]
+    try:
+        (GAIA_PROJECT_ROOT / file_path).resolve().relative_to(code_dir.resolve())
+    except (OSError, ValueError):
+        return f"{file_path!r} is not in {service}'s source"
+    return None
+
+
 def _handle_chaos_notification(data: dict):
     """Handle notification from monkey about injected chaos fault.
 
@@ -1705,6 +2020,10 @@ def _handle_chaos_notification(data: dict):
     """
     service = data.get("service", "")
     file_path = data.get("file", "")
+    problem = chaos_target_problem(service, file_path)
+    if problem:
+        log.warning("Chaos notification ignored: %s", problem)
+        return
     fault = data.get("fault", "unknown")
     difficulty = data.get("difficulty", 1)
 
@@ -2517,10 +2836,12 @@ def _check_authority_pin():
     global _authority_pin
     try:
         resp = urlopen(MCP_HEALTH_URL, timeout=5)
-        pin = json.loads(resp.read().decode("utf-8")).get("authority") or {}
+        health = json.loads(resp.read().decode("utf-8"))
+        pin = health.get("authority") or {}
     except Exception:
         return   # gaia-mcp's own health check covers it being down
     _authority_pin = pin
+    _check_approvals(health.get("approvals") or {})
     status = pin.get("status")
     why = None
     if status == "differs":
@@ -2537,6 +2858,24 @@ def _check_authority_pin():
         raise_alarm("authority_pin", why)
     elif not why:
         _alarmed_services.discard("authority_pin")
+
+
+_approvals: dict = {}
+
+
+def _check_approvals(stats: dict):
+    """gaia-mcp locks approvals after repeated wrong authenticator codes;
+    say so while it lasts, with the counts."""
+    global _approvals
+    _approvals = dict(stats)
+    if stats.get("locked"):
+        if "approval_lockout" not in _alarmed_services:
+            raise_alarm("approval_lockout",
+                        f"gaia-mcp locked approvals until {stats.get('locked_until')} UTC after "
+                        f"repeated wrong authenticator codes ({stats.get('failed_codes_total')} wrong "
+                        f"in all, {stats.get('dropped_after_failed_codes')} action(s) dropped)")
+    else:
+        _alarmed_services.discard("approval_lockout")
 
 
 # ── Neural Handoff (gqqd) ────────────────────────────────────────────────
@@ -4247,6 +4586,7 @@ def _build_status() -> dict:
         "cfr_library": {k: _cfr_library[k] for k in ("running", "last")},
         "blueprint_gate": {"last": _gate_state["last"], "deploys_held": sorted(_gate_waiting)},
         "cognitive_index": dict(_cil_index),
+        "approvals": dict(_approvals),
         "authority_pin": {k: v for k, v in _authority_pin.items() if k != "changes"}
                          | {"changes": (_authority_pin.get("changes") or [])[:20]},
         "active_alarms": list(_alarmed_services),
@@ -4284,6 +4624,7 @@ def _build_status() -> dict:
         },
         "vram_tenant_guard": _read_tenant_guard_safe(),
         "tenant_policy": _read_tenant_policy_safe() or None,
+        "outbound_privacy": _read_outbound_privacy_safe(),
         "self_deploy": {
             "enabled": SELF_DEPLOY_ENABLED,
             "executing": _self_deploy_running,
@@ -4451,8 +4792,63 @@ def _close_old_log_indexes(today=None) -> dict:
             "open_days": LOG_OPEN_DAYS, "at": datetime.now(timezone.utc).isoformat()}
 
 
+# Host header allowlist (TRUSTED_HOST_MODE=log|enforce, default log): the
+# shared check from gaia-common when it's importable, else the same rule here.
+try:
+    from gaia_common.utils.trusted_host import check_host as _check_host
+except ImportError:
+    _TH_LOG_EVERY_S = 300.0
+    _th_last_logged = {}
+
+    def _check_host(service, header, method, path, client="?"):
+        if path == "/health" and method in ("GET", "HEAD"):
+            return True
+        raw = os.environ.get("TRUSTED_HOSTS", "")
+        hosts = {h.strip().lower() for h in raw.split(",") if h.strip()}
+        if not hosts:
+            hosts = {"localhost", "127.0.0.1", "::1", service, service + "-candidate"}
+            try:
+                import socket
+                hosts.add(socket.gethostname().lower())
+            except OSError:
+                pass
+        for extra in (os.environ.get("TRUSTED_HOSTS_EXTRA", ""), os.environ.get("WG_BIND", "")):
+            hosts |= {h.strip().lower() for h in extra.split(",") if h.strip()}
+        name = (header or "").strip().lower()
+        if name.startswith("["):
+            name = name[1:name.find("]")] if "]" in name else ""
+        elif name.count(":") == 1:
+            name = name.split(":", 1)[0]
+        if name and (name in hosts or any(h.startswith("*.") and name.endswith(h[1:]) for h in hosts)):
+            return True
+        mode = os.environ.get("TRUSTED_HOST_MODE", "log").strip().lower()
+        enforce = mode == "enforce"
+        key = (name, client)
+        now = time.monotonic()
+        if enforce or now - _th_last_logged.get(key, -_TH_LOG_EVERY_S) >= _TH_LOG_EVERY_S:
+            _th_last_logged[key] = now
+            log.warning("harden-log: trusted-host %s Host=%r %s %s from %s (%s)",
+                        "refused" if enforce else "would refuse", header, method, path, client, service)
+        return not enforce
+
+
 class DoctorHandler(BaseHTTPRequestHandler):
+    def _host_ok(self):
+        client = self.client_address[0] if self.client_address else "?"
+        if _check_host("gaia-doctor", self.headers.get("Host"), self.command,
+                       self.path.split("?", 1)[0], client):
+            return True
+        body = b"Invalid host header"
+        self.send_response(400)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def do_GET(self):
+        if not self._host_ok():
+            return
         if self.path == "/health":
             self._json_response(200, {"status": "healthy", "service": "gaia-doctor"})
         elif self.path == "/status":
@@ -4523,6 +4919,15 @@ class DoctorHandler(BaseHTTPRequestHandler):
             self._json_response(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._host_ok():
+            return
+        content_length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(content_length) if content_length > 0 else b""
+        if not _svc_check_post(self, raw):
+            self._json_response(401, {"error": "Invalid or missing service authentication"})
+            return
+        # The routes below read the body themselves; hand them the bytes read here.
+        self.rfile = _io.BytesIO(raw)
         if self.path == "/cognitive/run":
             self._cognitive_run()
         elif self.path == "/pipeline/run":
@@ -4537,6 +4942,11 @@ class DoctorHandler(BaseHTTPRequestHandler):
             reason = params.get("reason", "manual")
             entered_by = params.get("entered_by", "api")
             ttl_seconds = params.get("ttl_seconds")
+            try:
+                ttl_seconds = (None if ttl_seconds is None
+                               else max(1, min(int(ttl_seconds), MAINTENANCE_TTL_MAX_SECONDS)))
+            except (TypeError, ValueError):
+                ttl_seconds = None
             result = enter_maintenance(reason=reason, entered_by=entered_by, ttl_seconds=ttl_seconds)
             log.warning("🔧 MAINTENANCE MODE ENTERED: %s (by %s, ttl=%ss)",
                         reason, entered_by, result.get("ttl_seconds"))
@@ -4559,6 +4969,13 @@ class DoctorHandler(BaseHTTPRequestHandler):
                 data = json.loads(body)
             except json.JSONDecodeError:
                 data = {}
+            if not isinstance(data, dict):
+                data = {}
+            problem = chaos_target_problem(data.get("service", ""), data.get("file", ""))
+            if problem:
+                log.warning("Chaos notification refused: %s", problem)
+                self._json_response(400, {"status": "refused", "reason": problem})
+                return
             # Spawn background thread to handle repair — return immediately
             thread = threading.Thread(target=_handle_chaos_notification, args=(data,), daemon=True)
             thread.start()
@@ -4890,6 +5307,7 @@ def main():
     log.info("gaia-doctor starting (poll=%ds, threshold=%d, cooldown=%ds)",
              POLL_INTERVAL, FAILURE_THRESHOLD, RESTART_COOLDOWN)
     _init_state()
+    install_outbound_signing()
     start_http_server()
 
     while True:

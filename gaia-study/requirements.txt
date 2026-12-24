@@ -14,7 +14,8 @@ chromadb>=0.4.24
 
 # QLoRA training dependencies
 # Gemma 4 (gemma4 model_type) requires transformers >=5.5.0
-# Prior <5.0 pin was for 8B OOM; fixed via ThreadPoolExecutor monkey-patch
+# Prior <5.0 pin was for 8B OOM regression in core_model_loading.py;
+# fixed via ThreadPoolExecutor monkey-patch in adaptive_subprocess.py
 transformers>=5.5.0
 peft>=0.13.0
 bitsandbytes>=0.44.0
@@ -23,8 +24,7 @@ trl>=0.12.0
 accelerate>=1.0.0
 
 # Quantization toolchain (merge+requantize pipeline)
-# AutoAWQ: bf16 → AWQ quantization (GPU, ~5min for 4B)
+# AutoAWQ: bf16 → AWQ quantization (GPU, ~10min for 9B)
 autoawq>=0.2.0
 # gguf: HuggingFace → GGUF conversion (used by llama.cpp convert script)
 gguf>=0.6.0
-quanto>=0.2.0

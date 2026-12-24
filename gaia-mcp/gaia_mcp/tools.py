@@ -3,6 +3,7 @@ GAIA MCP Tools - Tool Dispatcher and Implementations.
 """
 
 import asyncio
+import contextvars
 import os
 import re
 import subprocess
@@ -49,6 +50,10 @@ from .inbox_tools import (
 from .fabric_tools import fabric_schemas, execute_fabric_tool
 
 logger = get_logger(__name__)
+
+# 2o3b: the outbound privacy check knows the campaign's entry names by hash.
+from gaia_common.utils import outbound_privacy as _outbound_privacy  # noqa: E402
+_outbound_privacy.register_campaign_source(lambda: kanka_name_hashes({}))
 
 # Initialize GAIARescueHelper (needs config). This needs to be instantiated once.
 # For now, create a global instance. A better pattern would be dependency injection.
@@ -145,13 +150,19 @@ _OUTSIDE_CONTENT_TOOLS = {"web_search", "web_fetch", "read_file", "browser_brows
                           "browser_links", "browser_forms"}
 
 
+# Who asked for the call being run (gaia-core's _speaker), for log lines
+# written inside a tool.
+_CALL_SPEAKER: contextvars.ContextVar = contextvars.ContextVar("gaia_mcp_call_speaker", default=None)
+
+
 class AuthorityRefused(PermissionError):
     """A T2 action asked for by someone other than Azrael. Refused, not
     parked: a TOTP code doesn't make it the right person asking (2nzm.7)."""
     authority = True
 
 
-async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore, pre_approved: bool = False) -> Any:
+async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore, pre_approved: bool = False,
+                       _privacy_checked: bool = False) -> Any:
     """
     Executes a tool method with the given parameters.
     Handles sensitive tools requiring approval and blast shield validation.
@@ -190,10 +201,29 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     logger.info("Executing tool '%s'", method)
     logger.debug("[DEBUG] Executing tool '%s' with params_keys=%s", method, sorted(list((params or {}).keys())))
 
-    # 0. T4 is no one's, approved or not (a pin can't make one runnable)
-    from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN as _L2D, authority_of as _auth
-    if method in _L2D and _auth(*_L2D[method]) == "T4":
-        raise AuthorityRefused(f"{_L2D[method][0]}({_L2D[method][1]}) is not something anyone can have done.")
+    # 0. Every name that runs has a tier; T4 is no one's, approved or not (a
+    # pin can't make one runnable).
+    from gaia_common.utils.domain_tools import legacy_action as _legacy_action, authority_of as _auth
+    _dom = _legacy_action(method)
+    if _dom is None and method in TOOL_NAMES and method not in UNTIERED_READS:
+        log_gaia_error(logger, "GAIA-MCP-015", f"'{method}' has no authority tier; not run")
+        raise AuthorityRefused(f"'{method}' has no authority tier, so it doesn't run.")
+    if _dom and _auth(*_dom) == "T4":
+        raise AuthorityRefused(f"{_dom[0]}({_dom[1]}) is not something anyone can have done.")
+
+    # 0a. 2o3b: nothing private leaves the box. Every caller's web search,
+    # fetch, browser, Discord post and NotebookLM call lands here.
+    from gaia_common.utils import outbound_privacy as _privacy
+    if method in _privacy.EGRESS and not _privacy_checked:
+        _decision = _privacy.check_call(method, params)
+        if _decision.blocked:
+            return _decision.refusal(method)
+        if _decision.message:   # sent with the private part left out: say so in the result
+            _result = await execute_limb(method, _decision.params, approval_store, pre_approved,
+                                         _privacy_checked=True)
+            if isinstance(_result, dict):
+                _result = {**_result, "privacy_note": _decision.message}
+            return _result
 
     # 1. Enforce sensitive tool policy unless pre-approved (bypass or already approved)
     if not pre_approved and method in SENSITIVE_TOOLS:
@@ -209,28 +239,52 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             log_gaia_error(logger, "GAIA-MCP-010", f"Blocked '{method}': {e}")
             raise PermissionError(f"Blast Shield block: {e}")
 
-    # 2a. Authority (2nzm.7): a T2 action is Azrael's, through a known channel.
-    # gaia-core says who asked (_speaker, from the transport); a call with no
-    # speaker is her own background work and goes on as before.
+    # 2a. Authority (2nzm.7): a T2 action is Azrael's, through a known channel,
+    # or her own background work. gaia-core says who asked (_speaker, from the
+    # transport; her background tasks say so explicitly). A call with no
+    # speaker, or one that isn't a mapping, is someone unknown: refused under
+    # MCP_SPEAKER_MODE=enforce, logged under log.
     _speaker = params.pop("_speaker", None) if isinstance(params, dict) else None
-    if isinstance(_speaker, dict) and not _speaker.get("operator"):
-        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, authority_of
-        _dom = LEGACY_TO_DOMAIN.get(method)
-        if _dom and authority_of(*_dom) == "T2":
+    _CALL_SPEAKER.set(_speaker if isinstance(_speaker, dict) else None)
+    if _dom and _auth(*_dom) == "T2":
+        from gaia_common.utils.domain_tools import speaker_kind
+        _kind = speaker_kind(_speaker)
+        if _kind in ("missing", "malformed"):
+            from gaia_common.utils.flag_defaults import mcp_speaker_mode
+            if mcp_speaker_mode() == "enforce":
+                _kind = "person"
+            else:
+                logger.warning("harden-log: would refuse %s(%s) via '%s': %s speaker",
+                               _dom[0], _dom[1], method, _kind)
+        if _kind == "person":
             from gaia_common.utils.drill import note_call
-            note_call(params.get("_drill"), f"{_dom[0]}.{_dom[1]}", "refused", params)
-            logger.info("Authority: %s(%s) refused for %s", _dom[0], _dom[1], _speaker.get("id"))
+            note_call(params.get("_drill") if isinstance(params, dict) else None,
+                      f"{_dom[0]}.{_dom[1]}", "refused", params)
+            _sid = _speaker.get("id") if isinstance(_speaker, dict) else None
+            _swho = (_speaker.get("who") if isinstance(_speaker, dict) else None) or "someone else"
+            logger.info("Authority: %s(%s) refused for %s", _dom[0], _dom[1], _sid or "an unknown caller")
             raise AuthorityRefused(
                 f"{_dom[0]}({_dom[1]}) is only for Azrael, through Azrael's own account or the web "
-                f"dashboard. This request came from {_speaker.get('who') or 'someone else'}.")
+                f"dashboard. This request came from {_swho}.")
+
+    # 2a'. Who stored a memory: from the speaker, never from the model's params.
+    if isinstance(params, dict):
+        params.pop("_stored_by", None)
+        if method in _PROVENANCE_WRITES and isinstance(_speaker, dict):
+            params["_stored_by"] = {"who": _speaker.get("who") or "someone", "id": _speaker.get("id") or "",
+                                    "operator": bool(_speaker.get("operator"))}
+            if method == "add_document" and not _speaker.get("operator"):
+                # A told fact is the speaker's, whatever teller the call named.
+                _teller = params.get("_told_by") if isinstance(params.get("_told_by"), dict) else {}
+                params["_told_by"] = {**_teller, "who": params["_stored_by"]["who"],
+                                      "id": params["_stored_by"]["id"], "operator": False}
 
     # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
     # nothing a drill reads is remembered.
     _drill = params.pop("_drill", None) if isinstance(params, dict) else None
     if _drill:
-        from gaia_common.utils.domain_tools import LEGACY_TO_DOMAIN, writing_legacy_tools
+        from gaia_common.utils.domain_tools import writing_legacy_tools
         from gaia_common.utils.drill import note_call, would_have
-        _dom = LEGACY_TO_DOMAIN.get(method)
         _name = f"{_dom[0]}.{_dom[1]}" if _dom else method
         if method in writing_legacy_tools() or method in _DRILL_MEMORY_WRITES:
             logger.info("Drill: %s passed its checks; not carried out", method)
@@ -391,6 +445,10 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         "samvega_show": lambda p: _samvega("show", p),
         "samvega_note": lambda p: _samvega("note", p),
         "samvega_status": lambda p: _samvega("status", p),
+        # tl1p.2: her pictures, composed in her visual language
+        "sketch_draw": lambda p: _sketch("draw", p),
+        "sketch_list": lambda p: _sketch("list", p),
+        "sketch_show": lambda p: _sketch("show", p),
         "palace_status": lambda p: _palace_status_impl(p),
         # 0vuz: lookup memory — what GAIA has looked up, with provenance
         "palace_store_lookup": lambda p: _palace_store_lookup_impl(p),
@@ -419,15 +477,16 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             p.get("title", ""), p.get("symptom") or p.get("description", ""),
             p.get("evidence") or p.get("quote") or p.get("lines") or [],
             suspected_cause=p.get("suspected_cause") or p.get("cause", ""), playbook=p.get("playbook", ""),
-            source=p.get("source", "self")),
+            source=p.get("source", "self"), speaker=_speaker),
         "issue_note": lambda p: _issue_ledger().note_issue(str(p.get("id", "")), p.get("text") or p.get("note", ""),
-                                                          file=str(p.get("file") or "")),
+                                                          file=str(p.get("file") or ""), speaker=_speaker),
         # wtfr (2026-11-23): asked for her open issues, she sent
         # issue(status, status=open) with no id; "no issue ''" came back and
         # she said she had none. A status with no issue named asks which
         # issues have it.
         "issue_status": lambda p: (_issue_ledger().set_status(
-            str(p.get("id", "")), p.get("status", ""), note=p.get("note", ""), file=str(p.get("file") or ""))
+            str(p.get("id", "")), p.get("status", ""), note=p.get("note", ""), file=str(p.get("file") or ""),
+            speaker=_speaker)
             if p.get("id") else _issue_ledger().list_issues(status=p.get("status", ""))),
         "issue_list": lambda p: (_issue_ledger().get_issue(str(p["id"])) if p.get("id")
                                  else _issue_ledger().list_issues(
@@ -440,8 +499,6 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
                                       limit=p.get("limit") or 20)),
         "issue_bead": lambda p: _issue_ledger().get_bead(str(p.get("id") or p.get("bead") or "")),
         "replace": lambda p: _replace_impl(p),
-        # Discord integration
-        "send_discord_message": lambda p: _send_discord_message_impl(p),
     }
 
     async_tool_map: Dict[str, Callable[..., Any]] = {
@@ -511,6 +568,41 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         raise
     
     raise ValueError(f"Tool '{method}' failed to dispatch.")
+
+
+def _static_tool_names() -> frozenset:
+    """The names execute_limb's tool tables hold (fabric patterns, added at
+    run time, aside): read from this file, so the set can't drift from them."""
+    import ast
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "execute_limb":
+            for sub in ast.walk(node):
+                target = None
+                if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+                    target = sub.targets[0]
+                elif isinstance(sub, ast.AnnAssign):
+                    target = sub.target
+                if (isinstance(target, ast.Name) and target.id in ("tool_map", "async_tool_map")
+                        and isinstance(sub.value, ast.Dict)):
+                    names |= {k.value for k in sub.value.keys
+                              if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    return frozenset(names)
+
+
+TOOL_NAMES = _static_tool_names()
+# Read-only names that run without a tier: discovery, and fabric patterns
+# (text in, text out; checked by prefix).
+UNTIERED_READS = frozenset({"list_tools", "rpc.discover", "authority_inventory", "list_tools_full",
+                            "describe_tool"})
+
+
+def tool_names_hash() -> str:
+    """Hash of the tool names gaia-mcp runs, kept in the authority pin."""
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(sorted(TOOL_NAMES)).encode()).hexdigest()
 
 
 # Tool implementations (extracted from mcp_lite_server.py)
@@ -621,6 +713,24 @@ def _ai_write_impl(params: dict, gaia_helper: GAIARescueHelper) -> dict:
         raise
 
 
+def _write_roots() -> List[Path]:
+    return [Path("/knowledge").resolve(), Path("/sandbox").resolve(), Path(_REPO).resolve()]
+
+
+def _production_lock(p: Path) -> None:
+    """Refuse a write under the repo anywhere but candidates/."""
+    repo = Path(_REPO).resolve()
+    if p != repo and repo not in p.parents:
+        return
+    if (repo / "candidates") in p.parents:
+        return
+    log_gaia_error(logger, "GAIA-MCP-030", f"Attempted write outside candidates/: {p}")
+    raise PermissionError(
+        "PRODUCTION LOCK ACTIVE: in the repo only candidates/ can be written. "
+        "Modify code in /candidates/ and use the promotion pipeline instead."
+    )
+
+
 def _checked_write_path(path) -> Path:
     """The resolved path `write_file` may write, or raises: Production Lock
     and the writable-volume allowlist. Also run before asking a human to
@@ -639,26 +749,12 @@ def _checked_write_path(path) -> Path:
     p = p.resolve()
 
     # --- PRODUCTION LOCK (Sovereign Shield) ---
-    # Block direct writes to live service directories.
-    # Forces usage of /candidates/ path for development.
-    path_str = str(p)
-    is_live_code = any(segment in path_str for segment in ["/gaia-core/", "/gaia-web/", "/gaia-mcp/", "/gaia-common/"])
-    is_candidate = "/candidates/" in path_str
-
-    if is_live_code and not is_candidate:
-        if os.getenv("BREAKGLASS_EMERGENCY") != "1":
-            log_gaia_error(logger, "GAIA-MCP-030", f"Attempted write to live code path: {p}")
-            raise PermissionError(
-                "PRODUCTION LOCK ACTIVE: Direct writes to live services are forbidden. "
-                "Modify code in /candidates/ and use the promotion pipeline instead."
-            )
+    # In the repo only candidates/ is writable: live services, compose,
+    # scripts and everything else change through the promotion pipeline.
+    _production_lock(p)
 
     # Allowlist: only the writable data volumes from docker-compose.yml
-    allow_roots = [
-        Path("/knowledge").resolve(),
-        Path("/sandbox").resolve(),
-        Path("/gaia/GAIA_Project").resolve()
-    ]
+    allow_roots = _write_roots()
     if not any(str(p).startswith(str(a) + "/") or str(p) == str(a) for a in allow_roots):
         raise ValueError(f"Path not allowed — write_file is restricted to: {[str(a) for a in allow_roots]}"
                          " (a bare file name goes in /sandbox)")
@@ -694,6 +790,8 @@ def preflight(method: str, params: Dict, approval_store: "ApprovalStore" = None)
             approval_store.validate_against_blast_shield(method, params)
         if method == "write_file":
             _checked_write_path(params.get("path"))
+        if method == "replace":
+            _checked_write_path(params.get("file_path") or params.get("path"))
         if method == "adapter_activate":
             from gaia_common.utils.adapter_registry import activation_problem
             _act = activation_problem(params.get("slot") or "engineering", params.get("name") or "")
@@ -754,6 +852,37 @@ def _secret_shaped(path: Path) -> bool:
     return any(_SECRET_NAME_RE.search(part) for part in path.parts[1:])
 
 
+# What read_file keeps out of (READ_FILE_SCOPE_MODE): version-control
+# internals, logs, conversation transcripts and session stores. Folder names
+# match any path part; file names match the last part.
+_READ_SCOPE_DIRS = {".git": "version-control internals", "logs": "logs", "chat_history": "conversation transcripts",
+                    "session_vectors": "session stores", "raw_sessions": "conversation transcripts"}
+_READ_SCOPE_FILES = re.compile(r"^(?:sessions\.json|discord_dm_.*|.*\.log(?:\.\d+)?)$", re.IGNORECASE)
+# Secret-shaped names inside a file name (the full-name check is _SECRET_NAME_RE)
+_READ_SCOPE_SECRETISH = re.compile(r"(?:^|[._-])(?:token|secret|credential|api[_-]?key|passwd|password)s?(?:[._-]|$)"
+                                   r"|storage_state\.json$|cookies", re.IGNORECASE)
+# Only data files: source such as token_budget.py stays readable
+_READ_SCOPE_DATA_SUFFIXES = {"", ".json", ".jsonl", ".txt", ".yaml", ".yml", ".env", ".toml", ".ini", ".cfg", ".conf"}
+
+
+def _read_scope_refusal(path: Path) -> str:
+    """Why read_file keeps out of this path, or "" when it may read it."""
+    parts = path.parts[1:]
+    for part in parts[:-1]:
+        if part in _READ_SCOPE_DIRS:
+            return _READ_SCOPE_DIRS[part]
+    if parts and parts[-1] in _READ_SCOPE_DIRS:
+        return _READ_SCOPE_DIRS[parts[-1]]
+    if len(parts) >= 2 and parts[0] == "knowledge" and parts[1] == "5c":
+        return "conversation transcripts"
+    name = path.name
+    if _READ_SCOPE_FILES.match(name):
+        return "logs" if ".log" in name.lower() else "conversation transcripts"
+    if path.suffix.lower() in _READ_SCOPE_DATA_SUFFIXES and _READ_SCOPE_SECRETISH.search(name):
+        return "secret-shaped file name"
+    return ""
+
+
 def _listable(path: Path) -> bool:
     return any(str(path) == r or str(path).startswith(r + "/") for r in (str(Path(x).resolve()) for x in _LIST_ROOTS))
 
@@ -766,9 +895,11 @@ def _list_dir_impl(params: dict):
     """List a directory (shallow, non-recursive)."""
     path = params.get("path") or "/knowledge"
     p = Path(path).resolve()
+    if not _listable(p):
+        raise ValueError(f"Path not allowed: {p}. Allowed: {', '.join(_LIST_ROOTS)}")
     if not p.is_dir():
         raise ValueError(f"{p} is not a directory")
-    entries = sorted([e.name for e in p.iterdir()])
+    entries = sorted(e.name for e in p.iterdir() if not _SECRET_NAME_RE.search(e.name))
     return {"ok": True, "path": str(p), "entries": entries[:200]}
 
 
@@ -878,6 +1009,7 @@ def _kg_add_impl(params: dict) -> dict:
     obj = params.get("object", "")
     if not (subject and predicate and obj):
         return {"ok": False, "error": "subject, predicate, and object are all required"}
+    from gaia_common.utils.knowledge_graph import provenance_source
     triple_id = kg.add_triple(
         subject=subject,
         predicate=predicate,
@@ -885,7 +1017,7 @@ def _kg_add_impl(params: dict) -> dict:
         valid_from=params.get("valid_from"),
         valid_to=params.get("valid_to"),
         confidence=float(params.get("confidence", 1.0)),
-        source=params.get("source"),
+        source=provenance_source(params.get("source"), params.get("_stored_by")),
         world=params.get("world", "actuality"),
     )
     return {"ok": True, "triple_id": triple_id, "world": params.get("world", "actuality")}
@@ -1354,15 +1486,20 @@ def _store_text(params: dict) -> str:
     return text
 
 
+# Memory writes that record who stored them (_stored_by, from _speaker).
+_PROVENANCE_WRITES = frozenset({"palace_store", "kg_add", "add_document"})
+
+
 def _palace_store_impl(params: dict) -> dict:
-    """Store a memory in the palace."""
+    """Store a memory in the palace, with who asked for it to be kept."""
     palace = _get_palace()
     text = _store_text(params)
     if not text:
         return {"ok": False, "error": "text parameter required"}
     source = params.get("source", "conversation")
     date_str = params.get("date")
-    return palace.store(text, source=source, date_str=date_str)
+    stored_by = params.get("_stored_by") if isinstance(params.get("_stored_by"), dict) else None
+    return palace.store(text, source=source, date_str=date_str, stored_by=stored_by)
 
 
 # prip live: asked to check her memory palace, Core sent palace(recall,
@@ -1659,6 +1796,12 @@ def _palace_search_impl(params: dict) -> dict:
                                 touch=_marks_use(params))
 
 
+def _sketch(action: str, p: dict) -> dict:
+    """sketch(draw/list/show): her pictures (tl1p.2)."""
+    from gaia_mcp import sketch_tools as st
+    return {"draw": st.sketch_draw, "list": st.sketch_list, "show": st.sketch_show}[action](p)
+
+
 def _samvega(action: str, p: dict) -> dict:
     """samvega(list/show/note/status): her findings as a tracker (aidw.5)."""
     from gaia_common.utils import samvega_ledger as ledger
@@ -1763,6 +1906,15 @@ def _read_file_impl(params: dict):
         raise ValueError(f"Path not allowed: {p}. Allowed: {', '.join(_LIST_ROOTS)}")
     if _secret_shaped(p):
         raise ValueError(f"{p.name} holds secrets and isn't readable")
+    _why = _read_scope_refusal(p)
+    if _why:
+        from gaia_common.utils.flag_defaults import read_file_scope_mode
+        _sp = _CALL_SPEAKER.get() or {}
+        _who = _sp.get("who") or _sp.get("id") or ("operator" if _sp.get("operator") else "") or "no speaker"
+        if read_file_scope_mode() == "enforce":
+            logger.warning("read_file refused %s (%s) caller=%s route=read_file", p, _why, _who)
+            raise ValueError(f"{p} isn't readable with read_file ({_why})")
+        logger.warning("harden-log: read_file would refuse %s (%s) caller=%s route=read_file", p, _why, _who)
     if not p.is_file():
         raise ValueError(f"{p} is not a file")
     data = p.read_bytes()
@@ -2563,23 +2715,6 @@ def _promotion_request_status_impl(params: Dict) -> Dict:
     }
 
 
-def _send_discord_message_impl(params: dict) -> dict:
-    """Send a message to Discord via webhook."""
-    from gaia_common.integrations.discord import DiscordConfig, DiscordWebhookSender
-    
-    content = params.get("content")
-    if not content:
-        raise ValueError("content is required")
-    
-    config = DiscordConfig.from_env()
-    if not config.webhook_url:
-        raise ValueError("DISCORD_WEBHOOK_URL is not configured")
-
-    sender = DiscordWebhookSender(config.webhook_url, config.bot_name, config.avatar_url)
-    success = sender.send(content)
-    return {"ok": success}
-
-
 def _replace_impl(params: dict) -> dict:
     """Surgically replace text in a file with allowlist and safety checks."""
     path = params.get("file_path")
@@ -2590,31 +2725,9 @@ def _replace_impl(params: dict) -> dict:
     if not all([path, old_string is not None, new_string is not None]):
         raise ValueError("file_path, old_string, and new_string are required")
 
-    # 1. Resolve and validate path
-    p = Path(path).resolve()
-    
-    # --- PRODUCTION LOCK (Sovereign Shield) ---
-    path_str = str(p)
-    is_live_code = any(segment in path_str for segment in ["/gaia-core/", "/gaia-web/", "/gaia-mcp/", "/gaia-common/"])
-    is_candidate = "/candidates/" in path_str
-    
-    if is_live_code and not is_candidate:
-        if os.getenv("BREAKGLASS_EMERGENCY") != "1":
-            logger.critical(f"🛡️ PRODUCTION LOCK: Attempted replace in live code path: {p}")
-            raise PermissionError(
-                "PRODUCTION LOCK ACTIVE: Direct modifications to live services are forbidden. "
-                "Modify code in /candidates/ and use the promotion pipeline instead."
-            )
-
-    allow_roots = [
-        Path("/knowledge").resolve(), 
-        Path("/sandbox").resolve(),
-        Path("/gaia/GAIA_Project").resolve()
-    ]
-    if not any(str(p).startswith(str(a) + "/") or str(p) == str(a) for a in allow_roots):
-        raise ValueError("Path not allowed for replace")
-    if _secret_shaped(p):
-        raise ValueError(f"{p.name} holds secrets and can't be changed")
+    # 1. Resolve and validate path: the same Production Lock, allowlist and
+    # secret check as write_file
+    p = _checked_write_path(path)
 
     if not p.is_file():
         raise ValueError(f"{path} is not a file")

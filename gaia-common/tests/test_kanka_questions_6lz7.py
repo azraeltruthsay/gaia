@@ -98,8 +98,8 @@ def test_every_kind_with_its_answer(kq):
 
 def test_near_giveaways_player_lines_and_two_kinds_of_absent(kq):
     mod, d = kq
-    assert mod.given_away("Stoella Thelanay", "Thelan") and mod.given_away("Davidius Thelenay", "Thelan")
-    assert mod.given_away("Cato Stoke", "Stokk") and not mod.given_away("Tobin Crane", "Oakden")
+    assert mod.given_away("Maressa Corvelay", "Corvel") and mod.given_away("Edrimus Corvely", "Corvel")
+    assert mod.given_away("Bram Halde", "Haldd") and not mod.given_away("Tobin Crane", "Oakden")
     assert mod.about_a_player("Player character (Someone)") and not mod.about_a_player("Court wizard")
     qs, _, _ = mod.build(d, absent=4)
     absent = [q for q in qs if q["kind"] == "absent"]
@@ -110,10 +110,10 @@ def test_accepted_names(kq):
     mod, d = kq
     e = mod.parse(NEW.replace("Family: Fenwick", "Family: Fenwicks"))
     assert set(mod.accepted("Fenwicks", e, {})) >= {"Fenwicks", "Fenwick"}       # plural or singular
-    e["Rook Thelanay"] = {"kind": "Characters", "Family": "Thelan"}
-    assert "Thelanay" in mod.accepted("Thelan", e, {})                          # the name its people use
-    e["Ash the Grey"] = {"kind": "Characters", "Family": "Thelan"}
-    assert "Grey" not in mod.accepted("Thelan", e, {})                          # not every last word
+    e["Rook Corvelay"] = {"kind": "Characters", "Family": "Corvel"}
+    assert "Corvelay" in mod.accepted("Corvel", e, {})                          # the name its people use
+    e["Ash the Grey"] = {"kind": "Characters", "Family": "Corvel"}
+    assert "Grey" not in mod.accepted("Corvel", e, {})                          # not every last word
     assert mod.accepted("Court wizard, aspiring", e, {}) == ["Court wizard, aspiring"]
     assert "Oakvale" in mod.accepted("Oakden", e, {"Oakden": ["Oakvale"]})      # the DM's own aliases
     assert mod.accepted(None, e, {}) == []

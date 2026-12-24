@@ -29,7 +29,7 @@ def _tmp_roots(tmp_path):
     (knowledge / "data.csv").write_text("a,b,c\n1,2,3")
 
     roots = f"project:{project},knowledge:{knowledge}"
-    with patch.dict(os.environ, {"FILE_ROOTS": roots}):
+    with patch.dict(os.environ, {"FILE_ROOTS": roots, "FILE_WRITABLE_ROOTS": "project"}):
         yield {"project": project, "knowledge": knowledge}
 
 
@@ -160,3 +160,36 @@ class TestWrite:
         read_resp = client.get("/api/files/read/project/newdir/deep/file.py")
         assert read_resp.status_code == 200
         assert read_resp.json()["content"] == "nested"
+
+
+class TestHiddenAndSiblings:
+    def test_read_dotfile_refused(self):
+        resp = client.get("/api/files/read/project/.hidden")
+        assert resp.status_code == 403
+
+    def test_read_inside_dot_directory_refused(self, _tmp_roots):
+        (_tmp_roots["project"] / ".cfg").mkdir()
+        (_tmp_roots["project"] / ".cfg" / "conf.txt").write_text("x")
+        assert client.get("/api/files/read/project/.cfg/conf.txt").status_code == 403
+        assert client.get("/api/files/browse/project/.cfg").status_code == 403
+
+    def test_sibling_directory_with_shared_prefix_refused(self, _tmp_roots):
+        sibling = _tmp_roots["project"].parent / "project2"
+        sibling.mkdir()
+        (sibling / "x.txt").write_text("outside")
+        resp = client.get("/api/files/read/project/..%2Fproject2%2Fx.txt")
+        assert resp.status_code == 403
+        resp = client.put("/api/files/write/project/..%2Fproject2%2Fy.py", json={"content": "z"})
+        assert resp.status_code == 403
+        assert not (sibling / "y.py").exists()
+
+    def test_env_extension_not_readable(self, _tmp_roots):
+        (_tmp_roots["project"] / "app.env").write_text("K=V")
+        assert client.get("/api/files/read/project/app.env").status_code == 400
+
+    def test_no_root_writable_by_default(self):
+        with patch.dict(os.environ, {"FILE_WRITABLE_ROOTS": ""}):
+            resp = client.put("/api/files/write/project/a.py", json={"content": "x"})
+            assert resp.status_code == 403
+            roots = {r["name"]: r["writable"] for r in client.get("/api/files/roots").json()}
+            assert roots["project"] is False

@@ -214,6 +214,7 @@ class Config:
         # 4. Path overrides
         self.MODELS_DIR = os.getenv("MODELS_DIR", self.MODELS_DIR)
         self.KNOWLEDGE_DIR = os.getenv("KNOWLEDGE_DIR", self.KNOWLEDGE_DIR)
+        self.LOGS_DIR = os.getenv("LOGS_DIR", self.LOGS_DIR)
 
         # 5. Model Window overrides (critical for VRAM management)
         vllm_max = os.getenv("VLLM_MAX_MODEL_LEN")

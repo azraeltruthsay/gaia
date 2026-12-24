@@ -386,7 +386,9 @@ class DiscordInterface:
                     content = with_link_notes(content)
 
                 if content:
-                    logger.info(f"Discord processing message from {message.author.display_name}: {content[:50]}")
+                    from gaia_common.utils.approval_code import redact_approval_code
+                    _shown = "[approval reply]" if _answers_approval else redact_approval_code(content)[:50]
+                    logger.info(f"Discord processing message from {message.author.display_name}: {_shown}")
                     self._note_activity(str(message.channel.id), +1)
                     try:
                         await self._handle_message(
@@ -1010,7 +1012,7 @@ class DiscordInterface:
                                 # Discord reply until then (2026-11-17).
                                 if full_response.strip():
                                     _sent_responses.add(full_response.strip())
-                                    _voiced = await self._apply_voice_gate(full_response.strip())
+                                    _voiced = await self._apply_voice_gate(full_response.strip(), session_id)
                                     _voiced = self._honest_about_pages(_voiced, bool(_pages_out) or _page_sent)
                                     _page_sent = await self._send_response(
                                         message_obj, _voiced, is_dm, pages=_pages_out) or _page_sent
@@ -1040,7 +1042,7 @@ class DiscordInterface:
             # Finalize any remaining accumulated response not yet flushed.
             # Skip if it duplicates something already sent via a flush event.
             if full_response.strip() and full_response.strip() not in _sent_responses:
-                _voiced = await self._apply_voice_gate(full_response.strip())
+                _voiced = await self._apply_voice_gate(full_response.strip(), session_id)
                 _voiced = self._honest_about_pages(_voiced, bool(_pages_out) or _page_sent)
                 await self._send_response(message_obj, _voiced, is_dm, pages=_pages_out)
             elif _pages_out:
@@ -1193,7 +1195,31 @@ class DiscordInterface:
         except Exception:
             logger.debug("Presence update failed", exc_info=True)
 
-    async def _apply_voice_gate(self, text: str) -> str:
+    @staticmethod
+    def _scrub_secrets(text: str) -> str:
+        """Key-shaped strings and this process's secret values never go out in
+        a message (gaia-core's voice gate does the same and more)."""
+        try:
+            from gaia_common.utils import outbound_privacy as op
+            spans = op._merge([(h.start, h.end) for h in op.scan(text, ("secret",))]) if op.enabled() else []
+        except Exception:
+            logger.debug("Discord secret scrub unavailable", exc_info=True)
+            return text
+        if not spans:
+            return text
+        out, last = [], 0
+        for a, b in spans:
+            out += [text[last:a], "[redacted]"]
+            last = b
+        out.append(text[last:])
+        logger.warning("Discord: %d secret(s) left out of a reply", len(spans))
+        return "".join(out)
+
+    async def _apply_voice_gate(self, text: str, session_id: str = "") -> str:
+        text = self._scrub_secrets(text) if text else text
+        return await self._voice_gate_core(text, session_id)
+
+    async def _voice_gate_core(self, text: str, session_id: str = "") -> str:
         """Gate 2 (worth-voicing): strip leaked meta-commentary before sending.
 
         Discord renders the accumulated stream tokens, not the cleaned packet
@@ -1211,7 +1237,8 @@ class DiscordInterface:
             return text
         try:
             async with httpx.AsyncClient(timeout=8) as client:
-                resp = await client.post(f"{self.core_endpoint}/api/voice_gate", json={"text": text})
+                resp = await client.post(f"{self.core_endpoint}/api/voice_gate",
+                                         json={"text": text, "session_id": session_id})
                 if resp.status_code == 200:
                     data = resp.json()
                     cleaned = data.get("text")

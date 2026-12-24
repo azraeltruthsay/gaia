@@ -1323,10 +1323,30 @@ def is_recent_recall(text: str) -> bool:
     return bool(stripped) and len(stripped) <= 200 and bool(_RECENT_RECALL_RE.search(stripped))
 
 
+# nxxl: "Can you please make a haiku for me?" is answered by writing one. Her
+# selector was still asked whether it needed a tool, the tool schema was in
+# the prompt, and she reached for poetry(rhyme) and worldbuild(poe). Narrower
+# than is_creative_request (which only skips grounding): a lookup, a tool, or
+# her own things leave the tool decision where it was.
+_TOOL_SIGNAL_RE = re.compile(
+    r"://|\b(?:recite|quote|read\s+me|lyrics|look\s+up|search|find|google|famous|existing|"
+    r"real|the\s+(?:poem|story|song)|(?-i:by\s+[A-Z]\w*)|save|file|notebook|notes|palace|remember|"
+    r"post|send|discord|channel|my|our|your)\b|\.(?:md|txt|json|py)\b", re.I)
+
+
+def needs_no_tool(text: str) -> bool:
+    """A plain ask for new writing she makes herself ("make a haiku", "tell me
+    a joke about penguins"): nothing to look up, no tool to call. Not a request
+    for an existing work ("a poem by Frost"), nor one about her own things or
+    theirs ("a story about my campaign"), which may need a lookup."""
+    ask = asking_text(text or "").strip()
+    return is_creative_request(ask) and not _TOOL_SIGNAL_RE.search(ask)
+
+
 # 2026-11-17: names the person made up are theirs, not the web's. "The nation
-# is called Llasak and the capital city is called Leshen. The ruling family
-# are the Neraly family." searched the web for all three; "Leshen" is a
-# monster in The Witcher.
+# is called Brennmark and the capital city is called Varrowmere. The ruling family
+# are the Quillon family." searched the web for all three; "Varrowmere" is
+# something else on the web.
 _NAME_WORD = r"[A-Z][A-Za-z'\-]+"
 _INTRODUCED_RES = (
     re.compile(rf"\b(?:called|named|known as|name is|named it)\s+(?:the\s+)?({_NAME_WORD}(?:\s+{_NAME_WORD})*)"),
@@ -1338,8 +1358,8 @@ _NOT_OWN = frozenset({"The", "A", "An", "I", "GAIA", "Gaia", "My", "Our", "This"
 
 
 def names_introduced(text: str) -> List[str]:
-    """Names the speaker introduces as theirs: "is called Llasak", "the Neraly
-    family", "House Neraly"."""
+    """Names the speaker introduces as theirs: "is called Brennmark", "the Quillon
+    family", "House Quillon"."""
     names: List[str] = []
     # e8hf: a question asks about a name, it doesn't introduce one: "Who
     # betrayed King Arthur?" made Arthur theirs, and the web was skipped.
@@ -1375,10 +1395,10 @@ def _name_key(name: str) -> str:
 
 def is_own_name(phrase: str, names) -> bool:
     """True when every capitalized word of ``phrase`` is one of ``names``
-    (plural and possessive forms count: "Neralys" is "Neraly")."""
+    (plural and possessive forms count: "Quillons" is "Quillon")."""
     keys = {_name_key(n) for n in names or ()}
     words = [w for w in re.findall(r"[A-Za-z'\-]+", phrase or "")
-             if w[:1].isupper() and w not in _NOT_OWN]   # "The Neralys" is theirs
+             if w[:1].isupper() and w not in _NOT_OWN]   # "The Quillons" is theirs
     return bool(words) and bool(keys) and all(_name_key(w) in keys for w in words)
 
 

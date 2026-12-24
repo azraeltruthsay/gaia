@@ -155,11 +155,15 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
     t = _Turn(agent, user_input, session_id, source, persisted)
     sm = agent.session_manager
     external = (source or "").lower() not in ac._INTERNAL_TURN_SOURCES
+    # 496d: a turn not addressed to her (a chat she overheard). Nothing on it
+    # acts for her: it doesn't confirm a parked write, put her to sleep, ask
+    # to trust a site, adopt the authority tiers or start research.
+    addressed = bool(metadata.get("addressed_to_gaia", True))
 
     # A parked knowledge-base write: this turn may confirm, cancel or trust it.
     try:
         pending = ac.kb_approval.get_pending_write(sm.get_or_create_session(session_id))
-        if pending and user_input:
+        if pending and user_input and addressed:
             resp = ac.kb_approval.classify_user_response(user_input)
             if resp["action"] != "none":
                 t.keep_message()
@@ -193,6 +197,8 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         from gaia_core.cognition import approval_reply
         reply = approval_reply.handle(sm, session_id, user_input)
         if reply:
+            # the code itself isn't kept in her history (later prompts, fallbacks)
+            t.user_input = approval_reply.history_text(user_input)
             yield from t.answer(reply)
             return Pre(True, t.persisted, reading)
     except Exception:
@@ -206,7 +212,7 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
     except Exception:
         logger.warning("Gear switch failed, continuing", exc_info=True)
 
-    if external:
+    if external and addressed:
         # Asked to nap or sleep: she reads the request, sees what runs, decides.
         try:
             rest = agent._rest_request(user_input, session_id, source, raw_metadata)
@@ -275,7 +281,7 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
     # gaia-mcp's gates decide. Nothing she writes can say it happened.
     try:
         from gaia_core.cognition.told_facts import asks_to_adopt_authority
-        if asks_to_adopt_authority(user_input):
+        if addressed and asks_to_adopt_authority(user_input):
             t.keep_message()
             logger.info("Coded route: adopt the authority tiers -> manage(adopt_authority)")
             yield {"type": "token", "value": '<tool_call>{"tool": "manage", "action": "adopt_authority"}</tool_call>'}
@@ -305,7 +311,7 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
 
     # Research: "research X", "look into X" fans out across the KBs and the web.
     try:
-        topic = ac.research_router.detect_research_intent(user_input)
+        topic = ac.research_router.detect_research_intent(user_input) if addressed else None
         if topic:
             t.keep_message()
             yield from agent._handle_research_request(topic=topic, session_id=session_id, source=source,

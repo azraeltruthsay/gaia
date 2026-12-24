@@ -201,6 +201,7 @@ class GroqAPIModel:
         - Content must be string (not None)
         """
         clean = []
+        labels: Dict[str, str] = {}
         for msg in messages:
             role = msg.get("role", "user")
             content = msg.get("content", "")
@@ -218,6 +219,20 @@ class GroqAPIModel:
             # Skip empty messages (except system)
             if not content.strip() and role != "system":
                 continue
+
+            # 2o3b: no key or password goes to the cloud, and no names from
+            # her registry, campaign entry names or local paths: those become
+            # placeholders ("[person 1]"), the same one for the same name
+            # across the call, so the conversation still reads.
+            try:
+                from gaia_common.utils.outbound_privacy import redact_for_cloud
+                content, counts = redact_for_cloud(content, labels)
+                if counts:
+                    logger.warning("Groq: redacted from a %s message: %s", role,
+                                   ", ".join(f"{n} {k}" for k, n in sorted(counts.items())))
+            except Exception:
+                logger.warning("Groq: privacy check unavailable; message withheld", exc_info=True)
+                content = "(withheld)" if role != "system" else ""
 
             clean.append({"role": role, "content": content})
 

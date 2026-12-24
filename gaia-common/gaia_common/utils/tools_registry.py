@@ -460,7 +460,7 @@ TOOLS = {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Name, or part of one, to look for."},
-                "campaign": {"type": "string", "description": "Campaign name; defaults to Sunrise in the Valley."},
+                "campaign": {"type": "string", "description": "Campaign name; defaults to Lanterns in the Marsh."},
                 "campaign_id": {"type": "integer", "description": "Campaign ID (alternative to campaign name)."},
             },
             "required": ["query"]
@@ -472,7 +472,7 @@ TOOLS = {
             "type": "object",
             "properties": {
                 "entity_type": {"type": "string", "enum": ["characters", "locations", "journals", "items", "events", "organisations", "races", "quests", "families", "maps", "calendars", "notes", "abilities", "tags", "timelines", "creatures", "conversations"], "description": "Which kind of entries."},
-                "campaign": {"type": "string", "description": "Campaign name; defaults to Sunrise in the Valley."},
+                "campaign": {"type": "string", "description": "Campaign name; defaults to Lanterns in the Marsh."},
                 "campaign_id": {"type": "integer", "description": "Campaign ID (alternative to campaign name)."},
                 "name": {"type": "string", "description": "Optional: only names containing this."},
                 "page": {"type": "integer", "description": "Page number (default 1)."}
@@ -486,7 +486,7 @@ TOOLS = {
             "type": "object",
             "properties": {
                 "entity_id": {"type": "integer", "description": "The entry's entity_id."},
-                "campaign": {"type": "string", "description": "Campaign name; defaults to Sunrise in the Valley."},
+                "campaign": {"type": "string", "description": "Campaign name; defaults to Lanterns in the Marsh."},
                 "campaign_id": {"type": "integer", "description": "Campaign ID (alternative to campaign name)."},
             },
             "required": ["entity_id"]
@@ -504,7 +504,7 @@ TOOLS = {
                 "parent": {"type": "string", "description": "Optional: the parent entry's name or entity_id."},
                 "location": {"type": "string", "description": "Optional: where it is, a location's name or entity_id."},
                 "public": {"type": "boolean", "description": "Visible to players (default false: DM-only)."},
-                "campaign": {"type": "string", "description": "Campaign name; defaults to Sunrise in the Valley."},
+                "campaign": {"type": "string", "description": "Campaign name; defaults to Lanterns in the Marsh."},
                 "campaign_id": {"type": "integer", "description": "Campaign ID (alternative to campaign name)."},
                 "fields": {"type": "object", "description": "Optional other Kanka fields."}
             },
@@ -522,7 +522,7 @@ TOOLS = {
                 "parent": {"type": "string", "description": "Optional: new parent, by name or entity_id."},
                 "location": {"type": "string", "description": "Optional: new location, by name or entity_id."},
                 "fields": {"type": "object", "description": "Fields to set, e.g. {\"name\": \"New Name\"}."},
-                "campaign": {"type": "string", "description": "Campaign name; defaults to Sunrise in the Valley."},
+                "campaign": {"type": "string", "description": "Campaign name; defaults to Lanterns in the Marsh."},
                 "campaign_id": {"type": "integer", "description": "Campaign ID (alternative to campaign name)."},
             },
             "required": []

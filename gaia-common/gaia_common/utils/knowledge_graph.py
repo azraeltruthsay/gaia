@@ -45,6 +45,29 @@ DEFAULT_KG_PATH = os.environ.get(
 )
 
 
+# Who asked for a triple to be kept, carried in its source column: a fact a
+# non-operator told her reads back as told by them, not as her own record.
+TOLD_BY_PREFIX = "told_by:"
+
+
+def provenance_source(source: Optional[str], stored_by: Optional[dict]) -> Optional[str]:
+    """The source column for a triple stored for `stored_by` (gaia-mcp's
+    _stored_by, from the speaker). The operator's and her own keep `source`."""
+    if not isinstance(stored_by, dict) or stored_by.get("operator"):
+        return source
+    who = str(stored_by.get("who") or "someone").replace("|", "/")
+    tag = f"{TOLD_BY_PREFIX}{stored_by.get('id') or ''}|{who}"
+    return f"{tag}|{source}" if source else tag
+
+
+def told_by_of(source: Optional[str]) -> Optional[str]:
+    """Who told her a triple (from its source column), or None if no one did."""
+    if not isinstance(source, str) or not source.startswith(TOLD_BY_PREFIX):
+        return None
+    parts = source[len(TOLD_BY_PREFIX):].split("|")
+    return (parts[1] if len(parts) > 1 and parts[1] else parts[0]) or "someone"
+
+
 class Contradiction:
     """A detected conflict between an incoming triple and existing facts."""
 
