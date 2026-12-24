@@ -6,6 +6,8 @@ export type VisualIntensity = 'zen' | 'balanced' | 'radiant';
 export type OrbStyleId = 'auto' | 'liquid' | 'prism' | 'nebula' | 'lattice' | 'corona' | 'zen';
 export type FlyoutId = 'command' | 'immune' | 'memory' | 'audio' | 'lab' | null;
 export type ExpandedStage = 'none' | 'orb' | 'brain';
+/** Her face: the WebGL orb, or the weave in her own visual language (tl1p). */
+export type FaceKind = 'orb' | 'weave';
 
 export interface OrbTuning {
   bloom: number;       // 0.2 .. 2.0
@@ -19,6 +21,7 @@ interface PersistedPrefs {
   theme: ThemeId;
   intensity: VisualIntensity;
   orbStyle: OrbStyleId;
+  faceKind: FaceKind;
   orbTuning: OrbTuning;
   rightRailOpen: boolean;
   rightRailWidth: number;
@@ -34,6 +37,7 @@ const DEFAULT_PREFS: PersistedPrefs = {
   theme: 'dark-glass',
   intensity: 'balanced',
   orbStyle: 'auto',
+  faceKind: 'weave',
   orbTuning: {
     bloom: 1.15,
     turbulence: 1.0,
@@ -84,6 +88,7 @@ export interface LayoutState extends PersistedPrefs {
   setTheme: (theme: ThemeId, broadcast?: boolean) => void;
   setIntensity: (intensity: VisualIntensity, broadcast?: boolean) => void;
   setOrbStyle: (style: OrbStyleId, broadcast?: boolean) => void;
+  setFaceKind: (kind: FaceKind, broadcast?: boolean) => void;
   patchOrbTuning: (patch: Partial<OrbTuning>, broadcast?: boolean) => void;
   toggleFlyout: (id: Exclude<FlyoutId, null>) => void;
   closeFlyout: () => void;
@@ -106,6 +111,7 @@ function persistFromState(s: LayoutState): void {
     theme: s.theme,
     intensity: s.intensity,
     orbStyle: s.orbStyle,
+    faceKind: s.faceKind,
     orbTuning: s.orbTuning,
     rightRailOpen: s.rightRailOpen,
     rightRailWidth: s.rightRailWidth,
@@ -142,6 +148,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
     set({ orbStyle });
     persistFromState(get());
     if (broadcast) syncChannel?.postMessage({ type: 'orbStyle', orbStyle });
+  },
+
+  setFaceKind: (faceKind, broadcast = true) => {
+    set({ faceKind });
+    persistFromState(get());
+    if (broadcast) syncChannel?.postMessage({ type: 'faceKind', faceKind });
   },
 
   patchOrbTuning: (patch, broadcast = true) => {
@@ -193,6 +205,8 @@ if (syncChannel) {
       store.setIntensity(msg.intensity as VisualIntensity, false);
     } else if (msg.type === 'orbStyle' && typeof msg.orbStyle === 'string') {
       store.setOrbStyle(msg.orbStyle as OrbStyleId, false);
+    } else if (msg.type === 'faceKind' && (msg.faceKind === 'orb' || msg.faceKind === 'weave')) {
+      store.setFaceKind(msg.faceKind, false);
     } else if (msg.type === 'orbTuning' && msg.orbTuning && typeof msg.orbTuning === 'object') {
       store.patchOrbTuning(msg.orbTuning as Partial<OrbTuning>, false);
     }

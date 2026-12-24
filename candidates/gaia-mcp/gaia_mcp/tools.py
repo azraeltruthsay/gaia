@@ -449,6 +449,7 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
         "sketch_draw": lambda p: _sketch("draw", p),
         "sketch_list": lambda p: _sketch("list", p),
         "sketch_show": lambda p: _sketch("show", p),
+        "sketch_face": lambda p: _sketch("face", p),
         "palace_status": lambda p: _palace_status_impl(p),
         # 0vuz: lookup memory — what GAIA has looked up, with provenance
         "palace_store_lookup": lambda p: _palace_store_lookup_impl(p),
@@ -1799,6 +1800,9 @@ def _palace_search_impl(params: dict) -> dict:
 def _sketch(action: str, p: dict) -> dict:
     """sketch(draw/list/show): her pictures (tl1p.2)."""
     from gaia_mcp import sketch_tools as st
+    if action == "face":
+        from gaia_common.utils.domain_tools import speaker_kind
+        return st.sketch_face(p, chooser=speaker_kind(_CALL_SPEAKER.get()))
     return {"draw": st.sketch_draw, "list": st.sketch_list, "show": st.sketch_show}[action](p)
 
 

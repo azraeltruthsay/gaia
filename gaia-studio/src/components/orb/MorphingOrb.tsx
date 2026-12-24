@@ -8,6 +8,7 @@ import {
 } from '@/stores/expressionStore';
 import { useLayoutStore, type OrbStyleId } from '@/stores/layoutStore';
 import { useTelemetryStore } from '@/stores/telemetryStore';
+import { WeaveFace } from './WeaveFace';
 
 function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] {
   const h = (((hDeg % 360) + 360) % 360) / 360;
@@ -53,6 +54,9 @@ export const MorphingOrb: React.FC<MorphingOrbProps> = ({
   const expression = useTelemetryStore((s) => s.expression);
   const topConceptLabel = useTelemetryStore((s) => s.topConceptLabel);
   const orbStyle = useLayoutStore((s) => s.orbStyle);
+  const faceKind = useLayoutStore((s) => s.faceKind);
+  const setFaceKind = useLayoutStore((s) => s.setFaceKind);
+  const weaveOn = faceKind === 'weave';
   const orbTuning = useLayoutStore((s) => s.orbTuning);
   const theme = useLayoutStore((s) => s.theme);
   const setOrbStyle = useLayoutStore((s) => s.setOrbStyle);
@@ -302,7 +306,8 @@ export const MorphingOrb: React.FC<MorphingOrbProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [orbTuning.use2DFallback]);
+    // the canvas is only there for the orb: restart when the face switches back
+  }, [orbTuning.use2DFallback, faceKind]);
 
   const heightClass = standalone
     ? 'h-full min-h-[240px]'
@@ -370,14 +375,16 @@ export const MorphingOrb: React.FC<MorphingOrbProps> = ({
 
       {/* WebGL Canvas Stage */}
       <div className={`relative w-full ${heightClass} flex items-center justify-center overflow-hidden`}>
-        <canvas ref={canvasRef} className="w-full h-full block" />
+        {weaveOn ? <WeaveFace compact={compact} /> : <canvas ref={canvasRef} className="w-full h-full block" />}
 
         {/* Subtle bottom telemetry caption */}
         <div className="pointer-events-none absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px]">
           <span className="truncate opacity-75" style={{ color: 'var(--text-secondary)' }}>
-            {orbStyle === 'auto'
-              ? `Auto · ${ORB_STYLE_META[resolvedStyle].name}`
-              : ORB_STYLE_META[resolvedStyle].name}
+            {weaveOn
+              ? 'Weave · her visual language'
+              : orbStyle === 'auto'
+                ? `Auto · ${ORB_STYLE_META[resolvedStyle].name}`
+                : ORB_STYLE_META[resolvedStyle].name}
           </span>
           {topConceptLabel && (
             <span
@@ -392,14 +399,27 @@ export const MorphingOrb: React.FC<MorphingOrbProps> = ({
 
       {/* Quick Orb-Face Pills */}
       <div className="flex items-center gap-1 px-2.5 pb-2 overflow-x-auto app-no-drag">
+        <button
+          type="button"
+          onClick={() => setFaceKind('weave')}
+          title="Her face in her own visual language: a weave she composes, moved by her state"
+          className="px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          style={{
+            background: weaveOn ? 'var(--accent-prime)' : 'var(--bg-input)',
+            color: weaveOn ? '#06080f' : 'var(--text-secondary)',
+            border: `1px solid ${weaveOn ? 'transparent' : 'var(--border-subtle)'}`,
+          }}
+        >
+          Weave
+        </button>
         {STYLE_KEYS.map((id) => {
-          const active = orbStyle === id;
+          const active = !weaveOn && orbStyle === id;
           const label = id === 'auto' ? 'Auto' : ORB_STYLE_META[id].name.split(' ')[0];
           return (
             <button
               key={id}
               type="button"
-              onClick={() => setOrbStyle(id)}
+              onClick={() => { setFaceKind('orb'); setOrbStyle(id); }}
               title={id === 'auto' ? 'Auto-morph orb style from GAIA mood & intent' : `${ORB_STYLE_META[id].name} — ${ORB_STYLE_META[id].idealFor}`}
               className="px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap transition-all cursor-pointer"
               style={{

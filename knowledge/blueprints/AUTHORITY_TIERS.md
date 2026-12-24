@@ -23,7 +23,7 @@ offered to her as tools. A tool name in neither table doesn't run.
 | notebook | artifacts, chat, download_audio, get, list, notes, sources |
 | palace | lookups, navigate, pin, read, recall, status, store, work |
 | samvega | list, note, show, status |
-| sketch | draw, list, show |
+| sketch | draw, face, list, show |
 | study | adapter_info, adapter_list, cancel, status |
 | web | fetch, search |
 | worldbuild | campaigns, get, list, search |
@@ -76,4 +76,4 @@ What she does that isn't a tool call; enforced in gaia-core where marked.
 | sudo_root | T4 | yes |
 | talk | T1 | yes |
 
-Tier set hash: `ac6b295c039f029b`
+Tier set hash: `4e8d0b7492fb4e37`

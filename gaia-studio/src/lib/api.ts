@@ -34,6 +34,8 @@ function putJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 export const api = {
+  // Her face (tl1p): the spec she chose, from gaia-web; 404 until there is one.
+  getFace: () => reqJson<{ spec?: unknown; placeholder?: boolean; set_at?: string }>('/api/face'),
   // ── System & Gearbox ─────────────────────────────────────────────────
   getServices: () => reqJson<unknown>('/api/system/services'),
   getLifecycleState: () => reqJson<Record<string, unknown>>('/api/system/lifecycle/state'),
