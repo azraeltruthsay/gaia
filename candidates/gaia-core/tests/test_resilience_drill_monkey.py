@@ -18,8 +18,8 @@ def _scheduler(monkeypatch, serene):
     monkeypatch.setitem(sys.modules, "gaia_common.utils.immune_system",
                         types.SimpleNamespace(is_system_irritated=lambda: False))
     mgr = MagicMock()
-    mgr.return_value.is_healthy.return_value = True
     monkeypatch.setattr("gaia_core.cognition.candidate_checkpoint.CandidateCheckpointManager", mgr)
+    s._mgr = mgr
     return s
 
 
@@ -29,6 +29,29 @@ def test_drill_asks_monkey_until_serene(monkeypatch, serene, asked):
     s = _scheduler(monkeypatch, serene)
     s._run_adversarial_resilience_drill()
     assert s._request_monkey_drill.called is asked
+
+
+def test_the_fix_generation_stub_is_retired(monkeypatch):
+    """hktt.9: no candidate checkpoint taken every sleep for a fix that never came."""
+    monkeypatch.setenv("SERENITY_DRILLS", "1")
+    s = _scheduler(monkeypatch, False)
+    s._run_adversarial_resilience_drill()
+    assert not s._mgr.called
+
+
+@pytest.mark.parametrize("data,serene", [
+    ({"serene": True, "valid_until": 4102444800}, True),     # 2100
+    ({"serene": True, "valid_until": 946684800}, False),     # 2000: expired
+    ({"serene": True}, True),                                # older file, no window
+    ({"serene": False, "valid_until": 4102444800}, False),
+])
+def test_serene_expires_with_its_window(monkeypatch, tmp_path, data, serene):
+    import json
+    (tmp_path / "doctor").mkdir()
+    (tmp_path / "doctor" / "serenity.json").write_text(json.dumps(data))
+    monkeypatch.setenv("SHARED_DIR", str(tmp_path))
+    s = SleepTaskScheduler.__new__(SleepTaskScheduler)
+    assert s._is_serene() is serene
 
 
 def test_drills_are_off_by_default(monkeypatch):

@@ -1554,17 +1554,34 @@
    ]
   },
   "SERENITY_DRILLS": {
-   "does": "Sleep-time serenity drills; being Serene also unlocks auto-promote.",
+   "does": "Sleep-time practice drills: gaia-core asks gaia-monkey for a candidate container drill until she is Serene. Being Serene no longer unlocks any auto-approve (hktt.8); Serene comes from the Serenity run.",
    "kind": "experiment",
    "resources": {
     "model_calls_per_turn": "sleep only",
     "hardware": "while asleep"
    },
    "interacts_with": [
-    "SELF_DEPLOY_ENABLED"
+    "SERENITY_RUN_ENABLED"
    ],
    "measured_cost": null,
    "touches": [
+    "sleep"
+   ]
+  },
+  "SERENITY_RUN_ENABLED": {
+   "does": "The Serenity run gate (hktt): gaia-monkey's POST /serenity/run (tier A production read-only: a strict probe per tier + promptfoo suites against per-weights baselines; tier B candidate restart drills with the strict probe and doctor detection timing), and the doctor starting it weekly, on a weights change and on a flag-ledger change. Off: the route refuses and the doctor only reports. Serene = the newest run passed within 168 h.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "none per turn; per run ~6 probe turns + the promptfoo suites through gaia-core and gaia-prime",
+    "hardware": "a weekly run of minutes on the live minds; tier B stops and restarts each candidate container"
+   },
+   "interacts_with": [
+    "SERENITY_DRILLS"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge",
+    "gear",
     "sleep"
    ]
   },

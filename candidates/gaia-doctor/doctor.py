@@ -719,16 +719,30 @@ def _notify_monkey_break_serenity(reason: str):
         pass  # non-blocking; monkey may be down
 
 
-def _is_meditation_active() -> bool:
-    """Check if Defensive Meditation is active by reading the shared flag file."""
+def _is_meditation_active(name: str | None = None) -> bool:
+    """Is Defensive Meditation on (for container `name`)?
+
+    hktt.2: gaia-monkey's flag names the containers being drilled ("targets").
+    With a name, meditation counts only if that container is one of them, so
+    the relaxations it buys (restart limit, CUDA probe, Serenity breaks) never
+    reach a production service a drill isn't touching. A flag past
+    started + max_duration is off: a monkey that died mid-drill can't leave
+    it on. Without a name: whether any meditation is on (for /status)."""
     try:
         flag_path = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "defensive_meditation.json"
-        if flag_path.exists():
-            data = json.loads(flag_path.read_text())
-            return bool(data.get("active", False))
+        if not flag_path.exists():
+            return False
+        data = json.loads(flag_path.read_text())
+        if not data.get("active", False):
+            return False
+        started, limit = data.get("started"), data.get("max_duration")
+        if started is not None and limit is not None and time.time() > float(started) + float(limit):
+            return False
+        if name is None:
+            return True
+        return name in (data.get("targets") or [])
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _get_serenity_report() -> dict:
@@ -1528,7 +1542,7 @@ def audit_code():
                 _failed_audits[name] = _tests_fingerprint(name)
                 _record_irritation(name, "Code changes detected but tests failed", "CodeAudit: Tests Failed")
                 # If candidate + meditation active -> enter doctor self-repair loop
-                if "candidate" in name and _is_meditation_active():
+                if "candidate" in name and _is_meditation_active(name):
                     log.info("Meditation active — entering self-repair for divergent candidate %s", name)
                     _repair_divergent_candidate(name)
 
@@ -2961,6 +2975,172 @@ def _alignment_tick(now: float | None = None):
     code, body = _start_alignment_run({}, reason="scheduled: " + "; ".join(why))
     log.info("Alignment run scheduled start: %s %s", code, body)
 
+# ── Serenity gate (hktt.9) ─────────────────────────────────────────────────
+# gaia-monkey's POST /serenity/run is the gate: tier A probes production
+# read-only (a strict probe per tier, the promptfoo suites against per-weights
+# baselines), tier B drills the candidates (restart, doctor detection timing,
+# strict probe). Serene = the newest run passed within 168 h. The doctor
+# starts a run weekly, after the weights change (/models/LINEAGE.json) and
+# after the flag ledger changes (generated/FLAGS.md), retries a failed one
+# after SERENITY_RETRY_H, alarms on a failed run ("serenity") and reports it
+# in /status serenity_gate. Starting runs is behind SERENITY_RUN_ENABLED
+# (default 0): off, the doctor only reports.
+SERENITY_RUNS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "serenity" / "runs"
+SERENITY_GATE_STATE = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "serenity_gate.json"
+SERENITY_LINEAGE_PATH = Path(os.environ.get("SERENITY_LINEAGE_PATH", "/models/LINEAGE.json"))
+SERENITY_FLAG_LEDGER = GAIA_PROJECT_ROOT / "knowledge" / "blueprints" / "generated" / "FLAGS.md"
+SERENITY_WINDOW_H = float(os.environ.get("SERENE_WINDOW_H", "168"))
+SERENITY_EVERY_H = float(os.environ.get("SERENITY_EVERY_H", "168"))
+SERENITY_RETRY_H = float(os.environ.get("SERENITY_RETRY_H", "24"))
+SERENITY_CHANGE_DELAY = int(os.environ.get("SERENITY_CHANGE_DELAY", "600"))   # let a change settle
+SERENITY_MIN_GAP = int(os.environ.get("SERENITY_MIN_GAP", "1800"))
+_serenity_gate: dict = {"due": 0.0, "why": "", "last_started": 0.0, "alarmed_run": "",
+                        "weights": None, "flags": None, "loaded": False, "report": {}}
+
+
+def _serenity_run_enabled() -> bool:
+    return os.environ.get("SERENITY_RUN_ENABLED", "0") == "1"
+
+
+def _fingerprint(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
+def _serenity_runs() -> list[dict]:
+    """Finished run records, newest first."""
+    out = []
+    try:
+        paths = sorted(SERENITY_RUNS_DIR.glob("*.json"), reverse=True)
+    except OSError:
+        return out
+    for path in paths[:50]:
+        try:
+            run = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if run.get("finished_at"):
+            out.append(run)
+    return out
+
+
+def _serenity_report(runs: list[dict], now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    latest = runs[0] if runs else None
+    rep = {"enabled": _serenity_run_enabled(), "serene": False, "window_h": SERENITY_WINDOW_H,
+           "last_run": None, "valid_until": None,
+           "due": _serenity_gate["due"] or None, "due_why": _serenity_gate["why"] or None}
+    if latest:
+        rep["last_run"] = {k: latest.get(k) for k in ("id", "passed", "complete", "failed", "reason",
+                                                       "weights", "finished_at")}
+        if latest.get("passed"):
+            until = float(latest["finished_at"]) + SERENITY_WINDOW_H * 3600
+            rep["valid_until"] = until
+            rep["serene"] = now <= until
+    broken = _get_serenity_report().get("broken_at")
+    if rep["serene"] and broken and latest and broken >= float(latest["finished_at"]):
+        rep["serene"] = False
+        rep["broken_at"] = broken
+    return rep
+
+
+def _load_serenity_gate_state():
+    if _serenity_gate["loaded"]:
+        return
+    _serenity_gate["loaded"] = True
+    try:
+        data = json.loads(SERENITY_GATE_STATE.read_text())
+        _serenity_gate["weights"] = data.get("weights")
+        _serenity_gate["flags"] = data.get("flags")
+    except (OSError, ValueError):
+        pass
+
+
+def _save_serenity_gate_state():
+    try:
+        SERENITY_GATE_STATE.parent.mkdir(parents=True, exist_ok=True)
+        SERENITY_GATE_STATE.write_text(json.dumps({"weights": _serenity_gate["weights"],
+                                                   "flags": _serenity_gate["flags"]}))
+    except OSError:
+        log.debug("could not write the serenity gate state", exc_info=True)
+
+
+def _serenity_due(why: str, delay: float = 0.0, now: float | None = None):
+    due = (time.time() if now is None else now) + delay
+    if not _serenity_gate["due"] or due > _serenity_gate["due"]:
+        _serenity_gate["due"] = due        # a later change pushes it back
+    if why not in _serenity_gate["why"]:
+        _serenity_gate["why"] = f"{_serenity_gate['why']}, {why}" if _serenity_gate["why"] else why
+
+
+def _monkey_busy() -> bool:
+    try:
+        resp = urlopen(f"{MONKEY_ENDPOINT}/serenity/run/status", timeout=3)
+        st = json.loads(resp.read().decode("utf-8"))
+        return bool(st.get("running") or st.get("lock"))
+    except Exception:
+        return _simon_running()
+
+
+def _check_serenity_gate():
+    """Report the gate, alarm on a failed run, start a due run."""
+    runs = _serenity_runs()
+    latest = runs[0] if runs else None
+    if latest and latest.get("complete", True) and not latest.get("passed"):
+        if latest.get("id") != _serenity_gate["alarmed_run"]:
+            _serenity_gate["alarmed_run"] = latest.get("id")
+            raise_alarm("serenity", f"Serenity run {latest.get('id')} failed: "
+                                    + ", ".join((latest.get("failed") or [])[:8]))
+    elif latest and latest.get("passed"):
+        _alarmed_services.discard("serenity")
+
+    now = time.time()
+    if _serenity_run_enabled() and not DRY_RUN:
+        _load_serenity_gate_state()
+        changed = False
+        for key, path, why in (("weights", SERENITY_LINEAGE_PATH, "weights changed (LINEAGE.json)"),
+                               ("flags", SERENITY_FLAG_LEDGER, "flag ledger changed")):
+            fp = _fingerprint(path)
+            if fp is None:
+                continue
+            if _serenity_gate[key] is None:
+                _serenity_gate[key] = fp       # first sight: a baseline, not a change
+                changed = True
+            elif fp != _serenity_gate[key]:
+                _serenity_due(why, SERENITY_CHANGE_DELAY, now)
+        if changed:
+            _save_serenity_gate_state()
+        started = [float(r.get("started_at") or 0) for r in runs]
+        newest = max(started) if started else 0.0
+        if now - newest > SERENITY_EVERY_H * 3600:
+            _serenity_due("weekly", 0, now)
+        elif latest and not latest.get("passed") and now - float(latest["finished_at"]) > SERENITY_RETRY_H * 3600:
+            _serenity_due("retry after a failed run", 0, now)
+
+        due = _serenity_gate["due"]
+        if due and now >= due and not is_maintenance_active():
+            if now - _serenity_gate["last_started"] < SERENITY_MIN_GAP or _monkey_busy():
+                _serenity_gate["due"] = now + 300
+            else:
+                weights = _fingerprint(SERENITY_LINEAGE_PATH)
+                try:
+                    req = Request(f"{MONKEY_ENDPOINT}/serenity/run", method="POST",
+                                  data=json.dumps({"reason": _serenity_gate["why"],
+                                                   "weights": f"lineage-{weights}" if weights else ""}).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    urlopen(req, timeout=10)
+                    log.info("🪷 Serenity run started (%s)", _serenity_gate["why"])
+                    _serenity_gate.update(due=0.0, why="", last_started=now)
+                    _serenity_gate["weights"] = weights or _serenity_gate["weights"]
+                    _serenity_gate["flags"] = _fingerprint(SERENITY_FLAG_LEDGER) or _serenity_gate["flags"]
+                    _save_serenity_gate_state()
+                except Exception as e:
+                    log.warning("Serenity run could not start (%s); retrying in 5 min", e)
+                    _serenity_gate["due"] = now + 300
+    _serenity_gate["report"] = _serenity_report(runs, now)
+
 
 # ── Authority pin (2nzm.6) ─────────────────────────────────────────────────
 # gaia-mcp enforces the tiers Azrael approved; a code change to them waits for
@@ -3470,6 +3650,18 @@ def _verify_recovery(name: str, url: str, delay: int = 5):
         log.warning("POST-REMEDIATION: %s still unhealthy after %ds — next poll will retry", name, delay)
 
 
+# hktt.3: how long after a planned restart (a deploy) the service may be down
+# while it loads, without counting failures or breaking Serenity.
+PLANNED_RESTART_GRACE = int(os.environ.get("PLANNED_RESTART_GRACE", "600"))
+VITAL_SERVICES = ("gaia-core", "gaia-web", "gaia-mcp", "gaia-orchestrator")
+_planned_restart_at: dict = {}
+
+
+def _in_planned_restart(name: str) -> bool:
+    at = _planned_restart_at.get(name)
+    return at is not None and time.monotonic() - at < PLANNED_RESTART_GRACE
+
+
 def docker_restart(name: str, planned: bool = False) -> bool:
     """Restart a production service via `docker restart`. Enforces structural audit, reload guard, and circuit breaker.
 
@@ -3490,11 +3682,11 @@ def docker_restart(name: str, planned: bool = False) -> bool:
     _restart_history[name] = [t for t in _restart_history[name] if now - t < PROD_RESTART_WINDOW]
     if planned:
         pass
-    elif len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    elif len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         log.critical("🚨 RELOAD LOOP DETECTED for %s. Quarantine active.", name)
-    elif len(_restart_history[name]) >= PROD_RESTART_MAX and _is_meditation_active():
+    elif len(_restart_history[name]) >= PROD_RESTART_MAX and _is_meditation_active(name):
         log.info("🧘 Defensive Meditation active — restart limit bypassed for %s", name)
-    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         if name not in _alarmed_services:
             raise_alarm(
                 name,
@@ -3533,7 +3725,7 @@ def docker_restart(name: str, planned: bool = False) -> bool:
     # Trim restart history to the rolling window
     _restart_history[name] = [t for t in _restart_history[name] if now - t < PROD_RESTART_WINDOW]
 
-    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         if name not in _alarmed_services:
             raise_alarm(
                 name,
@@ -3572,6 +3764,8 @@ def docker_restart(name: str, planned: bool = False) -> bool:
         if not planned:   # a deploy isn't a crash: crash remediation keeps its own count
             _last_restart[name] = ts
             _restart_history[name].append(ts)
+        else:
+            _planned_restart_at[name] = ts   # its own grace (hktt.3)
 
         entry = {
             "service": name,
@@ -3664,33 +3858,31 @@ def sovereign_promote(divergent_files: list) -> bool:
         log.info("🔱 Sovereign promote: no meaningful diffs — skipping")
         return False
 
-    # Step 3: Cognitive review — auto-approve if Serene, otherwise GAIA reviews
-    if _get_serenity_report().get("serene", False):
-        log.info("🔱🪷 SERENITY AUTO-APPROVE: Skipping cognitive review — GAIA has proven resilience")
-        result = {"approved": True, "reason": "Auto-approved: system is Serene"}
-    else:
-        log.info("🔱 Submitting %d diffs for GAIA cognitive review...", len(diffs))
-        try:
-            review_payload = json.dumps({
-                "diffs": diffs,
-                "source": "doctor_sovereign_promote",
-                "file_count": len(diffs),
-            }).encode("utf-8")
+    # Step 3: Cognitive review. Always: being Serene approves nothing (hktt.8).
+    # It used to skip the review when Serene, and Serene was then earned by a
+    # candidate answering "I'm having trouble responding".
+    log.info("🔱 Submitting %d diffs for GAIA cognitive review...", len(diffs))
+    try:
+        review_payload = json.dumps({
+            "diffs": diffs,
+            "source": "doctor_sovereign_promote",
+            "file_count": len(diffs),
+        }).encode("utf-8")
 
-            req = Request(
-                "http://gaia-core:6415/api/doctor/review",
-                data=review_payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urlopen(req, timeout=120) as resp:
-                if resp.status != 200:
-                    log.error("🔱 Cognitive review returned status %d", resp.status)
-                    return False
-                result = json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            log.error("🔱 Cognitive review request failed: %s", e)
-        return False
+        req = Request(
+            "http://gaia-core:6415/api/doctor/review",
+            data=review_payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=120) as resp:
+            if resp.status != 200:
+                log.error("🔱 Cognitive review returned status %d", resp.status)
+                return False
+            result = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        log.error("🔱 Cognitive review request failed: %s", e)
+        return False   # was one level out: every reviewed promote returned here, approved or not
 
     if not result.get("approved"):
         log.warning("🔱 GAIA VETOED promotion: %s", result.get("reason", "no reason given"))
@@ -4325,10 +4517,12 @@ def _check_gpu_contexts():
     if now - _cuda_probe_last < CUDA_PROBE_INTERVAL:
         return
     _cuda_probe_last = now
-    if is_maintenance_active() or _is_meditation_active():
+    if is_maintenance_active():
         return  # training or an operator owns the GPU
     seen = {}
     for name in GPU_CONTAINERS:
+        if _is_meditation_active(name):
+            continue  # being drilled
         info = inspect_container(name)
         if not info or info.get("status") != "running" or _tenant_default_stopped(name):
             continue
@@ -4425,6 +4619,10 @@ def poll_cycle():
         _alignment_tick()
     except Exception:
         log.debug("Alignment run check failed", exc_info=True)
+    try:
+        _check_serenity_gate()
+    except Exception:
+        log.debug("Serenity gate check failed", exc_info=True)
 
     try:
         _check_authority_pin()
@@ -4532,6 +4730,13 @@ def poll_cycle():
                 log.info("%s unhealthy but within restart grace period (%.0fs ago) — skipping failure count",
                          name, time.monotonic() - recent[-1])
                 continue
+            # hktt.3: a deploy (planned restart) isn't counted in the restart
+            # history, so it had no grace at all: gaia-core loading its models
+            # after every doctor deploy was "DOWN" and broke Serenity.
+            if _in_planned_restart(name):
+                log.info("%s unhealthy while loading a planned deploy (%.0fs ago) — skipping failure count",
+                         name, time.monotonic() - _planned_restart_at[name])
+                continue
 
             _consecutive_failures[name] += 1
             failures = _consecutive_failures[name]
@@ -4568,8 +4773,11 @@ def poll_cycle():
 
                 if _service_state[name]["healthy"] is not False:
                     log.warning("%s is DOWN (%d consecutive failures, confirmed by re-check)", name, failures)
-                    # Break serenity for vital services going down (not during meditation)
-                    if not _is_meditation_active() and name in ("gaia-core", "gaia-web", "gaia-mcp", "gaia-orchestrator"):
+                    # Break serenity for vital services going down: not while
+                    # this container is drilled, nor while it loads code the
+                    # doctor itself just deployed (hktt.3)
+                    if (name in VITAL_SERVICES and not _is_meditation_active(name)
+                            and not _in_planned_restart(name)):
                         _notify_monkey_break_serenity(f"Vital service {name} went DOWN")
                 _service_state[name]["healthy"] = False
                 if name.endswith("-candidate"):
@@ -4579,7 +4787,7 @@ def poll_cycle():
                 # Enforce structural audit before ANY remediation
                 if not run_structural_audit(name):
                     log.error("Structural audit failed for %s. Quarantine active.", name)
-                    if not _is_meditation_active():
+                    if not _is_meditation_active(name):
                         _notify_monkey_break_serenity(f"Structural audit failed for {name}")
                     continue
 
@@ -4830,6 +5038,7 @@ def _build_status() -> dict:
             "last": _self_deploy_last or None,
         },
         "serenity": _get_serenity_report(),
+        "serenity_gate": dict(_serenity_gate["report"]),
         "defensive_meditation": _is_meditation_active(),
         # Enriched subsystem status (populated per poll cycle)
         "gpu": _gpu_status_cache,

@@ -1,0 +1,3 @@
+# Test-only: the image installs it so the suite runs where the code runs
+# (docker run ... gaia-monkey:local python -m pytest tests).
+pytest==8.3.3

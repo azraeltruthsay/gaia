@@ -34,6 +34,9 @@ def test_enforce_refuses_unsigned_post(app_client, monkeypatch):
     monkeypatch.setenv("SERVICE_AUTH_MODE", "enforce")
     assert client.post("/config", json={"targets": []}).status_code == 401
     assert client.post("/chaos/drill", json={}).status_code == 401
+    # hktt.7: the new gate routes are signed like the rest
+    assert client.post("/serenity/run", json={}).status_code == 401
+    assert client.post("/meditation/enter", json={}).status_code == 401
     assert client.get("/health").status_code == 200
 
 

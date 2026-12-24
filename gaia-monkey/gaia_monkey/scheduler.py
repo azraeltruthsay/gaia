@@ -77,6 +77,13 @@ async def run_background():
     while True:
         await asyncio.sleep(60)  # Check every minute
 
+        # The 168 h Serenity window reaches /shared/doctor/serenity.json
+        try:
+            from gaia_monkey import serenity_manager
+            serenity_manager.refresh()
+        except Exception:
+            log.debug("serenity refresh failed", exc_info=True)
+
         config = load_config()
         mode = config.get("mode", "triggered")
         enabled = config.get("enabled", True)

@@ -15,7 +15,7 @@ def _setup(monkeypatch):
     calls, alarms = [], []
     monkeypatch.setattr(doctor, "DRY_RUN", False)
     monkeypatch.setattr(doctor, "is_maintenance_active", lambda: False)
-    monkeypatch.setattr(doctor, "_is_meditation_active", lambda: False)
+    monkeypatch.setattr(doctor, "_is_meditation_active", lambda name=None: False)
     monkeypatch.setattr(doctor, "run_structural_audit", lambda name: True)
     monkeypatch.setattr(doctor, "_verify_recovery", lambda name, url: None)
     monkeypatch.setattr(doctor, "raise_alarm", lambda name, msg: alarms.append(msg))

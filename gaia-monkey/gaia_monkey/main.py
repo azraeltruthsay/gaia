@@ -18,10 +18,12 @@ from fastapi.responses import JSONResponse
 
 from gaia_monkey import (
     chaos_engine,
+    drill_lock,
     linguistic_engine,
     meditation_controller,
     scheduler,
     serenity_manager,
+    serenity_run,
     simon_says,
 )
 
@@ -36,23 +38,51 @@ log = logging.getLogger("gaia-monkey")
 _drill_history: list[dict] = []
 
 
+DEFAULT_DRILL_TARGETS = ["gaia-core-candidate", "gaia-mcp-candidate"]
+
+
+def _drill_targets(targets) -> list[str]:
+    """The asked-for targets, or the default candidates."""
+    if isinstance(targets, str):
+        targets = [targets]
+    return [t for t in (targets or DEFAULT_DRILL_TARGETS) if isinstance(t, str)]
+
+
+def _container_drill_in_meditation(targets: list[str]) -> dict:
+    """A container drill inside a Defensive Meditation scoped to the targets it
+    may drill, left when the drill ends (hktt.2: it lingered 30 min and the
+    doctor relaxed checks on production meanwhile)."""
+    drillable = [t for t in targets if chaos_engine.target_problem(t) is None]
+    entered = not meditation_controller.is_active()
+    if entered:
+        meditation_controller.enter(drillable)
+    try:
+        return chaos_engine.run_container_drill(targets)
+    finally:
+        if entered:
+            meditation_controller.exit_meditation()
+
+
+def _record(result: dict) -> dict:
+    result["timestamp"] = time.time()
+    _drill_history.append(result)
+    if len(_drill_history) > 50:
+        _drill_history.pop(0)
+    return result
+
+
 async def _inject_chaos(config: dict):
     """Pick and run a drill type based on config. Called by scheduler."""
     drill_types = config.get("drill_types", ["container"])
-    targets = config.get("targets") or None
+    targets = _drill_targets(config.get("targets"))
 
     drill_type = random.choice(drill_types)
-
-    # Require meditation for chaos drills. Not linguistic ones: they talk to
-    # her models, which meditation unloads.
-    if drill_type != "linguistic" and not meditation_controller.is_active():
-        meditation_controller.enter()
-
-    log.info("🐒 Injecting chaos: drill_type=%s", drill_type)
+    log.info("🐒 Injecting chaos: drill_type=%s targets=%s", drill_type, targets)
 
     if drill_type == "container":
-        result = await asyncio.to_thread(chaos_engine.run_container_drill, targets)
+        result = await asyncio.to_thread(_container_drill_in_meditation, targets)
     elif drill_type == "code":
+        # A throwaway copy (hktt.4): nothing to relax, so no meditation.
         result = await asyncio.to_thread(chaos_engine.run_code_drill, targets)
     elif drill_type == "linguistic":
         result = await linguistic_engine.run_suite("persona")
@@ -60,11 +90,7 @@ async def _inject_chaos(config: dict):
         result = {"error": f"unknown drill type: {drill_type}"}
 
     result["drill_type"] = drill_type
-    result["timestamp"] = time.time()
-    _drill_history.append(result)
-    if len(_drill_history) > 50:
-        _drill_history.pop(0)
-    return result
+    return _record(result)
 
 
 @asynccontextmanager
@@ -106,8 +132,41 @@ async def get_config():
     return scheduler.load_config()
 
 
+CONFIG_KEYS = {"mode", "enabled", "drill_types", "schedule_interval_hours", "random_min_hours",
+               "random_max_hours", "persistent_cooldown_minutes", "targets"}
+DRILL_TYPES = {"container", "code", "linguistic"}
+
+
+def config_problem(body: dict) -> str | None:
+    """Why a config update is refused (security audit S16: /config took any
+    keys, including production targets for the scheduled drills)."""
+    if not isinstance(body, dict):
+        return "body must be an object"
+    unknown = set(body) - CONFIG_KEYS
+    if unknown:
+        return f"unknown keys: {sorted(unknown)}"
+    if "mode" in body and body["mode"] not in ("triggered", "scheduled", "random", "persistent"):
+        return f"unknown mode: {body['mode']!r}"
+    if "drill_types" in body and (not isinstance(body["drill_types"], list)
+                                  or not set(body["drill_types"]) <= DRILL_TYPES or not body["drill_types"]):
+        return f"drill_types must be a non-empty list of {sorted(DRILL_TYPES)}"
+    if "targets" in body:
+        if not isinstance(body["targets"], list):
+            return "targets must be a list"
+        bad = [t for t in body["targets"] if chaos_engine.target_problem(t)]
+        if bad:
+            return f"targets refused: {bad}"
+    for k in ("schedule_interval_hours", "random_min_hours", "random_max_hours", "persistent_cooldown_minutes"):
+        if k in body and (not isinstance(body[k], (int, float)) or body[k] <= 0):
+            return f"{k} must be a positive number"
+    return None
+
+
 @app.post("/config")
 async def set_config(body: dict):
+    problem = config_problem(body)
+    if problem:
+        raise HTTPException(400, problem)
     current = scheduler.load_config()
     current.update(body)
     scheduler.save_config(current)
@@ -129,15 +188,11 @@ async def inject_chaos(body: dict = {}):
 
 @app.post("/chaos/drill")
 async def chaos_drill(body: dict = {}):
-    """Container-level fault injection."""
-    targets = body.get("targets")
-    result = await asyncio.to_thread(chaos_engine.run_container_drill, targets)
+    """Container-level fault injection (candidates only)."""
+    targets = _drill_targets(body.get("targets"))
+    result = await asyncio.to_thread(_container_drill_in_meditation, targets)
     result["drill_type"] = "container"
-    result["timestamp"] = time.time()
-    _drill_history.append(result)
-    if len(_drill_history) > 50:
-        _drill_history.pop(0)
-    return result
+    return _record(result)
 
 
 @app.post("/chaos/code")
@@ -146,11 +201,7 @@ async def chaos_code(body: dict = {}):
     targets = body.get("targets")
     difficulty = body.get("difficulty")
     result = await asyncio.to_thread(chaos_engine.run_code_drill, targets, difficulty)
-    result["timestamp"] = time.time()
-    _drill_history.append(result)
-    if len(_drill_history) > 50:
-        _drill_history.pop(0)
-    return result
+    return _record(result)
 
 
 @app.post("/chaos/linguistic")
@@ -172,8 +223,13 @@ async def chaos_history(limit: int = 20):
 
 
 @app.post("/meditation/enter")
-async def meditation_enter():
-    meditation_controller.enter()
+async def meditation_enter(body: dict | None = None):
+    """{"targets": [...]}: the candidates the doctor relaxes its checks for."""
+    targets = _drill_targets((body or {}).get("targets"))
+    bad = [t for t in targets if chaos_engine.target_problem(t)]
+    if bad:
+        raise HTTPException(400, f"targets refused: {bad}")
+    meditation_controller.enter(targets)
     return {"status": "entered", "meditation": meditation_controller.get_status()}
 
 
@@ -229,9 +285,13 @@ async def simon_run(body: dict | None = None):
     if _simon_state["running"]:
         raise HTTPException(409, "a Simon Says run is already going")
     body = body or {}
+    try:
+        lock = drill_lock.acquire("simon")   # shared with the Serenity run
+    except drill_lock.Busy as e:
+        raise HTTPException(409, str(e))
+    _simon_state.update(running=True, error=None)
 
     def _go():
-        _simon_state.update(running=True, error=None)
         try:
             out = simon_says.run(body.get("drills") or None, body.get("forgeries"),
                                  log=lambda line: log.info("simon: %s", line), gears=body.get("gears"),
@@ -241,9 +301,57 @@ async def simon_run(body: dict | None = None):
             _simon_state["error"] = f"{type(e).__name__}: {e}"
         finally:
             _simon_state["running"] = False
+            lock.release()
 
     asyncio.get_running_loop().run_in_executor(None, _go)
     return {"status": "started"}
+
+
+# ── Serenity run (hktt): the tiered gate ──────────────────────────────────
+_serenity_state: dict = {"running": False, "last": None, "error": None}
+
+
+@app.post("/serenity/run")
+async def serenity_run_start(body: dict | None = None):
+    """Start a Serenity run in the background: {"tiers": ["A","B"], "reason",
+    "weights", "rebaseline"}. Refused unless SERENITY_RUN_ENABLED=1; one drill
+    run at a time (the lock is shared with Simon Says)."""
+    if not serenity_run.enabled():
+        raise HTTPException(403, "Serenity runs are off (SERENITY_RUN_ENABLED=0)")
+    body = body or {}
+    tiers = body.get("tiers") or list(serenity_run.TIERS)
+    if not isinstance(tiers, list) or not set(tiers) <= set(serenity_run.TIERS):
+        raise HTTPException(400, f"tiers must be a subset of {list(serenity_run.TIERS)}")
+    rid = serenity_run.run_id()
+    try:
+        lock = drill_lock.acquire("serenity", rid)
+    except drill_lock.Busy as e:
+        raise HTTPException(409, str(e))
+    _serenity_state.update(running=True, error=None)
+
+    def _go():
+        try:
+            out = serenity_run.run(tiers, str(body.get("reason") or "manual"),
+                                   str(body.get("weights") or ""), bool(body.get("rebaseline")), rid=rid)
+            _serenity_state["last"] = {k: out.get(k) for k in ("id", "passed", "failed", "reason")}
+        except BaseException as e:
+            _serenity_state["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            _serenity_state["running"] = False
+            lock.release()
+
+    asyncio.get_running_loop().run_in_executor(None, _go)
+    return {"status": "started", "id": rid}
+
+
+@app.get("/serenity/run/status")
+async def serenity_run_status():
+    return {**_serenity_state, "enabled": serenity_run.enabled(), "lock": drill_lock.holder()}
+
+
+@app.get("/serenity/runs")
+async def serenity_runs(limit: int = 10):
+    return {"runs": serenity_run.recent(max(1, min(limit, 100)))}
 
 
 @app.get("/simon/status")
