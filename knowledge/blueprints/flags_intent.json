@@ -338,6 +338,61 @@
    "interacts_with": [],
    "measured_cost": null
   },
+  "ENGINE_ADAPTER_ROOTS": {
+   "does": "Roots (colon-separated) for /adapter/load paths on the engine; default /models.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
+  },
+  "ENGINE_AUTH_MODE": {
+   "does": "Engine HTTP routes (Prime, Core's embedded engine) need an X-GAIA-Auth signature: log (default) only logs unsigned callers, enforce answers 401.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
+  },
+  "ENGINE_CACHE_ROOTS": {
+   "does": "Roots (colon-separated) for /cache/save|load paths on the engine; default /shared/kvcache:/shared/kv_states.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
+  },
+  "ENGINE_MODEL_ROOTS": {
+   "does": "Roots (colon-separated) for /model/load|swap paths and for running a model dir's remote code; default /models.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
+  },
+  "ENGINE_PATH_MODE": {
+   "does": "Model, adapter and cache paths in engine requests must be under the engine roots: log (default) only logs, enforce answers 403.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
+  },
   "GAIA_ALLOW_MISSING_MODELS": {
    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 lets it start with prime or core missing.",
    "kind": "tuning",
@@ -886,6 +941,17 @@
    "touches": [
     "gear"
    ]
+  },
+  "GAIA_SERVICE_KEY_FILE": {
+   "does": "File holding the shared service key the engine checks signatures with; default /run/secrets/gaia_service_key.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": []
   },
   "GAIA_SKIP_PRIME_LOAD": {
    "does": "legacy: read only by gaia_rescue.py, the old interactive rescue CLI, not the served pipeline; =1 skips ensure_prime_loaded at start.",
