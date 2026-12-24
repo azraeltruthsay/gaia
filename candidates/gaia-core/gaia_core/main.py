@@ -2861,7 +2861,10 @@ async def process_packet(packet_data: Dict[str, Any]):
             # Fail-safe; flag OBSERVER_ON_STREAM.
             try:
                 from gaia_core.cognition.voice_gate import filter_voiced
-                _vg_out, _vg_dbg = filter_voiced(full_response)
+                from gaia_core.cognition.deliberation import _speaker_is_azrael
+                _vg_out, _vg_dbg = filter_voiced(full_response, operator=_speaker_is_azrael(session_id))
+                if _vg_dbg.get("scrubbed"):
+                    full_response = _vg_out
                 if _vg_dbg.get("dropped") and not _vg_dbg.get("measure_only"):
                     logger.info("Observer remediation (strip): %d meta sentence(s) | e.g. %r",
                                 len(_vg_dbg["dropped"]), _vg_dbg["dropped"][0]["sent"][:80])
@@ -3370,7 +3373,10 @@ async def api_voice_gate(req: Request):
         if not text.strip():
             return {"text": text, "dropped": 0}
         from gaia_core.cognition.voice_gate import filter_voiced
-        out, dbg = filter_voiced(text, measure_only=False)
+        from gaia_core.cognition.deliberation import _speaker_is_azrael
+        # the speaker is looked up here from the session, never taken from the body
+        out, dbg = filter_voiced(text, measure_only=False,
+                                 operator=_speaker_is_azrael(body.get("session_id") or ""))
         return {
             "text": out,
             "dropped": len(dbg.get("dropped", [])),

@@ -23,14 +23,13 @@ ALLOWED_SCHEMES = ("http", "https")
 MAX_REDIRECTS = 5
 
 _LOCAL_SUFFIXES = (".internal", ".local", ".localhost", ".localdomain", ".lan", ".home.arpa")
-_DEFAULT_EXTRA_NETS = "172.28.0.0/16"
 
 
 def _extra_nets() -> List[ipaddress._BaseNetwork]:
     """The Docker networks (compose's gaia-network), plus any in
     EGRESS_BLOCKED_NETS (comma-separated CIDRs)."""
     nets = []
-    raw = os.environ.get("EGRESS_BLOCKED_NETS", _DEFAULT_EXTRA_NETS)
+    raw = os.environ.get("EGRESS_BLOCKED_NETS", "172.28.0.0/16")
     for part in (raw or "").split(","):
         part = part.strip()
         if part:

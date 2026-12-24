@@ -714,6 +714,12 @@ def build_from_packet(packet: CognitionPacket, *args, **kwargs) -> List[Dict]:
                 messages[0] = {**messages[0], "content": f"{messages[0]['content']}\n\n{_recap}"}
     except Exception:
         logger.debug("Speaker line unavailable", exc_info=True)
+    try:   # its long lines are left out of replies to anyone but Azrael
+        from gaia_core.cognition.voice_gate import remember_system_prompt
+        if messages and messages[0].get("role") == "system":
+            remember_system_prompt(str(messages[0].get("content") or ""))
+    except Exception:
+        logger.debug("system prompt not remembered for the reply scrub", exc_info=True)
     return messages
 
 

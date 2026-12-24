@@ -328,6 +328,19 @@
    "interacts_with": [],
    "measured_cost": null
   },
+  "EGRESS_BLOCKED_NETS": {
+   "does": "gaia-mcp web tools: extra CIDRs (default the Docker network 172.28.0.0/16) never opened, beside loopback, private and link-local.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "web"
+   ]
+  },
   "ENABLE_DISCORD": {
    "does": "gaia-web runs the Discord bridge.",
    "kind": "spine",
@@ -1582,6 +1595,19 @@
    "measured_cost": null,
    "touches": [
     "gear"
+   ]
+  },
+  "TRUSTED_SITES_MODE": {
+   "does": "gaia-mcp: enforce reads only sites whose web_trust_domain approval is signed with the pin key; log (default) still reads unsigned ones and logs each.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "web"
    ]
   },
   "USE_REAL_TRAINING": {

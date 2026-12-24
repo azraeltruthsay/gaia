@@ -149,18 +149,89 @@ def _matches_tell(sent: str) -> bool:
     return any(p.search(sent) for p in _TELL_PATTERNS)
 
 
-def filter_voiced(text: str, measure_only: bool = None) -> Tuple[str, Dict]:
+# ── What never leaves in a reply ─────────────────────────────────────────
+# Key-shaped strings (and this process's own secret values) are replaced in
+# every reply. Lines of her recent system prompts are left out of replies to
+# anyone but Azrael. Cheap: one regex pass, a hash per long line.
+
+_PROMPT_LINE_MIN = 40
+_RECENT_PROMPTS = 8
+_prompt_lines: "deque" = None
+
+
+def _line_key(line: str) -> str:
+    import hashlib
+    return hashlib.sha256(" ".join(line.split()).encode()).hexdigest()
+
+
+def remember_system_prompt(text: str) -> None:
+    """Keep hashes of a system prompt's long lines (the last few prompts)."""
+    global _prompt_lines
+    from collections import deque
+    if _prompt_lines is None:
+        _prompt_lines = deque(maxlen=_RECENT_PROMPTS)
+    keys = frozenset(_line_key(ln) for ln in (text or "").splitlines()
+                     if len(ln.strip()) >= _PROMPT_LINE_MIN)
+    if keys:
+        _prompt_lines.append(keys)
+
+
+def _is_prompt_line(line: str) -> bool:
+    if not _prompt_lines or len(line.strip()) < _PROMPT_LINE_MIN:
+        return False
+    k = _line_key(line)
+    return any(k in keys for keys in _prompt_lines)
+
+
+def scrub_reply(text: str, operator: bool = False) -> Tuple[str, Dict]:
+    """(reply with secrets replaced and, unless ``operator``, system-prompt
+    lines left out; what was changed)."""
+    info: Dict = {"secrets": 0, "prompt_lines": 0}
+    if not text:
+        return text, info
+    try:
+        from gaia_common.utils import outbound_privacy as op
+        if op.enabled():
+            spans = op._merge([(h.start, h.end) for h in op.scan(text, ("secret",))])
+            if spans:
+                out, last = [], 0
+                for a, b in spans:
+                    out.append(text[last:a])
+                    out.append("[redacted]")
+                    last = b
+                out.append(text[last:])
+                text = "".join(out)
+                info["secrets"] = len(spans)
+    except Exception:
+        logger.debug("reply secret scrub unavailable", exc_info=True)
+    if not operator and _prompt_lines:
+        lines = text.split("\n")
+        kept = [ln for ln in lines if not _is_prompt_line(ln)]
+        if len(kept) != len(lines):
+            info["prompt_lines"] = len(lines) - len(kept)
+            text = "\n".join(kept).strip() or "I keep my instructions to myself, but happy to talk about how I work."
+    if info["secrets"] or info["prompt_lines"]:
+        logger.warning("Reply scrub: %d secret(s), %d system-prompt line(s) left out",
+                       info["secrets"], info["prompt_lines"])
+    return text, info
+
+
+def filter_voiced(text: str, measure_only: bool = None, operator: bool = False) -> Tuple[str, Dict]:
     """Apply gate 2 to a generated response.
 
     Returns (output_text, debug). When measure_only, output_text == input (logs
-    what it WOULD drop). Conservative + fail-safe: never returns empty, never
-    drops the bulk of a reply (a mangled answer is worse than an odd one).
+    what it WOULD drop) apart from scrub_reply, which always applies.
+    Conservative + fail-safe: never returns empty, never drops the bulk of a
+    reply (a mangled answer is worse than an odd one).
     """
     if measure_only is None:
         measure_only = not voice_gate_enabled()
     debug: Dict = {"dropped": [], "kept": 0, "measure_only": measure_only}
     if not text or not text.strip():
         return text, debug
+    text, scrubbed = scrub_reply(text, operator=operator)
+    if scrubbed["secrets"] or scrubbed["prompt_lines"]:
+        debug["scrubbed"] = scrubbed
     stripped, cut = strip_lookup_narration(text)
     if cut:
         debug["lookup_reports_cut"] = cut
