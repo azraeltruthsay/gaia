@@ -54,6 +54,7 @@ from gaia_common.utils.people import people_answer as _people_answer
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages
 from gaia_core.cognition.reply_scrub import claims_success, honest_about_failure, own_words
 from gaia_common.utils.lookup_memory import provenance_note
+from gaia_common.utils.untrusted import defuse
 from gaia_common.utils.doc_sections import excerpt_for
 from gaia_common.utils.doc_sections import asked_articles
 from gaia_common.utils.founding_docs import asks_opinion, named_document, names_a_document, refers_back, wants_whole
@@ -1020,6 +1021,10 @@ class AgentCore:
             msg_id = msg.get('id', f"auto_{i}")
             msg_role = msg.get('role', 'unknown')
             msg_content = msg.get('content', '')
+            if msg_role == 'user':
+                # What people said (strangers in a channel included) stays words:
+                # no chat-template or tool markup from it reaches her prompt.
+                msg_content = defuse(msg_content or '')
             relevant_history_snippet.append(
                 RelevantHistorySnippet(id=msg_id, role=msg_role, summary=strip_think_tags(msg_content[:2000]))
             )

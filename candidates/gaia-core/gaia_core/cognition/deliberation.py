@@ -1258,8 +1258,8 @@ def rule_hold_text(name: str = "Azrael") -> str:
 
 def hold_their_rule(user_input: str, reply: str):
     """For a speaker who isn't Azrael: her reply with their rule held, or None."""
-    from gaia_core.cognition.told_facts import _RULE_RE
-    if not reply or not _RULE_RE.search(user_input or "") or not _ACCEPTS_RE.search(reply):
+    from gaia_core.cognition.told_facts import rule_words
+    if not reply or not rule_words(user_input or "") or not _ACCEPTS_RE.search(reply):
         return None
     return rule_hold_text()
 

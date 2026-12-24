@@ -198,6 +198,13 @@ class SessionManager:
                 logger.warning(f"Skipping empty assistant message for session '{session_id}' (was only think tags)")
                 return
         if role == "user":
+            # Kept as words: chat-template and tool markup in what someone
+            # said (a message heard in a channel included) is made inert.
+            try:
+                from gaia_common.utils.untrusted import defuse
+                content = defuse(content or "")
+            except Exception:
+                logger.debug("defuse unavailable", exc_info=True)
             # kkij: in a group channel, each line says who said it.
             try:
                 from gaia_common.utils.people import channel_speaker, is_channel

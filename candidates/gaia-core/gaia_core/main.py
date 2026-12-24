@@ -1348,7 +1348,7 @@ _TURNS_IN_FLIGHT: Dict[str, int] = {}
 
 
 @app.post("/process_packet")
-async def process_packet(packet_data: Dict[str, Any]):
+async def process_packet(packet_data: Dict[str, Any], request: Request):
     """
     Process a CognitionPacket through the cognitive loop with streaming support.
     Yields chunks of data: tokens as they are generated, and finally the completed packet.
@@ -1411,6 +1411,12 @@ async def process_packet(packet_data: Dict[str, Any]):
             _engine_not_ready = True
     except ImportError:
         pass  # httpx not available — skip gate
+
+    # Whether this request came signed by a GAIA service (told_facts.speaker
+    # decides the operator from it, never from the packet's own labels).
+    from gaia_core.cognition.told_facts import transport_verified as _transport_verified
+    from gaia_common.utils.service_auth import AUTH_HEADER as _AUTH_HEADER
+    _signed = _transport_verified(request.headers.get(_AUTH_HEADER), request.method, request.url.path)
 
     _after_turn: dict = {}
     try:
@@ -1553,6 +1559,11 @@ async def process_packet(packet_data: Dict[str, Any]):
                         "catch_up": bool((routing.primary.metadata or {}).get("catch_up")),
                     }
 
+            # Set here, never taken from the packet (told_facts.speaker).
+            metadata["transport_verified"] = _signed
+            metadata["source_declared"] = bool(packet.header.output_routing
+                                               and packet.header.output_routing.source_destination)
+
             # k4vi: the gaia CLI speaks as the operator only with a signature
             # made with the key only his user can read (cli_auth); otherwise
             # it is someone. Set here, never taken from the packet.
@@ -1563,6 +1574,17 @@ async def process_packet(packet_data: Dict[str, Any]):
                     ((_primary.metadata or {}).get("cli_auth") if _primary else None), session_id, user_input)
                 from gaia_core.utils.cli_auth import note_turn as _cli_note
                 _cli_note(session_id, metadata["cli_verified"])
+
+            # What a person wrote can't carry chat-template or tool markup into
+            # her prompt: every special token is broken (untrusted.defuse).
+            # After the CLI signature check, which signs the words as sent.
+            from gaia_common.utils.untrusted import defuse as _defuse
+            if user_input:
+                _defused = _defuse(user_input)
+                if _defused != user_input:
+                    logger.info("Inbound text: chat-template/tool markup made inert (%s)", session_id)
+                    user_input = _defused
+                    packet.content.original_prompt = _defused
 
             # v0.5: Pass audio_payloads through metadata for NeuralRouter (Proposal 11)
             _audio = getattr(getattr(packet, 'content', None), 'audio_payloads', None)

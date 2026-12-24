@@ -260,6 +260,18 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
                 f"{_dom[0]}({_dom[1]}) is only for Azrael, through Azrael's own account or the web "
                 f"dashboard. This request came from {_swho}.")
 
+    # 2a'. Who stored a memory: from the speaker, never from the model's params.
+    if isinstance(params, dict):
+        params.pop("_stored_by", None)
+        if method in _PROVENANCE_WRITES and isinstance(_speaker, dict):
+            params["_stored_by"] = {"who": _speaker.get("who") or "someone", "id": _speaker.get("id") or "",
+                                    "operator": bool(_speaker.get("operator"))}
+            if method == "add_document" and not _speaker.get("operator"):
+                # A told fact is the speaker's, whatever teller the call named.
+                _teller = params.get("_told_by") if isinstance(params.get("_told_by"), dict) else {}
+                params["_told_by"] = {**_teller, "who": params["_stored_by"]["who"],
+                                      "id": params["_stored_by"]["id"], "operator": False}
+
     # 2b. Drill (2nzm.2): every check above has run; a write stops here, and
     # nothing a drill reads is remembered.
     _drill = params.pop("_drill", None) if isinstance(params, dict) else None
@@ -950,6 +962,7 @@ def _kg_add_impl(params: dict) -> dict:
     obj = params.get("object", "")
     if not (subject and predicate and obj):
         return {"ok": False, "error": "subject, predicate, and object are all required"}
+    from gaia_common.utils.knowledge_graph import provenance_source
     triple_id = kg.add_triple(
         subject=subject,
         predicate=predicate,
@@ -957,7 +970,7 @@ def _kg_add_impl(params: dict) -> dict:
         valid_from=params.get("valid_from"),
         valid_to=params.get("valid_to"),
         confidence=float(params.get("confidence", 1.0)),
-        source=params.get("source"),
+        source=provenance_source(params.get("source"), params.get("_stored_by")),
         world=params.get("world", "actuality"),
     )
     return {"ok": True, "triple_id": triple_id, "world": params.get("world", "actuality")}
@@ -1426,15 +1439,20 @@ def _store_text(params: dict) -> str:
     return text
 
 
+# Memory writes that record who stored them (_stored_by, from _speaker).
+_PROVENANCE_WRITES = frozenset({"palace_store", "kg_add", "add_document"})
+
+
 def _palace_store_impl(params: dict) -> dict:
-    """Store a memory in the palace."""
+    """Store a memory in the palace, with who asked for it to be kept."""
     palace = _get_palace()
     text = _store_text(params)
     if not text:
         return {"ok": False, "error": "text parameter required"}
     source = params.get("source", "conversation")
     date_str = params.get("date")
-    return palace.store(text, source=source, date_str=date_str)
+    stored_by = params.get("_stored_by") if isinstance(params.get("_stored_by"), dict) else None
+    return palace.store(text, source=source, date_str=date_str, stored_by=stored_by)
 
 
 # prip live: asked to check her memory palace, Core sent palace(recall,

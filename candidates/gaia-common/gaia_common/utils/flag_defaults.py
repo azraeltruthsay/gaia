@@ -108,3 +108,25 @@ def mcp_speaker_mode() -> str:
     each is logged at WARNING with the prefix "harden-log:"."""
     v = os.getenv("MCP_SPEAKER_MODE", "log").strip().lower()
     return "enforce" if v == "enforce" else "log"
+
+def _mode(name: str, raw: str) -> str:
+    """log|enforce. Anything else is log: a typo never cuts a caller off."""
+    value = (raw or "").strip().lower()
+    if value not in ("log", "enforce"):
+        if value:
+            logger.warning("%s=%r is not log or enforce; using log", name, raw)
+        return "log"
+    return value
+
+
+def operator_identity_mode() -> str:
+    """OPERATOR_IDENTITY_MODE: enforce = operator only from a signed transport
+    (and never for a packet with no source); log = the label still decides,
+    and a turn that enforce would not treat as the operator is logged."""
+    return _mode("OPERATOR_IDENTITY_MODE", os.getenv("OPERATOR_IDENTITY_MODE", "log"))
+
+
+def quoted_tool_call_mode() -> str:
+    """QUOTED_TOOL_CALL_MODE: enforce = a tool call inside a fenced code block
+    of a reply is shown as text, not run; log = it runs, and is logged."""
+    return _mode("QUOTED_TOOL_CALL_MODE", os.getenv("QUOTED_TOOL_CALL_MODE", "log"))

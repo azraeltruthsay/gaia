@@ -1246,6 +1246,19 @@
     "observer"
    ]
   },
+  "OPERATOR_IDENTITY_MODE": {
+   "does": "log (default): the packet's source label still decides who the operator is, and turns enforce would not treat as the operator are logged (harden-log:); enforce: operator only from a signed request (X-GAIA-Auth) or the signed CLI, never for a packet with no source.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "authority"
+   ]
+  },
   "ORCHESTRATOR_DEBUG": {
    "does": "Orchestrator settings debug field: runs uvicorn with auto-reload.",
    "kind": "tuning",
@@ -1382,6 +1395,19 @@
    "measured_cost": null,
    "touches": [
     "affect"
+   ]
+  },
+  "QUOTED_TOOL_CALL_MODE": {
+   "does": "log (default): a tool call inside a fenced code block of a reply still runs and is logged (harden-log:); enforce: it is shown as text. Calls in quotes, blockquotes and inline code are always shown, never run.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "tools"
    ]
   },
   "READING_ENABLED": {
