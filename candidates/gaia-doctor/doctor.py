@@ -317,6 +317,171 @@ logging.basicConfig(
 log = logging.getLogger("gaia-doctor")
 
 # ---------------------------------------------------------------------------
+# Service signatures (stdlib copy of gaia_common.utils.service_auth's v2 format)
+# ---------------------------------------------------------------------------
+# The doctor signs every call it makes to a gaia-* host and checks the
+# signature on its own POST routes. SERVICE_AUTH_MODE=log (default) lets an
+# unsigned POST through and logs "harden-log:"; enforce answers it 401.
+
+import hmac as _hmac
+import io as _io
+import secrets as _secrets_mod
+import urllib.request as _urlreq
+from urllib.parse import unquote as _unquote, urlsplit as _urlsplit
+
+_SVC_AUTH_HEADER = "X-GAIA-Auth"
+_SVC_AUTH_HEADER_V2 = "X-GAIA-Auth-V2"
+_SVC_UNSIGNED = "UNSIGNED"
+_SVC_TOLERANCE = 30
+_svc_nonces = {}
+_svc_nonce_lock = threading.Lock()
+_svc_key_cache = []
+
+
+def _svc_key():
+    """The shared service key (Docker secret, GAIA_SERVICE_KEY_PATH, or env)."""
+    if _svc_key_cache:
+        return _svc_key_cache[0]
+    key = None
+    for path in ("/run/secrets/gaia_service_key", os.environ.get("GAIA_SERVICE_KEY_PATH", "")):
+        if path and os.path.exists(path):
+            try:
+                with open(path, "rb") as fh:
+                    key = fh.read().strip() or None
+            except OSError:
+                key = None
+            if key:
+                break
+    if not key and os.environ.get("GAIA_SERVICE_KEY"):
+        key = os.environ["GAIA_SERVICE_KEY"].encode()
+    _svc_key_cache.append(key)
+    return key
+
+
+def _svc_mode():
+    return "enforce" if os.environ.get("SERVICE_AUTH_MODE", "log").strip().lower() == "enforce" else "log"
+
+
+def _svc_dev():
+    return os.environ.get("GAIA_SERVICE_AUTH_DEV", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _svc_digest(body):
+    if body is None:
+        return _SVC_UNSIGNED
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    if isinstance(body, (bytes, bytearray)):
+        return hashlib.sha256(bytes(body)).hexdigest()
+    return _SVC_UNSIGNED
+
+
+def _svc_mac(key, ts, nonce, method, path, query, digest):
+    msg = "\n".join(["gaia-svc/v2", ts, nonce, method.upper(), path, query, digest]).encode("utf-8")
+    return _hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def svc_sign_headers(method, target, body=None, key=None, ts=None, nonce=None):
+    """Signature headers for one outbound request ({} without a key)."""
+    key = key if key is not None else _svc_key()
+    if not key:
+        return {}
+    parts = _urlsplit(target or "/")
+    path, query = _unquote(parts.path or "/"), parts.query
+    ts_s = str(int(time.time()) if ts is None else int(ts))
+    nonce = nonce or _secrets_mod.token_hex(8)
+    method = (method or "GET").upper()
+    legacy = _hmac.new(key, f"{ts_s}:{method}:{path}".encode(), hashlib.sha256).hexdigest()
+    return {
+        _SVC_AUTH_HEADER_V2: f"v2:{ts_s}:{nonce}:{_svc_mac(key, ts_s, nonce, method, path, query, _svc_digest(body))}",
+        _SVC_AUTH_HEADER: f"{ts_s}:{legacy}",
+    }
+
+
+def svc_verify(value, method, path, query, body, unsigned_ok, key=None, now=None):
+    """"ok", or why a v2 header doesn't check (missing, invalid, stale,
+    replayed-nonce, body-not-signed, no-key)."""
+    key = key if key is not None else _svc_key()
+    if not key:
+        return "no-key"
+    if not value:
+        return "missing"
+    parts = value.split(":")
+    if len(parts) != 4 or parts[0] != "v2" or not parts[2] or len(parts[3]) != 64:
+        return "invalid"
+    _, ts_s, nonce, sig = parts
+    now = time.time() if now is None else now
+    try:
+        if abs(now - int(ts_s)) > _SVC_TOLERANCE:
+            return "stale"
+    except ValueError:
+        return "invalid"
+    unsigned = _hmac.compare_digest(sig, _svc_mac(key, ts_s, nonce, method, path, query, _SVC_UNSIGNED))
+    if not unsigned and not _hmac.compare_digest(
+            sig, _svc_mac(key, ts_s, nonce, method, path, query, _svc_digest(body or b""))):
+        return "invalid"
+    with _svc_nonce_lock:
+        for n, t in list(_svc_nonces.items()):
+            if now - t > 2 * _SVC_TOLERANCE:
+                del _svc_nonces[n]
+        if nonce in _svc_nonces:
+            return "replayed-nonce"
+        _svc_nonces[nonce] = now
+    if unsigned and not unsigned_ok:
+        return "body-not-signed"
+    return "ok"
+
+
+class _SvcSigningHandler(_urlreq.BaseHandler):
+    """Signs urllib requests bound for a gaia-* host."""
+    handler_order = 900
+
+    def http_request(self, req):
+        try:
+            host = (req.host or "").split(":")[0].lower()
+            if host.startswith("gaia-") and not req.has_header(_SVC_AUTH_HEADER_V2.capitalize()):
+                data = req.data if isinstance(req.data, (bytes, bytearray)) else None
+                for k, v in svc_sign_headers(req.get_method(), req.selector, data).items():
+                    req.add_unredirected_header(k, v)
+        except Exception:
+            log.debug("could not sign outbound request", exc_info=True)
+        return req
+
+    https_request = http_request
+
+
+def install_outbound_signing():
+    """Every urlopen() in this process signs calls to gaia-* hosts."""
+    _urlreq.install_opener(_urlreq.build_opener(_SvcSigningHandler()))
+
+
+def _svc_check_post(handler, body):
+    """True when a POST may run. Logs or refuses an unsigned one per
+    SERVICE_AUTH_MODE."""
+    client = handler.client_address[0] if handler.client_address else "?"
+    parts = _urlsplit(handler.path)
+    path, query = _unquote(parts.path or "/"), parts.query
+    ctype = (handler.headers.get("Content-Type") or "").lower()
+    unsigned_ok = ctype.startswith("multipart/") or not body
+    verdict = svc_verify(handler.headers.get(_SVC_AUTH_HEADER_V2, ""), "POST", path, query,
+                         body, unsigned_ok)
+    if verdict == "ok":
+        return True
+    mode = _svc_mode()
+    if mode == "enforce" and not (verdict == "no-key" and _svc_dev()):
+        log.warning("Service auth REJECTED: POST %s (from %s, %s)", path, client, verdict)
+        return False
+    if mode != "enforce":
+        log.warning("harden-log: service-auth gaia-doctor would refuse POST %s from %s (%s)",
+                    path, client, verdict)
+    return True
+
+
+# A maintenance window longer than this is clamped: a stuck flag would keep
+# the doctor from healing anything.
+MAINTENANCE_TTL_MAX_SECONDS = 86400
+
+# ---------------------------------------------------------------------------
 # Service registry
 # ---------------------------------------------------------------------------
 
@@ -4537,6 +4702,13 @@ class DoctorHandler(BaseHTTPRequestHandler):
             self._json_response(404, {"error": "not found"})
 
     def do_POST(self):
+        content_length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(content_length) if content_length > 0 else b""
+        if not _svc_check_post(self, raw):
+            self._json_response(401, {"error": "Invalid or missing service authentication"})
+            return
+        # The routes below read the body themselves; hand them the bytes read here.
+        self.rfile = _io.BytesIO(raw)
         if self.path == "/cognitive/run":
             self._cognitive_run()
         elif self.path == "/pipeline/run":
@@ -4551,6 +4723,11 @@ class DoctorHandler(BaseHTTPRequestHandler):
             reason = params.get("reason", "manual")
             entered_by = params.get("entered_by", "api")
             ttl_seconds = params.get("ttl_seconds")
+            try:
+                ttl_seconds = (None if ttl_seconds is None
+                               else max(1, min(int(ttl_seconds), MAINTENANCE_TTL_MAX_SECONDS)))
+            except (TypeError, ValueError):
+                ttl_seconds = None
             result = enter_maintenance(reason=reason, entered_by=entered_by, ttl_seconds=ttl_seconds)
             log.warning("🔧 MAINTENANCE MODE ENTERED: %s (by %s, ttl=%ss)",
                         reason, entered_by, result.get("ttl_seconds"))
@@ -4904,6 +5081,7 @@ def main():
     log.info("gaia-doctor starting (poll=%ds, threshold=%d, cooldown=%ds)",
              POLL_INTERVAL, FAILURE_THRESHOLD, RESTART_COOLDOWN)
     _init_state()
+    install_outbound_signing()
     start_http_server()
 
     while True:

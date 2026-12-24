@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import threading
 import time
@@ -22,6 +23,10 @@ from typing import Dict, Optional
 KEY_PATH = os.environ.get("GAIA_CLI_KEY_PATH", "/run/secrets/gaia_cli_key")
 WINDOW = 300          # seconds a signature is good for, either side of now
 _SEEN: Dict[str, float] = {}
+# Signatures already used, kept on disk too so a restart (or a second process
+# sharing the file) doesn't accept one again within its window.
+SEEN_PATH = os.environ.get("GAIA_CLI_SEEN_PATH") or os.path.join(
+    os.environ.get("SHARED_DIR", "/shared"), "cli_auth", "seen.json")
 _TURN: Dict[str, bool] = {}   # session -> whether its latest CLI turn was signed
 _LOCK = threading.Lock()
 
@@ -81,10 +86,32 @@ def verify(auth, session_id: str, prompt: str, now: Optional[float] = None,
     if not hmac.compare_digest(sig, sign(key, ts, session_id or "", prompt or "")):
         return False
     with _LOCK:   # once only: a copied request can't be sent again
+        _SEEN.update(_load_seen())
         for s, t in list(_SEEN.items()):
             if now - t > 2 * WINDOW:
                 del _SEEN[s]
         if sig in _SEEN:
             return False
         _SEEN[sig] = now
+        _save_seen(_SEEN)
     return True
+
+
+def _load_seen() -> Dict[str, float]:
+    try:
+        with open(SEEN_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _save_seen(seen: Dict[str, float]) -> None:
+    try:
+        os.makedirs(os.path.dirname(SEEN_PATH) or ".", exist_ok=True)
+        tmp = f"{SEEN_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(seen, fh)
+        os.replace(tmp, SEEN_PATH)
+    except OSError:
+        pass   # the in-memory record still holds for this process

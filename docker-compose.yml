@@ -957,6 +957,9 @@ services:
     hostname: gaia-doctor
     restart: unless-stopped
 
+    secrets:
+      - gaia_service_key   # signs the doctor's calls and checks its POST routes
+
     environment:
       - POLL_INTERVAL=15
       - FAILURE_THRESHOLD=${DOCTOR_FAILURE_THRESHOLD:-4}

@@ -80,3 +80,21 @@ def autoload_models() -> bool:
                 "only makes entrypoint.sh load the engine's weights at start.")
         return AUTOLOAD_MODELS_DEFAULT
     return os.getenv("GAIA_AUTOLOAD_MODELS", "0").strip() == "1"
+
+
+# SERVICE_AUTH_MODE: how a service treats a call without a valid service
+# signature (service_auth.py, the doctor and the monkey read the same flag).
+# log: the call goes through and a "harden-log:" warning names the caller and
+# route; enforce: the call is refused with 401. Unknown values read as log.
+SERVICE_AUTH_MODE_DEFAULT = "log"
+
+
+def service_auth_mode() -> str:
+    raw = os.getenv("SERVICE_AUTH_MODE", "log").strip().lower()
+    return "enforce" if raw == "enforce" else SERVICE_AUTH_MODE_DEFAULT
+
+
+def service_auth_dev() -> bool:
+    """GAIA_SERVICE_AUTH_DEV=1: a service with no service key lets calls through
+    in enforce mode too (throwaway and development runs only)."""
+    return truthy(os.getenv("GAIA_SERVICE_AUTH_DEV", "0"))

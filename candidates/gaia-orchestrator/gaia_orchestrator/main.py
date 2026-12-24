@@ -216,6 +216,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Service signatures on every route but /health and /status
+# (SERVICE_AUTH_MODE log|enforce, default log). The host bridge (/host/*)
+# keeps its own X-Host-Bridge-Token check. Outbound calls to gaia-* are signed.
+try:
+    from gaia_common.utils.service_auth import AuthMiddleware, install_outbound_signing
+    app.add_middleware(AuthMiddleware, public_paths={"/health", "/status"},
+                       exempt_paths={"/host"}, legacy_open=True,
+                       service="gaia-orchestrator")
+    install_outbound_signing()
+except ImportError:
+    logger.warning("service auth unavailable; orchestrator routes are unchecked")
+
 
 # =============================================================================
 # Health & Status Endpoints

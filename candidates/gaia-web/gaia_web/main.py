@@ -133,7 +133,10 @@ try:
     if AuthMiddleware:
         # Add user-facing paths to the public list
         _PUBLIC_PATHS.update({"/", "/dashboard", "/static", "/api/activations"})
-        app.add_middleware(AuthMiddleware)
+        app.add_middleware(AuthMiddleware, service="gaia-web")
+    # Every call from this process to a gaia-* host carries a signature.
+    from gaia_common.utils.service_auth import install_outbound_signing
+    install_outbound_signing()
 except ImportError:
     pass
 

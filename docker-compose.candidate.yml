@@ -451,6 +451,9 @@ services:
     hostname: gaia-doctor-candidate
     restart: "no"
 
+    secrets:
+      - gaia_service_key   # signs the doctor's calls and checks its POST routes
+
     environment:
       - POLL_INTERVAL=30
       # production's doctor regenerates the inventory and syncs her CFR library; one is enough (nr5h.1.1)

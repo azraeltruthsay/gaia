@@ -78,6 +78,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, title="gaia-monkey")
 
+# Service signatures: every route but /health and /status (SERVICE_AUTH_MODE
+# log|enforce, default log), and the monkey's own calls are signed.
+from gaia_monkey import service_auth_link  # noqa: E402
+
+service_auth_link.install(app)
+
 
 @app.get("/health")
 async def health():

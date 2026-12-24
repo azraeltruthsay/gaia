@@ -942,6 +942,18 @@
     "gear"
    ]
   },
+  "GAIA_SERVICE_AUTH_DEV": {
+   "does": "Dev runs only: a service with no service key lets calls through even in enforce mode.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "SERVICE_AUTH_MODE"
+   ],
+   "measured_cost": null
+  },
   "GAIA_SERVICE_KEY_FILE": {
    "does": "File holding the shared service key the engine checks signatures with; default /run/secrets/gaia_service_key.",
    "kind": "safety",
@@ -1461,6 +1473,18 @@
    "touches": [
     "sleep"
    ]
+  },
+  "SERVICE_AUTH_MODE": {
+   "does": "Inter-service signatures: log (default) lets unsigned calls through and logs 'harden-log:'; enforce answers them 401 (core, web, mcp, audio, orchestrator, doctor, monkey).",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "GAIA_SERVICE_AUTH_DEV"
+   ],
+   "measured_cost": null
   },
   "SLEEP_ENABLED": {
    "does": "Her sleep cycle runs (sleep tasks, consolidation).",
