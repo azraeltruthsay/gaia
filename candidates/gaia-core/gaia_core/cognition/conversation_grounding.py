@@ -241,6 +241,25 @@ def conversation_lines(session_id: str, query: str, history=None, *, exclude=(),
     return out
 
 
+# Wording that offers or doubts a name instead of stating it as fact
+# ("if you want him to be X, we can make it so", "I don't recall a name").
+_NOT_COMMITTED_RE = re.compile(
+    r"can'?t find|not (?:sure|set)|wasn'?t (?:set|named|mentioned|said)|don'?t (?:see|have|recall|remember)"
+    r"|no name was|hasn'?t been (?:set|named)|if you (?:want|'d like)|we can make (?:it|him|her) so"
+    r"|want (?:it|him|her) to be|should (?:we|I) (?:call|name)", re.I)
+
+
+def unheld_commitment(reply: str, evidence: str) -> str:
+    """The sentence of `reply` that states, as fact, a name the conversation
+    doesn't hold; "" when there is none. For a draft the claim extractor
+    found no statement in: "Yes, it was Chief X, of course." is a claim,
+    with "it" as its subject."""
+    for sentence in re.split(r"(?<=[.!?])\s+", (reply or "").strip()):
+        if sentence and not _NOT_COMMITTED_RE.search(sentence) and not_held(sentence, evidence):
+            return sentence
+    return ""
+
+
 def not_held(claim: str, evidence: str) -> List[str]:
     """Names and numbers in the claim that what was said here doesn't hold."""
     try:

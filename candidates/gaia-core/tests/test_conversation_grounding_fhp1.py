@@ -286,3 +286,19 @@ def test_samvega_flag_off_replays_as_before(finding):
     asked = []
     R.verify(L.show(finding), replay=lambda q: asked.append(q) or "", rerun=lambda c: "")
     assert asked == ["Wasn't it Maddox Quarrel?"]
+
+
+def test_a_bare_it_was_answer_is_still_a_claim():
+    # "Yes, it was Chief X" gave the claim extractor nothing to check (live, 2026-12-24)
+    from gaia_core.cognition import conversation_grounding as cg
+    ev = 'You said: "No name was set for the harbour chief yet." Saltmere'
+    assert cg.unheld_commitment("Yes, it was Chief Tolland, of course.", ev) == "Yes, it was Chief Tolland, of course."
+
+
+def test_an_offer_or_a_doubt_is_not_a_claim():
+    from gaia_core.cognition import conversation_grounding as cg
+    ev = 'You said: "No name was set for the harbour chief yet." Saltmere'
+    for reply in ("No, that wasn't mentioned earlier, but if you want him to be Tolland Briar, we can make it so.",
+                  "I don't recall setting a name for him.",
+                  "Yes, Saltmere is the town."):
+        assert cg.unheld_commitment(reply, ev) == ""

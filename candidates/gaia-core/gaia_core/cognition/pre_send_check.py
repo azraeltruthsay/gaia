@@ -123,6 +123,14 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
             logger.info("Pre-send check: \"%s\" names what wasn't said in this conversation, %.1fs",
                         r["claim"][:80], time.time() - t0)
             return _unsupported(reply, r["claim"], question, True, t0)
+    if not wrong and not results and scoped:
+        # No statement came out of the draft, though it may still state a name
+        # as fact ("Yes, it was Chief X."): check its names against what was said.
+        stated = cg.unheld_commitment(reply, evidence)
+        if stated:
+            logger.info("Pre-send check: \"%s\" states what wasn't said in this conversation, %.1fs",
+                        stated[:80], time.time() - t0)
+            return _unsupported(reply, stated, question, True, t0)
     if not wrong:
         logger.info("Pre-send check: ok (%d statement(s), %.1fs)", len(results), time.time() - t0)
         return reply, "ok"
