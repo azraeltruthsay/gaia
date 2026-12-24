@@ -2609,6 +2609,12 @@ class AgentCore:
         On success, sets ``self._last_responding_model`` so callers can
         attribute the response to the correct model in headers/tags.
         """
+        # yj81.1: a stopped turn (!abort) is empty on purpose; trying the
+        # next mind only spent ~2.7 s acquiring each.
+        from gaia_core.models.turn_context import aborted as _turn_stopped
+        if _turn_stopped():
+            self.logger.info("Slim escalation skipped: the turn was stopped")
+            return ""
         # Extract the actual user question from the slim prompt messages
         # (last user message is the real question, earlier ones are few-shot).
         # Multimodal content arrives as a list of {type,text|image_url} parts;
