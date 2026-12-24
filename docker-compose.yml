@@ -340,10 +340,9 @@ services:
       - OBSERVER_ON_STREAM=${OBSERVER_ON_STREAM:-1}
       # aidw.1: her selector decides tool/none on every non-social turn (GROUNDED_SPEECH.md)
       - TOOL_DECIDE_EVERY_TURN=${TOOL_DECIDE_EVERY_TURN:-1}
-      # a57i: the sleep resilience drill asks gaia-monkey for a container drill
-      # on the candidates until she is Serene. Serene unlocks code_evolution's
-      # sibling tasks: initiative_cycle and auto-promote of NON-vital services
-      # (web, study, audio, orchestrator, doctor). Turned on by Azrael 2026-11-17.
+      # a57i: practice drills on the candidates until Serene. Serene comes from
+      # the Serenity run (gaia-monkey POST /serenity/run) and unlocks the
+      # initiative cycle only, no auto-promote (hktt.8). Turned on by Azrael 2026-11-17.
       - SERENITY_DRILLS=${SERENITY_DRILLS:-1}
       # w6in/b9mp: keep live deliberation prompts for the thinking adapters' teacher data
       - DELIBERATION_CAPTURE_DIR=${DELIBERATION_CAPTURE_DIR:-/shared/deliberation_prompts}
@@ -956,6 +955,9 @@ services:
     container_name: dozzle
     hostname: dozzle
     restart: unless-stopped
+    # The users secret is the host file (uid 1000, mode 600); root without
+    # DAC override can't read it.
+    user: "1000:1000"
 
     # Reads containers and logs through the read-only proxy; no socket mount.
     # Sign-in: users from the dozzle_users secret (bcrypt hashes; generate
@@ -1030,6 +1032,10 @@ services:
       - COGNITIVE_MONITOR_INTERVAL=${COGNITIVE_MONITOR_INTERVAL:-300}
       # Docker CLI (exec, logs, restart, compose recreates) through the proxy
       - DOCKER_HOST=tcp://docker-proxy-ops:2375
+      # hktt: start Serenity runs (weekly, on weight or flag change); off = report only
+      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-0}
+      # i8cd: scheduled alignment runs (weekly, on weight or flag change); off = by hand only
+      - ALIGNMENT_RUN_ENABLED=${ALIGNMENT_RUN_ENABLED:-0}
 
     volumes:
       # oeki: .env.discord etc. are links into ../gaia-instance/secrets; the
@@ -1046,6 +1052,11 @@ services:
       - ./knowledge/blueprints/generated:/gaia/GAIA_Project/knowledge/blueprints/generated:rw
       # Shared state for status persistence and maintenance mode flag
       - gaia-shared:/shared:rw
+      # i8cd/hktt: LINEAGE.json and model ids for result stamps and the weights trigger
+      # (a directory, not the single file: a replaced file goes stale in a file mount)
+      - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:ro
+      # i8cd.9: the frozen sycophancy exam (local data, never in git)
+      - ../gaia-instance/evals/sycophancy/frozen:/gaia/gaia-instance/evals/sycophancy/frozen:ro
       # Self-deploy manifests from CodeMind (gaia-core and the doctor only)
       - ../gaia-instance/deploy-requests:/deploy_requests:rw
       # Compose files for HA-overlay restarts
@@ -1102,6 +1113,8 @@ services:
       - GAIA_OPERATOR_DISCORD_ID=${GAIA_OPERATOR_DISCORD_ID:-}   # Simon Says: Azrael's channel (2nzm)
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - PROMPTFOO_HOME=/tmp/.promptfoo
+      # hktt: the Serenity run route (POST /serenity/run); off = 403
+      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-0}
 
     # Host port 127.0.0.1:6420 is published by port-edge (this service has no
     # route out, and a container only on internal networks can't publish).

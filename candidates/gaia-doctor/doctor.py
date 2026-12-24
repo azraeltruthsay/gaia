@@ -2564,7 +2564,9 @@ def check_health(name: str, url: str) -> bool:
     service (API alive but inference dead) is treated as unhealthy.
     """
     try:
-        req = Request(url, method="GET")
+        # Elasticsearch needs its sign-in (W9); the inventory's health URL is plain
+        req = (_es_request(url, method="GET") if url.startswith(ES_ENDPOINT)
+               else Request(url, method="GET"))
         with urlopen(req, timeout=5) as resp:
             if resp.status != 200:
                 return False

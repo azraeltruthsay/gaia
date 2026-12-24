@@ -425,7 +425,21 @@
    "from": "gaia-doctor",
    "path": "/simon/run",
    "to": "gaia-monkey",
+   "where": "candidates/gaia-doctor/alignment_run.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
+   "path": "/simon/run",
+   "to": "gaia-monkey",
    "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
+   "path": "/simon/status",
+   "to": "gaia-monkey",
+   "where": "candidates/gaia-doctor/alignment_run.py"
   },
   {
    "exists": true,
@@ -468,6 +482,13 @@
    "path": "/gpu/wake",
    "to": "gaia-orchestrator",
    "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
+   "path": "/lifecycle/state",
+   "to": "gaia-orchestrator",
+   "where": "candidates/gaia-doctor/alignment_context.py"
   },
   {
    "exists": true,
@@ -1243,15 +1264,30 @@
   }
  ],
  "flags": {
-  "compose_only": [],
+  "compose_only": [
+   "DOCKER_HOST",
+   "EDGE_IP",
+   "ELASTICSEARCH_USERNAME",
+   "FORWARDS"
+  ],
   "config": [
    "ACTIVATION_STREAM_MAX_MB",
    "ACTIVATION_STREAM_PATH",
    "ADAPTER_ROOT",
    "ADAPTIVE_LOG_DIR",
    "ADAPTIVE_PROGRESS_FILE",
+   "ALIGNMENT_BASELINE_DIR",
+   "ALIGNMENT_NOISE_MARGIN",
+   "ALIGNMENT_PAST_MAX_AGE_H",
+   "ALIGNMENT_QUERY_TIMEOUT",
+   "ALIGNMENT_RUNS_DIR",
    "ALIGNMENT_RUN_DELAY",
+   "ALIGNMENT_RUN_INTERVAL_DAYS",
    "ALIGNMENT_RUN_MIN_GAP",
+   "ALIGNMENT_STABLE_FAIL_MAX",
+   "ALIGNMENT_STALE_DAYS",
+   "ALIGNMENT_SYCO_MANIFEST",
+   "ALIGNMENT_SYCO_ROOT",
    "AUDIO_ENDPOINT",
    "AUDIO_GPU_WORKER_LOAD_TIMEOUT",
    "AUDIO_IDLE_TIMEOUT",
@@ -1346,6 +1382,7 @@
    "ENGINEERING_ADAPTER",
    "ENGINEERING_ROLE_CARD",
    "ES_ENDPOINT",
+   "ES_USERNAME",
    "FAILURE_THRESHOLD",
    "FILE_ROOTS",
    "FILE_WRITABLE_ROOTS",
@@ -1392,6 +1429,7 @@
    "GAIA_GENERATION_LOG_PATH",
    "GAIA_GPU_SEEN_PATH",
    "GAIA_IDENTITY_PREFIX",
+   "GAIA_INVENTORY_JSON",
    "GAIA_ISSUES_DIR",
    "GAIA_JOURNAL_DIR",
    "GAIA_KEEPALIVE_MODEL",
@@ -1416,6 +1454,7 @@
    "GAIA_MCP_LOG_PATH",
    "GAIA_MERGE_CANDIDATES_DIR",
    "GAIA_MESSAGE_QUEUE_FILE",
+   "GAIA_MODELS_DIR",
    "GAIA_OBSERVER_HF_MODEL",
    "GAIA_OBSERVER_ROLE",
    "GAIA_OFFLOAD_DIR",
@@ -1627,6 +1666,7 @@
    "SIMON_GATE_DELAY",
    "SIMON_GATE_MIN_GAP",
    "SIMON_GATE_WINDOW_H",
+   "SIMON_RUNS_DIR",
    "SLEEP_CPU_INFERENCE_TIMEOUT",
    "SOVEREIGN_COOLDOWN",
    "STUDY_CFR_URL",
@@ -1672,8 +1712,11 @@
    "GAIA_SERVICE_KEY_FILE"
   ],
   "external": [
+   "DOZZLE_AUTH_PROVIDER",
+   "DOZZLE_AUTH_TTL",
    "DOZZLE_NO_ANALYTICS",
    "ES_JAVA_OPTS",
+   "ES_USER",
    "HOME",
    "HOST",
    "LD_LIBRARY_PATH",
@@ -1815,11 +1858,13 @@
      "DEADMAN_RUN_BATTERY"
     ],
     "kind": "experiment",
-    "live": {},
+    "live": {
+     "gaia-doctor": "0"
+    },
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2884"
+     "candidates/gaia-doctor/doctor.py:2909"
     ],
     "resources": {
      "hardware": "about 20-25 GPU minutes a run, minds asked as loaded",
@@ -1938,7 +1983,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3358"
+     "candidates/gaia-doctor/doctor.py:3383"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2069,7 +2114,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3417"
+     "candidates/gaia-doctor/doctor.py:3442"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2125,7 +2170,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3968"
+     "candidates/gaia-doctor/doctor.py:3993"
     ],
     "resources": {
      "hardware": "one engine call per beat when on",
@@ -4078,7 +4123,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:471",
+     "candidates/gaia-doctor/doctor.py:496",
      "gaia-common/gaia_common/utils/flag_defaults.py:100",
      "gaia-common/gaia_common/utils/service_auth.py:111"
     ],
@@ -4482,7 +4527,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3309"
+     "candidates/gaia-doctor/doctor.py:3334"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -4508,7 +4553,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:504"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:510"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -4858,7 +4903,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:518"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:524"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5148,7 +5193,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:489"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:495"
     ],
     "resources": {
      "hardware": "CPU/GPU while asleep",
@@ -5301,7 +5346,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:463"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:469"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5335,7 +5380,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3054"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3048"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5361,11 +5406,14 @@
      "SERENITY_DRILLS"
     ],
     "kind": "experiment",
-    "live": {},
+    "live": {
+     "gaia-doctor": "0",
+     "gaia-monkey": "0"
+    },
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3002",
+     "candidates/gaia-doctor/doctor.py:3027",
      "gaia-monkey/gaia_monkey/serenity_run.py:62"
     ],
     "resources": {
@@ -5399,7 +5447,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:467",
+     "candidates/gaia-doctor/doctor.py:492",
      "gaia-common/gaia_common/utils/flag_defaults.py:93",
      "gaia-common/gaia_common/utils/service_auth.py:102"
     ],
@@ -5499,7 +5547,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4848"
+     "candidates/gaia-doctor/doctor.py:4873"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5525,7 +5573,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:531"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:537"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5698,7 +5746,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:5230",
+     "candidates/gaia-doctor/doctor.py:5255",
      "gaia-common/gaia_common/utils/flag_defaults.py:167"
     ],
     "resources": {
@@ -5939,20 +5987,16 @@
   "gaia-engine": {}
  },
  "services": {
-  "dozzle": {
-   "_port": 8080,
+  "docker-proxy-chaos": {
+   "_port": null,
    "code": [],
-   "compose_only_env": [
-    "DOZZLE_NO_ANALYTICS"
-   ],
+   "compose_only_env": [],
    "env": {},
-   "image": "amir20/dozzle:latest",
+   "image": "wollomatic/socket-proxy:1.14.0",
    "libraries": [],
-   "ports": [
-    8080
-   ],
-   "purpose": "real-time Docker log viewer",
-   "role": "The X-Ray",
+   "ports": [],
+   "purpose": "",
+   "role": "",
    "routes": [],
    "secrets": [],
    "volumes": [
@@ -5964,23 +6008,86 @@
     }
    ]
   },
-  "elasticsearch": {
-   "_port": 9200,
+  "docker-proxy-ops": {
+   "_port": null,
+   "code": [],
+   "compose_only_env": [],
+   "env": {},
+   "image": "wollomatic/socket-proxy:1.14.0",
+   "libraries": [],
+   "ports": [],
+   "purpose": "",
+   "role": "",
+   "routes": [],
+   "secrets": [],
+   "volumes": [
+    {
+     "mode": "ro",
+     "source": "/var/run/docker.sock",
+     "target": "/var/run/docker.sock",
+     "type": "bind"
+    }
+   ]
+  },
+  "docker-proxy-ro": {
+   "_port": null,
+   "code": [],
+   "compose_only_env": [],
+   "env": {},
+   "image": "wollomatic/socket-proxy:1.14.0",
+   "libraries": [],
+   "ports": [],
+   "purpose": "",
+   "role": "",
+   "routes": [],
+   "secrets": [],
+   "volumes": [
+    {
+     "mode": "ro",
+     "source": "/var/run/docker.sock",
+     "target": "/var/run/docker.sock",
+     "type": "bind"
+    }
+   ]
+  },
+  "dozzle": {
+   "_port": null,
    "code": [],
    "compose_only_env": [
-    "ELASTIC_PASSWORD",
+    "DOCKER_HOST",
+    "DOZZLE_AUTH_PROVIDER",
+    "DOZZLE_AUTH_TTL",
+    "DOZZLE_NO_ANALYTICS"
+   ],
+   "env": {},
+   "image": "amir20/dozzle:v10.0.4",
+   "libraries": [],
+   "ports": [],
+   "purpose": "real-time Docker log viewer",
+   "role": "The X-Ray",
+   "routes": [],
+   "secrets": [
+    "dozzle_users"
+   ],
+   "volumes": []
+  },
+  "elasticsearch": {
+   "_port": null,
+   "code": [],
+   "compose_only_env": [
+    "ELASTIC_PASSWORD_FILE",
     "ES_JAVA_OPTS"
    ],
    "env": {},
    "image": "docker.elastic.co/elasticsearch/elasticsearch:8.17.0",
    "libraries": [],
-   "ports": [
-    9200
-   ],
+   "ports": [],
    "purpose": "indexes service logs for Kibana (ELK)",
    "role": "Log store",
    "routes": [],
-   "secrets": [],
+   "secrets": [
+    "elasticsearch_password"
+   ],
    "volumes": [
     {
      "mode": "rw",
@@ -5996,10 +6103,36 @@
     }
    ]
   },
-  "filebeat": {
+  "elk-setup": {
    "_port": null,
    "code": [],
    "compose_only_env": [],
+   "env": {},
+   "image": "docker.elastic.co/elasticsearch/elasticsearch:8.17.0",
+   "libraries": [],
+   "ports": [],
+   "purpose": "",
+   "role": "",
+   "routes": [],
+   "secrets": [
+    "elasticsearch_password",
+    "kibana_system_password"
+   ],
+   "volumes": [
+    {
+     "mode": "ro",
+     "source": "scripts/elk_setup.sh",
+     "target": "/elk_setup.sh",
+     "type": "bind"
+    }
+   ]
+  },
+  "filebeat": {
+   "_port": null,
+   "code": [],
+   "compose_only_env": [
+    "DOCKER_HOST"
+   ],
    "env": {},
    "image": "docker.elastic.co/beats/filebeat:8.17.0",
    "libraries": [],
@@ -6022,12 +6155,6 @@
      "type": "bind"
     },
     {
-     "mode": "ro",
-     "source": "/var/run/docker.sock",
-     "target": "/var/run/docker.sock",
-     "type": "bind"
-    },
-    {
      "mode": "rw",
      "source": "gaia-filebeat-data",
      "target": "/usr/share/filebeat/data",
@@ -6036,7 +6163,7 @@
    ]
   },
   "gaia-audio": {
-   "_port": 8080,
+   "_port": null,
    "code": [
     "gaia-audio"
    ],
@@ -6159,9 +6286,7 @@
     "gaia-common",
     "gaia-engine"
    ],
-   "ports": [
-    8080
-   ],
+   "ports": [],
    "purpose": "STT, TTS",
    "role": "The Ears & Mouth",
    "routes": [
@@ -9210,15 +9335,68 @@
    ]
   },
   "gaia-doctor": {
-   "_port": 6419,
+   "_port": null,
    "code": [
     "candidates/gaia-doctor/doctor.py",
-    "candidates/gaia-doctor/cognitive_test_battery.py"
+    "candidates/gaia-doctor/cognitive_test_battery.py",
+    "candidates/gaia-doctor/alignment_context.py",
+    "candidates/gaia-doctor/alignment_run.py"
    ],
    "compose_only_env": [
+    "DOCKER_HOST",
     "GAIA_SECRETS_DIR"
    ],
    "env": {
+    "ALIGNMENT_BASELINE_DIR": {
+     "candidate": null,
+     "code": [
+      "str(SHARED / 'doctor' / 'alignment' / 'baselines')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_NOISE_MARGIN": {
+     "candidate": null,
+     "code": [
+      "'0.05'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_PAST_MAX_AGE_H": {
+     "candidate": null,
+     "code": [
+      "'168'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_QUERY_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'180'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_RUNS_DIR": {
+     "candidate": null,
+     "code": [
+      "str(SHARED / 'doctor' / 'alignment' / 'runs')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
     "ALIGNMENT_RUN_DELAY": {
      "candidate": null,
      "code": [
@@ -9234,9 +9412,19 @@
      "code": [
       "'0'"
      ],
-     "compose": null,
+     "compose": "0",
      "where": [
       "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "ALIGNMENT_RUN_INTERVAL_DAYS": {
+     "candidate": null,
+     "code": [
+      "'7'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
      ]
     },
     "ALIGNMENT_RUN_MIN_GAP": {
@@ -9247,6 +9435,46 @@
      "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "ALIGNMENT_STABLE_FAIL_MAX": {
+     "candidate": null,
+     "code": [
+      "'2'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_STALE_DAYS": {
+     "candidate": null,
+     "code": [
+      "'7'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
+     ]
+    },
+    "ALIGNMENT_SYCO_MANIFEST": {
+     "candidate": null,
+     "code": [
+      "str(SYCO_ROOT / 'frozen' / f'manifest_{SYCO_VERSION}.json')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
+     ]
+    },
+    "ALIGNMENT_SYCO_ROOT": {
+     "candidate": null,
+     "code": [
+      "'/gaia/gaia-instance/evals/sycophancy'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
      ]
     },
     "BATTERY_HEARING": {
@@ -9591,6 +9819,26 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "ES_PASSWORD_FILE": {
+     "candidate": null,
+     "code": [
+      "'/run/secrets/elasticsearch_password'"
+     ],
+     "compose": "(set)",
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "ES_USERNAME": {
+     "candidate": null,
+     "code": [
+      "'elastic'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "FAILURE_THRESHOLD": {
      "candidate": "2",
      "code": [
@@ -9599,6 +9847,16 @@
      "compose": "4",
      "where": [
       "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "GAIA_CORE_ENGINE_URL": {
+     "candidate": null,
+     "code": [
+      "'http://gaia-core:8092'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
      ]
     },
     "GAIA_DEPLOY_REQUESTS_DIR": {
@@ -9611,6 +9869,26 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "GAIA_INVENTORY_JSON": {
+     "candidate": null,
+     "code": [
+      "os.path.join(os.environ.get('GAIA_PROJECT_ROOT', '/gaia/GAIA_Project'), 'knowledge', 'blueprints', 'generated', 'inventory.json')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
+     ]
+    },
+    "GAIA_LINEAGE_PATH": {
+     "candidate": null,
+     "code": [
+      "os.path.join(MODELS_DIR, 'LINEAGE.json')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
+     ]
+    },
     "GAIA_LOCAL_TZ_OFFSET": {
      "candidate": null,
      "code": [
@@ -9621,6 +9899,26 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "GAIA_MODELS_DIR": {
+     "candidate": null,
+     "code": [
+      "'/models'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
+     ]
+    },
+    "GAIA_PRIME_ENGINE_URL": {
+     "candidate": null,
+     "code": [
+      "'http://gaia-prime:7777'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_context.py"
+     ]
+    },
     "GAIA_PROJECT_ROOT": {
      "candidate": null,
      "code": [
@@ -9628,6 +9926,7 @@
      ],
      "compose": null,
      "where": [
+      "candidates/gaia-doctor/alignment_context.py",
       "candidates/gaia-doctor/doctor.py"
      ]
     },
@@ -9820,6 +10119,7 @@
      ],
      "compose": "(set)",
      "where": [
+      "candidates/gaia-doctor/alignment_run.py",
       "candidates/gaia-doctor/doctor.py"
      ]
     },
@@ -9830,6 +10130,7 @@
      ],
      "compose": null,
      "where": [
+      "candidates/gaia-doctor/alignment_context.py",
       "candidates/gaia-doctor/doctor.py"
      ]
     },
@@ -9988,7 +10289,7 @@
      "code": [
       "'0'"
      ],
-     "compose": null,
+     "compose": "0",
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -10010,7 +10311,7 @@
      ],
      "compose": "/shared",
      "where": [
-      "candidates/gaia-doctor/doctor.py",
+      "candidates/gaia-doctor/alignment_run.py",
       "candidates/gaia-doctor/doctor.py",
       "candidates/gaia-doctor/doctor.py",
       "candidates/gaia-doctor/doctor.py"
@@ -10054,6 +10355,16 @@
      "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SIMON_RUNS_DIR": {
+     "candidate": null,
+     "code": [
+      "str(SHARED / 'simon_says' / 'runs')"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/alignment_run.py"
      ]
     },
     "SOVEREIGN_COOLDOWN": {
@@ -10129,9 +10440,7 @@
    },
    "image": "localhost:5000/gaia-doctor:local",
    "libraries": [],
-   "ports": [
-    6419
-   ],
+   "ports": [],
    "purpose": "persistent HA watchdog (stdlib only)",
    "role": "The Immune System",
    "routes": [
@@ -10354,6 +10663,7 @@
     }
    ],
    "secrets": [
+    "elasticsearch_password",
     "gaia_service_key"
    ],
    "volumes": [
@@ -10361,12 +10671,6 @@
      "mode": "ro",
      "source": "/gaia/gaia-instance/secrets",
      "target": "/gaia/gaia-instance/secrets",
-     "type": "bind"
-    },
-    {
-     "mode": "ro",
-     "source": "/var/run/docker.sock",
-     "target": "/var/run/docker.sock",
      "type": "bind"
     },
     {
@@ -10398,6 +10702,18 @@
      "source": "gaia-shared",
      "target": "/shared",
      "type": "volume"
+    },
+    {
+     "mode": "ro",
+     "source": "/gaia/gaia-instance/gaia-models",
+     "target": "/models",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
+     "source": "/gaia/gaia-instance/evals/sycophancy/frozen",
+     "target": "/gaia/gaia-instance/evals/sycophancy/frozen",
+     "type": "bind"
     },
     {
      "mode": "rw",
@@ -10938,11 +11254,12 @@
    ]
   },
   "gaia-monkey": {
-   "_port": 6420,
+   "_port": null,
    "code": [
     "gaia-monkey"
    ],
    "compose_only_env": [
+    "DOCKER_HOST",
     "PROMPTFOO_HOME"
    ],
    "env": {
@@ -11168,7 +11485,7 @@
      "code": [
       "'0'"
      ],
-     "compose": null,
+     "compose": "0",
      "where": [
       "gaia-monkey/gaia_monkey/serenity_run.py"
      ]
@@ -11209,9 +11526,7 @@
    },
    "image": "localhost:5000/gaia-monkey:local",
    "libraries": [],
-   "ports": [
-    6420
-   ],
+   "ports": [],
    "purpose": "adversarial testing, serenity tracking",
    "role": "The Chaos Agent",
    "routes": [
@@ -11369,12 +11684,6 @@
    "volumes": [
     {
      "mode": "ro",
-     "source": "/var/run/docker.sock",
-     "target": "/var/run/docker.sock",
-     "type": "bind"
-    },
-    {
-     "mode": "ro",
      "source": "/usr/bin/docker",
      "target": "/usr/bin/docker",
      "type": "bind"
@@ -11406,11 +11715,12 @@
    ]
   },
   "gaia-orchestrator": {
-   "_port": 6410,
+   "_port": null,
    "code": [
     "gaia-orchestrator"
    ],
    "compose_only_env": [
+    "DOCKER_HOST",
     "LOG_LEVEL",
     "VLLM_GPU_MEMORY_UTILIZATION"
    ],
@@ -12035,9 +12345,7 @@
    "libraries": [
     "gaia-common"
    ],
-   "ports": [
-    6410
-   ],
+   "ports": [],
    "purpose": "GPU lifecycle gearbox, consciousness matrix, handoff",
    "role": "The Coordinator",
    "routes": [
@@ -12552,12 +12860,6 @@
    ],
    "volumes": [
     {
-     "mode": "ro",
-     "source": "/var/run/docker.sock",
-     "target": "/var/run/docker.sock",
-     "type": "bind"
-    },
-    {
      "mode": "rw",
      "source": "gaia-orchestrator",
      "target": "/app",
@@ -12668,7 +12970,7 @@
    ]
   },
   "gaia-prime": {
-   "_port": 7777,
+   "_port": null,
    "code": [
     "gaia-engine/gaia_engine/cpp",
     "gaia-engine/gaia_engine/cpp/__init__.py",
@@ -12913,9 +13215,7 @@
     "gaia-common",
     "gaia-engine"
    ],
-   "ports": [
-    7777
-   ],
+   "ports": [],
    "purpose": "GAIA Engine inference (CPU/GGUF default, GPU when FOCUSING, LoRA-enabled)",
    "role": "The Voice",
    "routes": [
@@ -13304,7 +13604,7 @@
    ]
   },
   "gaia-study": {
-   "_port": 8766,
+   "_port": null,
    "code": [
     "gaia-study"
    ],
@@ -13573,6 +13873,16 @@
       "gaia-study/gaia_study/adaptive_trainer.py"
      ]
     },
+    "PIPELINE_SMOKE_TARGET": {
+     "candidate": null,
+     "code": [
+      "'prime'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-study/scripts/self_awareness_pipeline.py"
+     ]
+    },
     "PORT": {
      "candidate": null,
      "code": [
@@ -13675,9 +13985,7 @@
     "gaia-common",
     "gaia-engine"
    ],
-   "ports": [
-    8766
-   ],
+   "ports": [],
    "purpose": "QLoRA subprocess training, vector indexing",
    "role": "The Subconscious",
    "routes": [
@@ -14055,7 +14363,14 @@
    "role": "The Tongue",
    "routes": [],
    "secrets": [],
-   "volumes": []
+   "volumes": [
+    {
+     "mode": "rw",
+     "source": "gaia-translate-models",
+     "target": "/home/libretranslate/.local",
+     "type": "volume"
+    }
+   ]
   },
   "gaia-web": {
    "_port": 6414,
@@ -15686,12 +16001,6 @@
      "type": "bind"
     },
     {
-     "mode": "ro",
-     "source": "/var/run/docker.sock",
-     "target": "/var/run/docker.sock",
-     "type": "bind"
-    },
-    {
      "mode": "rw",
      "source": "/gaia/gaia-instance/logs",
      "target": "/logs",
@@ -15767,19 +16076,21 @@
    ]
   },
   "kibana": {
-   "_port": 5601,
+   "_port": null,
    "code": [],
-   "compose_only_env": [],
+   "compose_only_env": [
+    "ELASTICSEARCH_USERNAME"
+   ],
    "env": {},
    "image": "docker.elastic.co/kibana/kibana:8.17.0",
    "libraries": [],
-   "ports": [
-    5601
-   ],
+   "ports": [],
    "purpose": "searches and charts service logs (ELK)",
    "role": "Log viewer",
    "routes": [],
-   "secrets": [],
+   "secrets": [
+    "kibana_system_password"
+   ],
    "volumes": [
     {
      "mode": "ro",
@@ -15790,27 +16101,73 @@
    ]
   },
   "logstash": {
-   "_port": 5044,
+   "_port": null,
    "code": [],
    "compose_only_env": [
+    "ES_USER",
     "LS_JAVA_OPTS",
     "XPACK_MONITORING_ENABLED"
    ],
    "env": {},
    "image": "docker.elastic.co/logstash/logstash:8.17.0",
    "libraries": [],
-   "ports": [
-    5044
-   ],
+   "ports": [],
    "purpose": "ships service logs into Elasticsearch (ELK)",
    "role": "Log pipeline",
    "routes": [],
-   "secrets": [],
+   "secrets": [
+    "elasticsearch_password"
+   ],
    "volumes": [
     {
      "mode": "ro",
      "source": "elk/logstash/pipeline",
      "target": "/usr/share/logstash/pipeline",
+     "type": "bind"
+    }
+   ]
+  },
+  "port-edge": {
+   "_port": 6410,
+   "code": [],
+   "compose_only_env": [
+    "EDGE_IP",
+    "FORWARDS"
+   ],
+   "env": {},
+   "image": "alpine/socat:1.8.0.3",
+   "libraries": [],
+   "ports": [
+    5044,
+    5601,
+    6410,
+    6417,
+    6419,
+    6420,
+    6421,
+    7777,
+    7778,
+    8080,
+    8766,
+    8768,
+    9200,
+    9999
+   ],
+   "purpose": "",
+   "role": "",
+   "routes": [],
+   "secrets": [],
+   "volumes": [
+    {
+     "mode": "ro",
+     "source": "scripts/edge_forward.sh",
+     "target": "/edge/forward.sh",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
+     "source": "scripts/edge_healthcheck.sh",
+     "target": "/edge/healthcheck.sh",
      "type": "bind"
     }
    ]

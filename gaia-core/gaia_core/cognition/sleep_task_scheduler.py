@@ -112,7 +112,13 @@ class SleepTaskScheduler:
             serenity_file = Path(os.getenv("SHARED_DIR", "/shared")) / "doctor" / "serenity.json"
             if serenity_file.exists():
                 data = json.loads(serenity_file.read_text())
-                return data.get("serene", False)
+                # hktt: Serene lasts 168 h from the last passing Serenity
+                # run; the file says until when, so a stale file expires here
+                # even if gaia-monkey stopped rewriting it.
+                until = data.get("valid_until")
+                if until is not None and time.time() > float(until):
+                    return False
+                return bool(data.get("serene", False))
         except Exception as _ser_exc:
             logger.debug("Serenity check failed: %s", _ser_exc)
         return False
@@ -124,7 +130,7 @@ class SleepTaskScheduler:
         autonomous goal-setting happens from a trusted cognitive baseline.
         """
         if not self._is_serene():
-            logger.info("Initiative cycle: skipping — GAIA is not Serene (earn serenity through Defensive Meditation)")
+            logger.info("Initiative cycle: skipping — GAIA is not Serene (no passing Serenity run in the last 168 h)")
             return
         if self.agent_core is None:
             logger.warning("Initiative cycle skipped: agent_core not available")
@@ -3021,94 +3027,26 @@ class SleepTaskScheduler:
         logger.info("Resilience drill: asked gaia-monkey for a container drill (not yet Serene)")
 
     def _run_adversarial_resilience_drill(self, **kwargs) -> None:
-        """
-        The Chaos Monkey / Adversarial Sandbox Loop.
+        """Ask gaia-monkey for a container drill on the candidates while she
+        sleeps, until she is Serene (SERENITY_DRILLS=1).
 
-        Reads BlueprintModel YAMLs to generate hypotheses on how to break the candidate stack.
-        Runs simulated psychological attacks and prompt-injection logic puzzles from Tier 5
-        consent library against the candidate stack to generate Saṃvega artifacts for QLoRA.
-
-        Safety invariant: a CandidateCheckpoint is taken before any modification.
-        If the fix fails health checks, restore() reverts all candidates/ files to the
-        snapshot SHA and restarts the affected containers.  This guarantee must hold
-        regardless of what the forward-looking fix logic does.
+        hktt.9: this used to take a candidate checkpoint every hour and then
+        log "fix-generation stub — no changes made": the hypothesis/patch
+        phases were never written, so the snapshot guarded nothing. Retired.
+        Serene itself now comes from gaia-monkey's Serenity run (the doctor
+        schedules it), not from these drills: they are practice, and being
+        Serene no longer unlocks any auto-approve (hktt.8).
         """
         self.check_interrupted()
 
-        from gaia_core.cognition.candidate_checkpoint import CandidateCheckpointManager
-
-        logger.info("Starting adversarial resilience drill (Chaos Monkey)...")
-
-        # Chaos Monkey only fires from a clean baseline
+        # Chaos only from a clean baseline
         from gaia_common.utils.immune_system import is_system_irritated
         if is_system_irritated():
-            logger.info("Chaos Monkey: System is irritated — skipping drill (heal first)")
+            logger.info("Resilience drill: system is irritated — skipping (heal first)")
             return
 
-        # a57i: serenity is earned only from gaia-monkey's drills, and its
-        # scheduler is "triggered" -- nothing ever triggered it, so serenity
-        # stayed 0 and code_evolution / initiative_cycle never ran. Ask it
-        # for a container drill against the candidates while she sleeps.
-        # Off unless SERENITY_DRILLS=1: being Serene also unlocks auto-promote
-        # of non-vital services and the initiative cycle, which Azrael turns on.
         if os.getenv("SERENITY_DRILLS", "0") == "1" and not self._is_serene():
             self._request_monkey_drill()
-
-        # All candidate services that this drill may touch.
-        # Extend this list as the fix logic grows to cover more services.
-        affected_services = ["core", "mcp"]
-
-        mgr = CandidateCheckpointManager()
-
-        # ── Phase 0: Take a stable-state snapshot before anything changes ──
-        try:
-            snapshot = mgr.snapshot(affected_services)
-            logger.info("Resilience drill snapshot: %s", snapshot)
-        except Exception as exc:
-            logger.error(
-                "Could not take candidate snapshot — aborting drill: %s", exc
-            )
-            return
-
-        # ── Phase 1: Verify baseline health before attempting any fix ──
-        if not mgr.is_healthy(affected_services, timeout=20):
-            logger.warning(
-                "Candidate stack unhealthy at drill start — skipping (nothing to fix)"
-            )
-            return
-
-        # ── Phase 2: Apply fix (placeholder — forward-looking logic goes here) ──
-        fix_applied = False
-        try:
-            # TODO: implement hypothesis generation from Blueprint YAMLs,
-            #       LLM-driven patch generation, and patch application here.
-            #       Each patch attempt must be wrapped in the snapshot/restore guard below.
-            logger.info("Resilience drill: fix-generation stub — no changes made")
-
-        except Exception as exc:
-            logger.error("Fix application raised an exception: %s", exc, exc_info=True)
-            if fix_applied:
-                logger.warning("Attempting rollback after exception...")
-                mgr.restore(snapshot)
-            return
-
-        # ── Phase 3: If a fix was applied, verify health and roll back on failure ──
-        if fix_applied:
-            if mgr.is_healthy(affected_services, timeout=30):
-                logger.info("Resilience drill: fix verified healthy ✓")
-            else:
-                logger.warning(
-                    "Resilience drill: fix failed health checks — rolling back to %s",
-                    snapshot.sha[:8],
-                )
-                restored = mgr.restore(snapshot)
-                if not restored:
-                    logger.error(
-                        "CRITICAL: rollback health check also failed — "
-                        "manual investigation required for candidate stack"
-                    )
-        else:
-            logger.info("Resilience drill complete (no fix attempted this cycle)")
 
     # ------------------------------------------------------------------
     # DocSentinel — Living Documentation (Phase 6)

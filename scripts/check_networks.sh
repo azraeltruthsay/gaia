@@ -51,15 +51,17 @@ declare -A EXPECT=(
   [gaia-audio]="$SVC $NOLOGS $NOPX $NOOUT $NORELAY"
   [gaia-wiki]="$SVC $NOLOGS $NOPX $NOOUT $NORELAY"
   [gaia-orchestrator]="$SVC $NOLOGS px-ops=y px-ro=n px-chaos=n px-web=n $NOOUT $NORELAY"
-  [gaia-doctor]="$SVC $LOGS dozzle=n px-ops=y px-ro=n px-chaos=n px-web=n $NOOUT $NORELAY"
+  # Peers on a shared network see each other: the doctor and dozzle share
+  # gaia-logs, each proxy its own clients (dozzle still needs a sign-in).
+  [gaia-doctor]="$SVC $LOGS dozzle=y px-ops=y px-ro=n px-chaos=n px-web=n $NOOUT $NORELAY"
   [gaia-monkey]="$SVC $NOLOGS px-ops=n px-ro=n px-chaos=y px-web=n $NOOUT $NORELAY"
   [elasticsearch]="$NOSVC $NOPX $NOOUT $NORELAY"
   [logstash]="$NOSVC es=y $NOPX $NOOUT $NORELAY"
   [kibana]="$NOSVC es=y $NOPX $NOOUT $NORELAY"
   [filebeat]="$NOSVC logstash=y px-ro=y px-ops=n px-chaos=n $NOOUT $NORELAY"
   [dozzle]="$NOSVC px-ro=y px-ops=n px-chaos=n $NOOUT $NORELAY"
-  [docker-proxy-ops]="$NOSVC $NOLOGS $NOOUT"
-  [docker-proxy-ro]="$NOSVC $NOLOGS $NOOUT"
+  [docker-proxy-ops]="core=n mcp=n orch=y prime=n $NOLOGS $NOOUT"
+  [docker-proxy-ro]="$NOSVC es=n kibana=n logstash=n dozzle=y $NOOUT"
   [docker-proxy-chaos]="$NOSVC $NOLOGS $NOOUT"
   [docker-proxy-web]="$NOSVC $NOLOGS $NOOUT"
   [port-edge]="$SVC $LOGS dozzle=y $NOPX"
@@ -68,7 +70,7 @@ declare -A EXPECT=(
   [gaia-web-candidate]="$SVC $NOLOGS $NOPX $NOOUT $NORELAY"
   [gaia-study-candidate]="$SVC $NOLOGS $NOPX $NOOUT $NORELAY"
   [gaia-prime-candidate]="$SVC $NOLOGS $NOPX $NOOUT $NORELAY"
-  [gaia-doctor-candidate]="$SVC $NOLOGS px-ro=y px-ops=n px-chaos=n $NOOUT $NORELAY"
+  [gaia-doctor-candidate]="$SVC es=n kibana=n logstash=n dozzle=y px-ro=y px-ops=n px-chaos=n $NOOUT $NORELAY"
 )
 CONTAINERS=(gaia-core gaia-web gaia-mcp gaia-translate gaia-prime gaia-study gaia-audio gaia-wiki
             gaia-orchestrator gaia-doctor gaia-monkey elasticsearch logstash kibana filebeat dozzle

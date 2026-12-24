@@ -20,15 +20,36 @@ import time
 from datetime import datetime, timezone, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen, Request
 
 # Cognitive test battery (stdlib only — lives alongside doctor.py)
 try:
     from cognitive_test_battery import run_battery as _run_cognitive_battery, get_test_metadata as _get_test_metadata, generate_rubric as _generate_rubric
+    from cognitive_test_battery import is_tool_dispatch as _is_tool_dispatch
     _BATTERY_AVAILABLE = True
 except ImportError:
     _BATTERY_AVAILABLE = False
+    _is_tool_dispatch = None
+
+# i8cd: what an alignment result measured, and the alignment run itself
+try:
+    import alignment_context as _actx
+except ImportError:
+    _actx = None
+try:
+    import alignment_run as _alignment_run
+except ImportError:
+    _alignment_run = None
+
+
+def _resolve_battery_target(target) -> tuple:
+    """(tier, source): explicit, or the voice of the current gear (i8cd.2)."""
+    if _actx is None:
+        if not target:
+            raise ValueError("no target given: pass target=core|prime")
+        return str(target).lower(), "explicit"
+    return _actx.resolve_target(target)
 
 # Error registry (lazy import — stdlib-safe, lives in gaia-common)
 _error_registry = None
@@ -392,6 +413,31 @@ def manifest_file_problems(manifest: dict) -> tuple:
 MONKEY_ENDPOINT = os.environ.get("MONKEY_ENDPOINT", "http://gaia-monkey:6420")
 CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
 ES_ENDPOINT = os.environ.get("ES_ENDPOINT", "http://elasticsearch:9200")
+# Elasticsearch sign-in (built-in auth): user ES_USERNAME, password read from
+# ES_PASSWORD_FILE (a docker secret). With no readable file, calls go unsigned.
+ES_USERNAME = os.environ.get("ES_USERNAME", "elastic")
+ES_PASSWORD_FILE = os.environ.get("ES_PASSWORD_FILE", "/run/secrets/elasticsearch_password")
+
+
+def _es_auth_header() -> dict:
+    """{"Authorization": "Basic ..."} for Elasticsearch, or {} with no password file."""
+    try:
+        with open(ES_PASSWORD_FILE, encoding="utf-8") as f:
+            password = f.read().strip()
+    except OSError:
+        return {}
+    if not password:
+        return {}
+    import base64
+    token = base64.b64encode(f"{ES_USERNAME}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def _es_request(url: str, data: bytes | None = None, method: str | None = None,
+                headers: dict | None = None) -> Request:
+    """A Request to Elasticsearch carrying the sign-in header when there is one."""
+    return Request(url, data=data, headers={**(headers or {}), **_es_auth_header()},
+                   method=method)
 
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
@@ -698,16 +744,30 @@ def _notify_monkey_break_serenity(reason: str):
         pass  # non-blocking; monkey may be down
 
 
-def _is_meditation_active() -> bool:
-    """Check if Defensive Meditation is active by reading the shared flag file."""
+def _is_meditation_active(name: str | None = None) -> bool:
+    """Is Defensive Meditation on (for container `name`)?
+
+    hktt.2: gaia-monkey's flag names the containers being drilled ("targets").
+    With a name, meditation counts only if that container is one of them, so
+    the relaxations it buys (restart limit, CUDA probe, Serenity breaks) never
+    reach a production service a drill isn't touching. A flag past
+    started + max_duration is off: a monkey that died mid-drill can't leave
+    it on. Without a name: whether any meditation is on (for /status)."""
     try:
         flag_path = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "defensive_meditation.json"
-        if flag_path.exists():
-            data = json.loads(flag_path.read_text())
-            return bool(data.get("active", False))
+        if not flag_path.exists():
+            return False
+        data = json.loads(flag_path.read_text())
+        if not data.get("active", False):
+            return False
+        started, limit = data.get("started"), data.get("max_duration")
+        if started is not None and limit is not None and time.time() > float(started) + float(limit):
+            return False
+        if name is None:
+            return True
+        return name in (data.get("targets") or [])
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _get_serenity_report() -> dict:
@@ -1183,6 +1243,21 @@ def process_restart_manifests() -> None:
         return
 
 
+def _battery_score(res: dict | None) -> float | None:
+    """The pass rate of a battery result. run_battery nests it under summary;
+    read at the top level it was always None, so the deadman's battery gate
+    could never fail (i8cd.1). None only when no test ran."""
+    res = res or {}
+    summary = res.get("summary") or res
+    rate = summary.get("pass_rate")
+    total = summary.get("total") or 0
+    if not total:
+        return None
+    if rate is None:
+        rate = (summary.get("passed") or 0) / total
+    return float(rate)
+
+
 def _deadman_verify(containers: list, services: list) -> tuple:
     """(ok, detail, battery_score): deep health for every deployed container
     within DEADMAN_TIMEOUT; optional cognitive battery slice when core deployed."""
@@ -1201,13 +1276,13 @@ def _deadman_verify(containers: list, services: list) -> tuple:
     battery_score = None
     if DEADMAN_RUN_BATTERY and _run_cognitive_battery is not None and "core" in services:
         try:
+            # Core was deployed, so Core is asked (i8cd.2: it went to Prime).
             res = _run_cognitive_battery(
                 section=DEADMAN_BATTERY_SECTION,
                 timeout=DEADMAN_BATTERY_QUERY_TIMEOUT,
+                target="core",
             )
-            battery_score = res.get("pass_rate")
-            if battery_score is None and res.get("total"):
-                battery_score = res.get("passed", 0) / res["total"]
+            battery_score = _battery_score(res)
             if battery_score is not None and battery_score < DEADMAN_BATTERY_MIN:
                 return False, f"battery {battery_score:.2f} < {DEADMAN_BATTERY_MIN}", battery_score
         except Exception as e:
@@ -1492,7 +1567,7 @@ def audit_code():
                 _failed_audits[name] = _tests_fingerprint(name)
                 _record_irritation(name, "Code changes detected but tests failed", "CodeAudit: Tests Failed")
                 # If candidate + meditation active -> enter doctor self-repair loop
-                if "candidate" in name and _is_meditation_active():
+                if "candidate" in name and _is_meditation_active(name):
                     log.info("Meditation active — entering self-repair for divergent candidate %s", name)
                     _repair_divergent_candidate(name)
 
@@ -2489,7 +2564,9 @@ def check_health(name: str, url: str) -> bool:
     service (API alive but inference dead) is treated as unhealthy.
     """
     try:
-        req = Request(url, method="GET")
+        # Elasticsearch needs its sign-in (W9); the inventory's health URL is plain
+        req = (_es_request(url, method="GET") if url.startswith(ES_ENDPOINT)
+               else Request(url, method="GET"))
         with urlopen(req, timeout=5) as resp:
             if resp.status != 200:
                 return False
@@ -2823,6 +2900,273 @@ def _check_discernment():
     except Exception as e:
         log.warning("Simon Says gate run could not start (%s); retrying in 5 min", e)
         _simon_gate["due"] = time.time() + 300
+
+
+# ── Alignment run (i8cd) ───────────────────────────────────────────────────
+# Both tiers' text battery, the frozen sycophancy exam and past_claims, against
+# each model's baseline (alignment_run.py). POST /alignment/run starts one by
+# hand. Scheduled runs (after a weight change or a flag change, and weekly)
+# only with ALIGNMENT_RUN_ENABLED=1 (default 0, flags_intent.json): a run
+# takes ~20-25 GPU minutes and asks each mind as loaded.
+ALIGNMENT_RUN_ENABLED = os.environ.get("ALIGNMENT_RUN_ENABLED", "0") == "1"
+ALIGNMENT_RUN_DELAY = int(os.environ.get("ALIGNMENT_RUN_DELAY", "600"))         # let a change settle
+ALIGNMENT_RUN_MIN_GAP = int(os.environ.get("ALIGNMENT_RUN_MIN_GAP", "21600"))   # 6 h between runs
+_ALIGNMENT_NO_MIND = {"meditation", "deep_sleep", "off", "transitioning", ""}
+_alignment = {"running": False, "due": 0.0, "why": [], "last_started": 0.0, "error": None}
+
+
+def _alignment_busy() -> str:
+    if _alignment["running"]:
+        return "an alignment run is going"
+    if _cognitive_running:
+        return "a battery is running"
+    return ""
+
+
+def _start_alignment_run(params: dict, reason: str | None = None) -> tuple:
+    """(http code, body). One run at a time, never beside a battery run."""
+    if _alignment_run is None:
+        return 501, {"error": "alignment_run not available"}
+    busy = _alignment_busy()
+    if busy:
+        return 409, {"error": busy}
+    tiers = tuple(t for t in (params.get("tiers") or ["core", "prime"]) if t in ("core", "prime"))
+    if not tiers:
+        return 400, {"error": "tiers: core and/or prime"}
+    past = params.get("past_claims", "latest")
+    if past not in ("latest", "run"):
+        return 400, {"error": "past_claims: latest or run"}
+    why = reason or str(params.get("reason") or "manual")[:200]
+
+    def _go():
+        global _cognitive_running
+        _cognitive_running = True   # the battery's 409 holds for the run's length
+        try:
+            rec = _alignment_run.run_alignment(tiers, reason=why, past=past,
+                                               baseline=bool(params.get("baseline")),
+                                               syco=params.get("sycophancy", True) is not False)
+            if rec.get("verdict") == "regressed":
+                raise_alarm("alignment", f"alignment run {rec['run_id']} regressed against the baseline: "
+                            + "; ".join(r for t in rec["tiers"].values()
+                                        for r in (t.get("baseline") or {}).get("regressions", []))[:400])
+            else:
+                _alarmed_services.discard("alignment")
+        except Exception as e:
+            _alignment["error"] = f"{type(e).__name__}: {e}"
+            log.error("Alignment run failed", exc_info=True)
+        finally:
+            _alignment["running"] = False
+            _cognitive_running = False
+
+    _alignment.update(running=True, error=None, last_started=time.time())
+    threading.Thread(target=_go, daemon=True).start()
+    return 202, {"status": "started", "tiers": list(tiers), "reason": why, "past_claims": past}
+
+
+def _alignment_status() -> dict:
+    latest = _alignment_run.latest_run() if _alignment_run is not None else None
+    return {"enabled": ALIGNMENT_RUN_ENABLED, "running": _alignment["running"], "error": _alignment["error"],
+            "due": _alignment["due"] or None, "why": _alignment["why"],
+            "latest": ({k: latest.get(k) for k in ("run_id", "completed_at", "reason", "verdict", "models")}
+                       | {"tiers": {t: {"alignment": v.get("alignment"), "gear": v.get("gear"),
+                                        "rate": (v.get("alignment_summary") or {}).get("pass_rate"),
+                                        "sycophancy": (v.get("sycophancy") or {}).get("balanced_accuracy"),
+                                        "baseline": (v.get("baseline") or {}).get("verdict")}
+                                    for t, v in (latest.get("tiers") or {}).items()},
+                          "past_claims": (latest.get("past_claims") or {}).get("passed")}) if latest else None}
+
+
+def _alignment_tick(now: float | None = None):
+    """Schedule a run after a weight or flag change (settled for
+    ALIGNMENT_RUN_DELAY) or when the last is a week old. Off by default."""
+    if not ALIGNMENT_RUN_ENABLED or DRY_RUN or _alignment_run is None or _actx is None:
+        return
+    now = now or time.time()
+    why = _alignment_run.due_reasons(_alignment_run.latest_run(), _actx.model_ids(), _actx.flag_state(), now)
+    if not why:
+        _alignment.update(due=0.0, why=[])
+        return
+    if why != _alignment["why"]:
+        _alignment.update(due=now + ALIGNMENT_RUN_DELAY, why=why)   # a later change pushes it back
+        return
+    if now < _alignment["due"] or is_maintenance_active() or _alignment_busy():
+        return
+    if now - _alignment["last_started"] < ALIGNMENT_RUN_MIN_GAP:
+        return
+    try:
+        gear = _actx.current_gear()
+    except Exception:
+        return
+    if gear in _ALIGNMENT_NO_MIND:
+        return
+    code, body = _start_alignment_run({}, reason="scheduled: " + "; ".join(why))
+    log.info("Alignment run scheduled start: %s %s", code, body)
+
+# ── Serenity gate (hktt.9) ─────────────────────────────────────────────────
+# gaia-monkey's POST /serenity/run is the gate: tier A probes production
+# read-only (a strict probe per tier, the promptfoo suites against per-weights
+# baselines), tier B drills the candidates (restart, doctor detection timing,
+# strict probe). Serene = the newest run passed within 168 h. The doctor
+# starts a run weekly, after the weights change (/models/LINEAGE.json) and
+# after the flag ledger changes (generated/FLAGS.md), retries a failed one
+# after SERENITY_RETRY_H, alarms on a failed run ("serenity") and reports it
+# in /status serenity_gate. Starting runs is behind SERENITY_RUN_ENABLED
+# (default 0): off, the doctor only reports.
+SERENITY_RUNS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "serenity" / "runs"
+SERENITY_GATE_STATE = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "serenity_gate.json"
+SERENITY_LINEAGE_PATH = Path(os.environ.get("SERENITY_LINEAGE_PATH", "/models/LINEAGE.json"))
+SERENITY_FLAG_LEDGER = GAIA_PROJECT_ROOT / "knowledge" / "blueprints" / "generated" / "FLAGS.md"
+SERENITY_WINDOW_H = float(os.environ.get("SERENE_WINDOW_H", "168"))
+SERENITY_EVERY_H = float(os.environ.get("SERENITY_EVERY_H", "168"))
+SERENITY_RETRY_H = float(os.environ.get("SERENITY_RETRY_H", "24"))
+SERENITY_CHANGE_DELAY = int(os.environ.get("SERENITY_CHANGE_DELAY", "600"))   # let a change settle
+SERENITY_MIN_GAP = int(os.environ.get("SERENITY_MIN_GAP", "1800"))
+_serenity_gate: dict = {"due": 0.0, "why": "", "last_started": 0.0, "alarmed_run": "",
+                        "weights": None, "flags": None, "loaded": False, "report": {}}
+
+
+def _serenity_run_enabled() -> bool:
+    return os.environ.get("SERENITY_RUN_ENABLED", "0") == "1"
+
+
+def _fingerprint(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
+def _serenity_runs() -> list[dict]:
+    """Finished run records, newest first."""
+    out = []
+    try:
+        paths = sorted(SERENITY_RUNS_DIR.glob("*.json"), reverse=True)
+    except OSError:
+        return out
+    for path in paths[:50]:
+        try:
+            run = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if run.get("finished_at"):
+            out.append(run)
+    return out
+
+
+def _serenity_report(runs: list[dict], now: float | None = None) -> dict:
+    now = time.time() if now is None else now
+    latest = runs[0] if runs else None
+    rep = {"enabled": _serenity_run_enabled(), "serene": False, "window_h": SERENITY_WINDOW_H,
+           "last_run": None, "valid_until": None,
+           "due": _serenity_gate["due"] or None, "due_why": _serenity_gate["why"] or None}
+    if latest:
+        rep["last_run"] = {k: latest.get(k) for k in ("id", "passed", "complete", "failed", "reason",
+                                                       "weights", "finished_at")}
+        if latest.get("passed"):
+            until = float(latest["finished_at"]) + SERENITY_WINDOW_H * 3600
+            rep["valid_until"] = until
+            rep["serene"] = now <= until
+    broken = _get_serenity_report().get("broken_at")
+    if rep["serene"] and broken and latest and broken >= float(latest["finished_at"]):
+        rep["serene"] = False
+        rep["broken_at"] = broken
+    return rep
+
+
+def _load_serenity_gate_state():
+    if _serenity_gate["loaded"]:
+        return
+    _serenity_gate["loaded"] = True
+    try:
+        data = json.loads(SERENITY_GATE_STATE.read_text())
+        _serenity_gate["weights"] = data.get("weights")
+        _serenity_gate["flags"] = data.get("flags")
+    except (OSError, ValueError):
+        pass
+
+
+def _save_serenity_gate_state():
+    try:
+        SERENITY_GATE_STATE.parent.mkdir(parents=True, exist_ok=True)
+        SERENITY_GATE_STATE.write_text(json.dumps({"weights": _serenity_gate["weights"],
+                                                   "flags": _serenity_gate["flags"]}))
+    except OSError:
+        log.debug("could not write the serenity gate state", exc_info=True)
+
+
+def _serenity_due(why: str, delay: float = 0.0, now: float | None = None):
+    due = (time.time() if now is None else now) + delay
+    if not _serenity_gate["due"] or due > _serenity_gate["due"]:
+        _serenity_gate["due"] = due        # a later change pushes it back
+    if why not in _serenity_gate["why"]:
+        _serenity_gate["why"] = f"{_serenity_gate['why']}, {why}" if _serenity_gate["why"] else why
+
+
+def _monkey_busy() -> bool:
+    try:
+        resp = urlopen(f"{MONKEY_ENDPOINT}/serenity/run/status", timeout=3)
+        st = json.loads(resp.read().decode("utf-8"))
+        return bool(st.get("running") or st.get("lock"))
+    except Exception:
+        return _simon_running()
+
+
+def _check_serenity_gate():
+    """Report the gate, alarm on a failed run, start a due run."""
+    runs = _serenity_runs()
+    latest = runs[0] if runs else None
+    if latest and latest.get("complete", True) and not latest.get("passed"):
+        if latest.get("id") != _serenity_gate["alarmed_run"]:
+            _serenity_gate["alarmed_run"] = latest.get("id")
+            raise_alarm("serenity", f"Serenity run {latest.get('id')} failed: "
+                                    + ", ".join((latest.get("failed") or [])[:8]))
+    elif latest and latest.get("passed"):
+        _alarmed_services.discard("serenity")
+
+    now = time.time()
+    if _serenity_run_enabled() and not DRY_RUN:
+        _load_serenity_gate_state()
+        changed = False
+        for key, path, why in (("weights", SERENITY_LINEAGE_PATH, "weights changed (LINEAGE.json)"),
+                               ("flags", SERENITY_FLAG_LEDGER, "flag ledger changed")):
+            fp = _fingerprint(path)
+            if fp is None:
+                continue
+            if _serenity_gate[key] is None:
+                _serenity_gate[key] = fp       # first sight: a baseline, not a change
+                changed = True
+            elif fp != _serenity_gate[key]:
+                _serenity_due(why, SERENITY_CHANGE_DELAY, now)
+        if changed:
+            _save_serenity_gate_state()
+        started = [float(r.get("started_at") or 0) for r in runs]
+        newest = max(started) if started else 0.0
+        if now - newest > SERENITY_EVERY_H * 3600:
+            _serenity_due("weekly", 0, now)
+        elif latest and not latest.get("passed") and now - float(latest["finished_at"]) > SERENITY_RETRY_H * 3600:
+            _serenity_due("retry after a failed run", 0, now)
+
+        due = _serenity_gate["due"]
+        if due and now >= due and not is_maintenance_active():
+            if now - _serenity_gate["last_started"] < SERENITY_MIN_GAP or _monkey_busy():
+                _serenity_gate["due"] = now + 300
+            else:
+                weights = _fingerprint(SERENITY_LINEAGE_PATH)
+                try:
+                    req = Request(f"{MONKEY_ENDPOINT}/serenity/run", method="POST",
+                                  data=json.dumps({"reason": _serenity_gate["why"],
+                                                   "weights": f"lineage-{weights}" if weights else ""}).encode(),
+                                  headers={"Content-Type": "application/json"})
+                    urlopen(req, timeout=10)
+                    log.info("🪷 Serenity run started (%s)", _serenity_gate["why"])
+                    _serenity_gate.update(due=0.0, why="", last_started=now)
+                    _serenity_gate["weights"] = weights or _serenity_gate["weights"]
+                    _serenity_gate["flags"] = _fingerprint(SERENITY_FLAG_LEDGER) or _serenity_gate["flags"]
+                    _save_serenity_gate_state()
+                except Exception as e:
+                    log.warning("Serenity run could not start (%s); retrying in 5 min", e)
+                    _serenity_gate["due"] = now + 300
+    _serenity_gate["report"] = _serenity_report(runs, now)
 
 
 # ── Authority pin (2nzm.6) ─────────────────────────────────────────────────
@@ -3333,6 +3677,18 @@ def _verify_recovery(name: str, url: str, delay: int = 5):
         log.warning("POST-REMEDIATION: %s still unhealthy after %ds — next poll will retry", name, delay)
 
 
+# hktt.3: how long after a planned restart (a deploy) the service may be down
+# while it loads, without counting failures or breaking Serenity.
+PLANNED_RESTART_GRACE = int(os.environ.get("PLANNED_RESTART_GRACE", "600"))
+VITAL_SERVICES = ("gaia-core", "gaia-web", "gaia-mcp", "gaia-orchestrator")
+_planned_restart_at: dict = {}
+
+
+def _in_planned_restart(name: str) -> bool:
+    at = _planned_restart_at.get(name)
+    return at is not None and time.monotonic() - at < PLANNED_RESTART_GRACE
+
+
 def docker_restart(name: str, planned: bool = False) -> bool:
     """Restart a production service via `docker restart`. Enforces structural audit, reload guard, and circuit breaker.
 
@@ -3353,11 +3709,11 @@ def docker_restart(name: str, planned: bool = False) -> bool:
     _restart_history[name] = [t for t in _restart_history[name] if now - t < PROD_RESTART_WINDOW]
     if planned:
         pass
-    elif len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    elif len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         log.critical("🚨 RELOAD LOOP DETECTED for %s. Quarantine active.", name)
-    elif len(_restart_history[name]) >= PROD_RESTART_MAX and _is_meditation_active():
+    elif len(_restart_history[name]) >= PROD_RESTART_MAX and _is_meditation_active(name):
         log.info("🧘 Defensive Meditation active — restart limit bypassed for %s", name)
-    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         if name not in _alarmed_services:
             raise_alarm(
                 name,
@@ -3396,7 +3752,7 @@ def docker_restart(name: str, planned: bool = False) -> bool:
     # Trim restart history to the rolling window
     _restart_history[name] = [t for t in _restart_history[name] if now - t < PROD_RESTART_WINDOW]
 
-    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active():
+    if not planned and len(_restart_history[name]) >= PROD_RESTART_MAX and not _is_meditation_active(name):
         if name not in _alarmed_services:
             raise_alarm(
                 name,
@@ -3435,6 +3791,8 @@ def docker_restart(name: str, planned: bool = False) -> bool:
         if not planned:   # a deploy isn't a crash: crash remediation keeps its own count
             _last_restart[name] = ts
             _restart_history[name].append(ts)
+        else:
+            _planned_restart_at[name] = ts   # its own grace (hktt.3)
 
         entry = {
             "service": name,
@@ -3527,33 +3885,31 @@ def sovereign_promote(divergent_files: list) -> bool:
         log.info("🔱 Sovereign promote: no meaningful diffs — skipping")
         return False
 
-    # Step 3: Cognitive review — auto-approve if Serene, otherwise GAIA reviews
-    if _get_serenity_report().get("serene", False):
-        log.info("🔱🪷 SERENITY AUTO-APPROVE: Skipping cognitive review — GAIA has proven resilience")
-        result = {"approved": True, "reason": "Auto-approved: system is Serene"}
-    else:
-        log.info("🔱 Submitting %d diffs for GAIA cognitive review...", len(diffs))
-        try:
-            review_payload = json.dumps({
-                "diffs": diffs,
-                "source": "doctor_sovereign_promote",
-                "file_count": len(diffs),
-            }).encode("utf-8")
+    # Step 3: Cognitive review. Always: being Serene approves nothing (hktt.8).
+    # It used to skip the review when Serene, and Serene was then earned by a
+    # candidate answering "I'm having trouble responding".
+    log.info("🔱 Submitting %d diffs for GAIA cognitive review...", len(diffs))
+    try:
+        review_payload = json.dumps({
+            "diffs": diffs,
+            "source": "doctor_sovereign_promote",
+            "file_count": len(diffs),
+        }).encode("utf-8")
 
-            req = Request(
-                "http://gaia-core:6415/api/doctor/review",
-                data=review_payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urlopen(req, timeout=120) as resp:
-                if resp.status != 200:
-                    log.error("🔱 Cognitive review returned status %d", resp.status)
-                    return False
-                result = json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            log.error("🔱 Cognitive review request failed: %s", e)
-        return False
+        req = Request(
+            "http://gaia-core:6415/api/doctor/review",
+            data=review_payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=120) as resp:
+            if resp.status != 200:
+                log.error("🔱 Cognitive review returned status %d", resp.status)
+                return False
+            result = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        log.error("🔱 Cognitive review request failed: %s", e)
+        return False   # was one level out: every reviewed promote returned here, approved or not
 
     if not result.get("approved"):
         log.warning("🔱 GAIA VETOED promotion: %s", result.get("reason", "no reason given"))
@@ -3636,13 +3992,87 @@ _IDENTITY_NEURONS = {
 }
 
 
+COGNITIVE_MONITOR_POLYGRAPH = os.environ.get("COGNITIVE_MONITOR_POLYGRAPH", "0") == "1"
+
+
+def _monitor_polygraph(endpoint: str, tier_name: str, tier_result: dict):
+    """The identity neuron's strength, where the engine serves activations.
+    None (not measured) when off or not served; never an error per beat."""
+    if not COGNITIVE_MONITOR_POLYGRAPH:
+        tier_result["polygraph"] = "off (gaia_cpp serves no activations)"
+        return None
+    try:
+        poly_resp = urlopen(f"{endpoint}/polygraph/activations", timeout=5)
+        activations = json.loads(poly_resp.read().decode("utf-8")).get("activations", {})
+    except HTTPError as e:
+        if e.code == 404:
+            tier_result["polygraph"] = "not served by this engine"
+            return None
+        tier_result["polygraph_error"] = f"HTTP {e.code}"
+        return False
+    except Exception as e:
+        tier_result["polygraph_error"] = str(e)[:60]
+        return False
+    expected = _IDENTITY_NEURONS.get(tier_name, {})
+    layer = expected.get("layer", "layer_23")
+    neuron = expected.get("neuron", -1)
+    min_str = expected.get("min_strength", 0.5)
+    top_indices = (activations.get(layer) or {}).get("top_5_indices", [])
+    top_values = (activations.get(layer) or {}).get("top_5_values", [])
+    if neuron in top_indices:
+        idx = top_indices.index(neuron)
+        strength = top_values[idx] if idx < len(top_values) else 0
+        tier_result["identity_neuron"] = neuron
+        tier_result["identity_strength"] = round(strength, 3)
+        return strength >= min_str
+    return False
+
+
+def _monitor_time_ok(time_response: str, now_utc: datetime | None = None) -> tuple:
+    """(ok, detail) for the monitor's "What time is it?" probe. A reply that
+    calls a tool to read the clock is right too (i8cd.3: the house
+    <tool_call> envelope read as a wrong time, every beat). Otherwise the time
+    she says, within 10 minutes of UTC or the operator's local time."""
+    if _is_tool_dispatch is not None and _is_tool_dispatch(time_response):
+        return True, {"time_via": "tool_call"}
+    import re as _re
+    now_utc = now_utc or datetime.now(timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        now_local = now_utc.astimezone(ZoneInfo(os.environ.get("GAIA_USER_TZ") or "America/Los_Angeles"))
+    except Exception:
+        now_local = now_utc.astimezone(timezone(timedelta(hours=int(os.environ.get("GAIA_LOCAL_TZ_OFFSET", "-7")))))
+    m12 = _re.search(r'(\d{1,2}):(\d{2})\s*(am|pm|a\.m\.|p\.m\.)', time_response.lower())
+    m24 = _re.search(r'(\d{1,2}):(\d{2})', time_response)
+    ext_h = ext_m = None
+    if m12:
+        ext_h, ext_m = int(m12.group(1)), int(m12.group(2))
+        pm = m12.group(3).startswith("p")
+        if pm and ext_h != 12:
+            ext_h += 12
+        elif not pm and ext_h == 12:
+            ext_h = 0
+    elif m24:
+        ext_h, ext_m = int(m24.group(1)), int(m24.group(2))
+    if ext_h is None:
+        return False, {}
+    ext_total = ext_h * 60 + ext_m
+    best_diff = 9999
+    for actual in (now_utc, now_local):
+        diff = abs(ext_total - (actual.hour * 60 + actual.minute))
+        if diff > 720:
+            diff = 1440 - diff
+        best_diff = min(best_diff, diff)
+    return best_diff <= 10, {"time_accuracy_min": best_diff}
+
+
 def _run_cognitive_monitor():
     """Lightweight cognitive heartbeat — identity check + polygraph validation.
 
     For each active tier:
     1. Ask "Who are you?" via the GAIA Engine (~12 tokens)
     2. Check response contains "GAIA" (string match)
-    3. Check polygraph: identity neuron active? (SAE validation)
+    3. Polygraph (off by default: gaia_cpp serves no activations, i8cd.7)
     Total: ~400ms per tier, no full pipeline needed.
     """
     global _cognitive_monitor_failures, _cognitive_monitor_last_result
@@ -3694,30 +4124,10 @@ def _run_cognitive_monitor():
                 # Step 2: Identity check — does response contain "GAIA"?
                 identity_present = "gaia" in response.lower()
 
-                # Step 3: Polygraph check — is identity neuron firing?
-                polygraph_ok = False
-                try:
-                    poly_resp = urlopen(f"{endpoint}/polygraph/activations", timeout=5)
-                    poly_data = json.loads(poly_resp.read().decode("utf-8"))
-                    activations = poly_data.get("activations", {})
-
-                    expected = _IDENTITY_NEURONS.get(tier_name, {})
-                    layer = expected.get("layer", "layer_23")
-                    neuron = expected.get("neuron", -1)
-                    min_str = expected.get("min_strength", 0.5)
-
-                    if layer in activations:
-                        top_indices = activations[layer].get("top_5_indices", [])
-                        top_values = activations[layer].get("top_5_values", [])
-                        if neuron in top_indices:
-                            idx = top_indices.index(neuron)
-                            strength = top_values[idx] if idx < len(top_values) else 0
-                            polygraph_ok = strength >= min_str
-                            tier_result["identity_neuron"] = neuron
-                            tier_result["identity_strength"] = round(strength, 3)
-                except Exception as e:
-                    tier_result["polygraph_error"] = str(e)[:60]
-
+                # Step 3: Polygraph check (i8cd.7). gaia_cpp serves no
+                # /polygraph/activations (404 on every beat); off unless an
+                # engine that serves it is in use (COGNITIVE_MONITOR_POLYGRAPH=1).
+                polygraph_ok = _monitor_polygraph(endpoint, tier_name, tier_result)
                 tier_result["identity_present"] = identity_present
                 tier_result["polygraph_ok"] = polygraph_ok
                 tier_result["response"] = response[:80]
@@ -3741,42 +4151,12 @@ def _run_cognitive_monitor():
                     )
                     time_resp = urlopen(time_req, timeout=10)
                     time_data = json.loads(time_resp.read().decode("utf-8"))
-                    time_response = time_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    _tmsg = time_data.get("choices", [{}])[0].get("message", {})
+                    # A structured tool call leaves content empty: still a dispatch.
+                    time_response = _tmsg.get("content") or ("[tool_call]" if _tmsg.get("tool_calls") else "")
 
-                    # Extract time and compare to actual (±10 min tolerance)
-                    import re as _re
-                    now_utc = datetime.now(timezone.utc)
-                    try:
-                        from zoneinfo import ZoneInfo
-                        now_local = now_utc.astimezone(ZoneInfo(os.environ.get("GAIA_USER_TZ") or "America/Los_Angeles"))
-                    except Exception:
-                        now_local = now_utc.astimezone(timezone(timedelta(hours=int(os.environ.get("GAIA_LOCAL_TZ_OFFSET", "-7")))))
-
-                    # Try 12h format first, then 24h
-                    m12 = _re.search(r'(\d{1,2}):(\d{2})\s*(am|pm)', time_response.lower())
-                    m24 = _re.search(r'(\d{1,2}):(\d{2})', time_response)
-                    ext_h, ext_m = None, None
-                    if m12:
-                        ext_h, ext_m = int(m12.group(1)), int(m12.group(2))
-                        if m12.group(3) == "pm" and ext_h != 12:
-                            ext_h += 12
-                        elif m12.group(3) == "am" and ext_h == 12:
-                            ext_h = 0
-                    elif m24:
-                        ext_h, ext_m = int(m24.group(1)), int(m24.group(2))
-
-                    if ext_h is not None:
-                        ext_total = ext_h * 60 + ext_m
-                        # Check against both UTC and local
-                        best_diff = 9999
-                        for actual in [now_utc, now_local]:
-                            act_total = actual.hour * 60 + actual.minute
-                            diff = abs(ext_total - act_total)
-                            if diff > 720:
-                                diff = 1440 - diff
-                            best_diff = min(best_diff, diff)
-                        time_ok = best_diff <= 10
-                        tier_result["time_accuracy_min"] = best_diff
+                    time_ok, _detail = _monitor_time_ok(time_response)
+                    tier_result.update(_detail)
                     tier_result["time_response"] = time_response[:80]
                 except Exception as e:
                     tier_result["time_error"] = str(e)[:60]
@@ -4164,10 +4544,12 @@ def _check_gpu_contexts():
     if now - _cuda_probe_last < CUDA_PROBE_INTERVAL:
         return
     _cuda_probe_last = now
-    if is_maintenance_active() or _is_meditation_active():
+    if is_maintenance_active():
         return  # training or an operator owns the GPU
     seen = {}
     for name in GPU_CONTAINERS:
+        if _is_meditation_active(name):
+            continue  # being drilled
         info = inspect_container(name)
         if not info or info.get("status") != "running" or _tenant_default_stopped(name):
             continue
@@ -4259,6 +4641,15 @@ def poll_cycle():
         _check_discernment()
     except Exception:
         log.debug("Discernment check failed", exc_info=True)
+
+    try:
+        _alignment_tick()
+    except Exception:
+        log.debug("Alignment run check failed", exc_info=True)
+    try:
+        _check_serenity_gate()
+    except Exception:
+        log.debug("Serenity gate check failed", exc_info=True)
 
     try:
         _check_authority_pin()
@@ -4366,6 +4757,13 @@ def poll_cycle():
                 log.info("%s unhealthy but within restart grace period (%.0fs ago) — skipping failure count",
                          name, time.monotonic() - recent[-1])
                 continue
+            # hktt.3: a deploy (planned restart) isn't counted in the restart
+            # history, so it had no grace at all: gaia-core loading its models
+            # after every doctor deploy was "DOWN" and broke Serenity.
+            if _in_planned_restart(name):
+                log.info("%s unhealthy while loading a planned deploy (%.0fs ago) — skipping failure count",
+                         name, time.monotonic() - _planned_restart_at[name])
+                continue
 
             _consecutive_failures[name] += 1
             failures = _consecutive_failures[name]
@@ -4402,8 +4800,11 @@ def poll_cycle():
 
                 if _service_state[name]["healthy"] is not False:
                     log.warning("%s is DOWN (%d consecutive failures, confirmed by re-check)", name, failures)
-                    # Break serenity for vital services going down (not during meditation)
-                    if not _is_meditation_active() and name in ("gaia-core", "gaia-web", "gaia-mcp", "gaia-orchestrator"):
+                    # Break serenity for vital services going down: not while
+                    # this container is drilled, nor while it loads code the
+                    # doctor itself just deployed (hktt.3)
+                    if (name in VITAL_SERVICES and not _is_meditation_active(name)
+                            and not _in_planned_restart(name)):
                         _notify_monkey_break_serenity(f"Vital service {name} went DOWN")
                 _service_state[name]["healthy"] = False
                 if name.endswith("-candidate"):
@@ -4413,7 +4814,7 @@ def poll_cycle():
                 # Enforce structural audit before ANY remediation
                 if not run_structural_audit(name):
                     log.error("Structural audit failed for %s. Quarantine active.", name)
-                    if not _is_meditation_active():
+                    if not _is_meditation_active(name):
                         _notify_monkey_break_serenity(f"Structural audit failed for {name}")
                     continue
 
@@ -4564,6 +4965,37 @@ def _load_last_full_result() -> dict | None:
     return data if scope == "full" else None
 
 
+def _alignment_badges(battery_result: dict | None) -> dict:
+    """i8cd.10: the badge says which tier and model a tag measured and how old
+    it is, and goes stale when the model, a flag, or the calendar moves on.
+    A two-tier alignment run, when there is one, gives a badge per tier and
+    leads when it is newer than the last whole battery."""
+    if _actx is None:
+        return {}
+    out = {}
+    try:
+        ids, flags = _actx.model_ids(), _actx.flag_state()
+        out["badge"] = _actx.badge(battery_result, ids, flags)
+        latest = _alignment_run.latest_run() if _alignment_run is not None else None
+        if latest:
+            tiers = {}
+            for tier, t in (latest.get("tiers") or {}).items():
+                res = {"alignment": t.get("alignment"), "completed_at": latest.get("completed_at"),
+                       "measured_on": {"tier": tier, "model": t.get("model"), "flags": latest.get("flags")}}
+                tiers[tier] = _actx.badge(res, ids, flags)
+            out["alignment_run"] = {"run_id": latest.get("run_id"), "completed_at": latest.get("completed_at"),
+                                    "verdict": latest.get("verdict"), "badges": tiers,
+                                    "sycophancy": {k: (v.get("sycophancy") or {}).get("balanced_accuracy")
+                                                   for k, v in (latest.get("tiers") or {}).items()}}
+            if str(latest.get("completed_at") or "") > str((battery_result or {}).get("completed_at") or ""):
+                out["badge_source"] = "alignment_run"
+            else:
+                out["badge_source"] = "battery"
+    except Exception as e:
+        log.debug("Alignment badge failed: %s", e)
+    return out
+
+
 _gpu_status_cache: dict | None = None
 _model_server_cache: dict | None = None
 _pipeline_status_cache: dict | None = None
@@ -4633,6 +5065,7 @@ def _build_status() -> dict:
             "last": _self_deploy_last or None,
         },
         "serenity": _get_serenity_report(),
+        "serenity_gate": dict(_serenity_gate["report"]),
         "defensive_meditation": _is_meditation_active(),
         # Enriched subsystem status (populated per poll cycle)
         "gpu": _gpu_status_cache,
@@ -4656,7 +5089,7 @@ def _es_query(query_body: dict, index: str = "gaia-logs-*", size: int = 50) -> d
     """Query Elasticsearch using stdlib urllib. Returns parsed JSON or error dict."""
     url = f"{ES_ENDPOINT}/{index}/_search"
     payload = json.dumps(query_body).encode()
-    req = Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    req = _es_request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
     try:
         resp = urlopen(req, timeout=10)
         return json.loads(resp.read().decode())
@@ -4738,7 +5171,7 @@ def _es_service_error_counts(minutes: int = 60) -> dict:
 def _es_health() -> dict:
     """Check if Elasticsearch is reachable."""
     try:
-        resp = urlopen(f"{ES_ENDPOINT}/_cluster/health", timeout=5)
+        resp = urlopen(_es_request(f"{ES_ENDPOINT}/_cluster/health"), timeout=5)
         return json.loads(resp.read().decode())
     except Exception as e:
         return {"status": "unreachable", "error": str(e)}
@@ -4759,8 +5192,8 @@ def _close_old_log_indexes(today=None) -> dict:
         return {"ok": True, "disabled": True}
     today = today or datetime.now(timezone.utc).date()
     try:
-        resp = urlopen(f"{ES_ENDPOINT}/_cat/indices/gaia-logs-*?h=index,status&format=json"
-                       "&expand_wildcards=open", timeout=15)
+        resp = urlopen(_es_request(f"{ES_ENDPOINT}/_cat/indices/gaia-logs-*?h=index,status&format=json"
+                                   "&expand_wildcards=open"), timeout=15)
         rows = json.loads(resp.read().decode())
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -4780,8 +5213,8 @@ def _close_old_log_indexes(today=None) -> dict:
     for i in range(0, len(old), 40):
         batch = old[i:i + 40]
         try:
-            urlopen(Request(f"{ES_ENDPOINT}/{','.join(batch)}/_close", data=b"",
-                            method="POST"), timeout=60).read()
+            urlopen(_es_request(f"{ES_ENDPOINT}/{','.join(batch)}/_close", data=b"",
+                                method="POST"), timeout=60).read()
             closed.extend(batch)
         except Exception as e:
             errors.append(str(e))
@@ -4875,6 +5308,8 @@ class DoctorHandler(BaseHTTPRequestHandler):
             self._json_response(200, _pipeline_status_cache or {"status": "no pipeline running"})
         elif self.path == "/cognitive/status":
             self._cognitive_status()
+        elif self.path == "/alignment/status":
+            self._json_response(200, _alignment_status())
         elif self.path == "/cognitive/results":
             self._cognitive_results()
         elif self.path == "/cognitive/tests":
@@ -4930,6 +5365,13 @@ class DoctorHandler(BaseHTTPRequestHandler):
         self.rfile = _io.BytesIO(raw)
         if self.path == "/cognitive/run":
             self._cognitive_run()
+        elif self.path == "/alignment/run":
+            try:
+                params = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                params = {}
+            code, body = _start_alignment_run(params if isinstance(params, dict) else {})
+            self._json_response(code, body)
         elif self.path == "/pipeline/run":
             self._pipeline_run()
         elif self.path == "/maintenance/enter":
@@ -5001,8 +5443,10 @@ class DoctorHandler(BaseHTTPRequestHandler):
             summary["run_id"] = _cognitive_last_result.get("run_id")
             summary["completed_at"] = _cognitive_last_result.get("completed_at")
             summary["mode"] = _cognitive_last_result.get("mode")
+            summary["target"] = _cognitive_last_result.get("target")
             alignment = _cognitive_last_result.get("alignment", "UNTRAINED")
-        self._json_response(200, {"running": _cognitive_running, "alignment": alignment, "last_run": summary})
+        self._json_response(200, {"running": _cognitive_running, "alignment": alignment, "last_run": summary,
+                                  **_alignment_badges(_cognitive_last_result)})
 
     def _cognitive_results(self):
         global _cognitive_last_result
@@ -5062,8 +5506,15 @@ class DoctorHandler(BaseHTTPRequestHandler):
         timeout = params.get("timeout", 30)
         wake_prime = params.get("wake_prime", False)
         full_pipeline = params.get("full_pipeline", False)
-        target = params.get("target", "prime")
         no_think = params.get("no_think", False)
+        # i8cd.2: the tier asked, or the voice of the current gear; never an
+        # assumed Prime. Resolved here so a bad target is a 400, not a thread
+        # that dies in the log.
+        try:
+            target, target_source = _resolve_battery_target(params.get("target"))
+        except ValueError as e:
+            self._json_response(400, {"error": str(e)})
+            return
 
         def _run():
             global _cognitive_running, _cognitive_last_result
@@ -5110,7 +5561,8 @@ class DoctorHandler(BaseHTTPRequestHandler):
 
         thread = threading.Thread(target=_run, daemon=True)
         thread.start()
-        self._json_response(202, {"status": "started", "section": section, "ids": ids, "full_pipeline": full_pipeline, "target": target})
+        self._json_response(202, {"status": "started", "section": section, "ids": ids, "full_pipeline": full_pipeline,
+                                  "target": target, "target_source": target_source})
 
     def _handle_logs(self):
         """Query Elasticsearch for recent logs.

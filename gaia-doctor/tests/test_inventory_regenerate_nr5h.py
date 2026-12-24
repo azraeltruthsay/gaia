@@ -20,6 +20,7 @@ def _check(results, regenerate=True):
         return results.pop(0)
 
     doctor._inventory.update(checked=0.0, regenerated="")
+    doctor._gate_waiting.clear()      # a held deploy pauses the check (o8py)
     doctor._alarmed_services.discard("inventory")
     with patch.object(doctor, "_run_inventory", side_effect=run), \
          patch.object(doctor, "INVENTORY_REGENERATE", regenerate), \

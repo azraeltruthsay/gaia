@@ -46,3 +46,25 @@ def test_empty_password_file_sends_no_header(tmp_path):
     pw.write_text("\n")
     with patch.object(doctor, "ES_PASSWORD_FILE", str(pw)):
         assert doctor._es_auth_header() == {}
+
+
+def test_the_health_probe_signs_in_to_elasticsearch(tmp_path, monkeypatch):
+    pw = tmp_path / "pw"
+    pw.write_text("made-up-password\n")
+    monkeypatch.setattr(doctor, "ES_PASSWORD_FILE", str(pw))
+    seen = []
+
+    class _Resp:
+        status = 200
+        def read(self):
+            return b'{"status": "green"}'
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(doctor, "urlopen", lambda req, timeout=5: seen.append(req) or _Resp())
+    assert doctor.check_health("elasticsearch", doctor.ES_ENDPOINT + "/_cluster/health")
+    assert seen[-1].get_header("Authorization", "").startswith("Basic ")
+    assert doctor.check_health("gaia-core", "http://gaia-core:6415/health")
+    assert seen[-1].get_header("Authorization") is None
