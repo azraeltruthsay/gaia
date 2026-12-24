@@ -50,6 +50,21 @@ def waking_allowed() -> bool:
     return not getattr(_BACKGROUND, "on", False)
 
 
+def _stopped(payload: dict) -> bool:
+    """The turn this request serves was stopped (!abort, yj81.1)."""
+    try:
+        from gaia_core.models.turn_context import aborted
+        sid = payload.get("session_id")
+        return aborted(sid if sid else None)
+    except Exception:
+        return False
+
+
+def _stopped_reply() -> dict:
+    return {"choices": [{"index": 0, "text": "", "finish_reason": "abort",
+                         "message": {"role": "assistant", "content": ""}}]}
+
+
 class VLLMRemoteModel:
     """
     HTTP client for a remote vLLM OpenAI-compatible API server.
@@ -918,6 +933,8 @@ class VLLMRemoteModel:
     _RETRY_BASE_DELAY = 1.5  # seconds; delays: 1.5s, 3.0s
 
     def _post(self, path: str, payload: dict, _allow_clamp_retry: bool = True) -> dict:
+        if _stopped(payload):
+            return _stopped_reply()
         url = f"{self.endpoint}{path}"
         # u4az: a per-request trace line; DEBUG, so it stays out of her log digest.
         if logger.isEnabledFor(logging.DEBUG):
@@ -1020,6 +1037,8 @@ class VLLMRemoteModel:
         ) from last_exc
 
     def _stream_completions(self, payload: dict) -> Generator[Dict[str, Any], None, None]:
+        if _stopped(payload):
+            return
         payload["stream"] = True
         url = f"{self.endpoint}/v1/completions"
         logger.debug("vLLM stream-completions %s", url)
@@ -1038,6 +1057,8 @@ class VLLMRemoteModel:
                     yield {"choices": [{"text": text}]}
 
     def _stream_chat(self, payload: dict) -> Generator[Dict[str, Any], None, None]:
+        if _stopped(payload):
+            return
         payload["stream"] = True
         url = f"{self.endpoint}/v1/chat/completions"
         logger.debug("vLLM stream-chat %s (model=%s)", url, payload.get("model", "?"))

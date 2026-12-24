@@ -1287,6 +1287,25 @@ async def revise_message(request: Request, session_id: str):
     return {"revised": final is not None, "text": final}
 
 
+@app.post("/api/sessions/{session_id}/abort")
+async def abort_turn(session_id: str, request: Request):
+    """Stop her reply on this session (!abort, or a stop button): its running
+    generations end with what they have and the rest of the turn starts none.
+    Body: {"requester": {"source", "user_id"}} from the transport; only the
+    person whose turn it is, or the operator, may stop it (stop_turn.may_stop).
+    Other sessions' replies go on (yj81.1)."""
+    from gaia_core.cognition.stop_turn import may_stop, stop
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok, why = may_stop(session_id, (body or {}).get("requester") or {})
+    if not ok:
+        logger.info("Stop refused for %s: %s", session_id, why)
+        return JSONResponse(status_code=403, content={"ok": False, "error": why})
+    return await asyncio.to_thread(stop, session_id, bool(_TURNS_IN_FLIGHT.get(session_id)))
+
+
 @app.post("/api/sessions/{session_id}/missed")
 async def missed_message(session_id: str):
     """After a quiet spell in a channel: the message since her last reply she
@@ -1471,9 +1490,19 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
         # answering, and she answered it twice. A session with a turn in
         # flight is skipped by /missed.
         _TURNS_IN_FLIGHT[_turn_sid] = _TURNS_IN_FLIGHT.get(_turn_sid, 0) + 1
+        from gaia_core.models.turn_context import aborted as _aborted, clear_abort as _clear_abort
+        _clear_abort(_turn_sid)   # a new turn: an earlier stop doesn't carry over
         try:
             async for _chunk in _run_loop_body():
+                # yj81.1: once stopped (!abort), nothing more of this reply is
+                # sent; the turn still runs to its end (her history, cleanup),
+                # and its model calls return nothing, so that's quick.
+                if _aborted(_turn_sid) and '"type": "token"' in _chunk[:40]:
+                    continue
                 yield _chunk
+            if _aborted(_turn_sid):
+                yield json.dumps({"type": "token", "value": "\n*(stopped)*"}) + "\n"
+                yield json.dumps({"type": "flush"}) + "\n"
         finally:
             _TURNS_IN_FLIGHT[_turn_sid] = max(0, _TURNS_IN_FLIGHT.get(_turn_sid, 1) - 1)
 

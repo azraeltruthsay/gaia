@@ -155,6 +155,27 @@ async def _await_on_bot_loop(coro, timeout: float = 30.0):
     return await asyncio.wait_for(asyncio.wrap_future(future), timeout=timeout)
 
 
+async def stop_reply(core_client, core_endpoint: str, session_id: str, author_id) -> str:
+    """!abort: ask gaia-core to stop her reply on `session_id` for the Discord
+    user `author_id` (yj81.1); what to tell them."""
+    try:
+        resp = await core_client.post(
+            f"{core_endpoint}/api/sessions/{session_id}/abort",
+            json={"requester": {"source": "discord", "user_id": str(author_id)}},
+            timeout=10.0)
+    except Exception:
+        logger.warning("!abort: call failed for %s", session_id, exc_info=True)
+        return "I couldn't reach my core to stop. Try again in a moment."
+    if resp.status_code == 403:
+        return "Only the person I'm answering can stop this reply."
+    if resp.status_code >= 400:
+        logger.warning("!abort: %s returned %s", session_id, resp.status_code)
+        return "I couldn't stop just now."
+    if (resp.json() or {}).get("stopped"):
+        return "Stopped."
+    return "I'm not writing anything here right now."
+
+
 class DiscordInterface:
     """
     Discord interface for the GAIA Web Gateway.
@@ -656,6 +677,17 @@ class DiscordInterface:
                 logger.warning("!forget: session reset call failed for %s", session_id, exc_info=True)
 
             await ctx.send(f"Done — deleted {deleted} messages and reset my memory of this conversation.")
+
+        @bot.command(name="abort")
+        async def abort_reply(ctx):
+            """Stop the reply she's writing here (yj81.1): a runaway, or one
+            you no longer need. Only the person whose turn it is, or the
+            operator, can stop it (gaia-core decides, from who sent this);
+            other conversations' replies go on."""
+            session_id = (f"discord_dm_{ctx.author.id}" if ctx.guild is None
+                          else f"discord_channel_{ctx.channel.id}")
+            await ctx.send(await stop_reply(await get_core_client(), self.core_endpoint,
+                                            session_id, ctx.author.id))
 
         self._bot = bot
         global _bot

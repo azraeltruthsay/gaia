@@ -135,6 +135,10 @@ class GroqAPIModel:
         Raises:
             RuntimeError: If API call fails
         """
+        # yj81.1: a stopped turn doesn't go on in the cloud either.
+        from gaia_core.models.vllm_remote_model import _stopped, _stopped_reply
+        if _stopped({}):
+            return iter(()) if stream else _stopped_reply()
         self._request_count += 1
         start_time = time.time()
 
