@@ -54,7 +54,8 @@ class TierState:
     # gqqd: the last Neural Handoff across a gear shift: {"at", "result",
     # "tokens", "cached_prefix_tokens", "live_kv_tokens", "text_age_s", ...};
     # result is replayed / own_prefix / nothing_held / skipped_stale /
-    # capture_failed / replay_failed. "tokens" is the carried text's own
+    # skipped_outgoing (yj81.1: a tier leaving the GPU) / capture_failed /
+    # replay_failed. "tokens" is the carried text's own
     # length as the replay read it (yj81). The doctor alarms on a failure (it
     # failed silently for three weeks); skipped_stale is not one.
     last_handoff: Optional[dict] = None
@@ -636,11 +637,17 @@ class ConsciousnessMatrix:
                     # replaces the GPU worker; the waiter is released after it.)
                     gpu_freed.set()
                 result = await self._load_tier_cpu(tier, endpoint, state)
-                # Neural Handoff: replay captured context into the CPU backend
+                # Neural Handoff: replay captured context into the CPU backend.
+                # yj81.1: not by default. This is the outgoing copy, and the
+                # replay carried no content in the pilot (0/24) while it held
+                # the gear back: a 23 s CPU replay delayed the lifecycle sync,
+                # so the next turn went to this slow, busy copy.
                 if result.get("ok") and handoff:
-                    self._note_handoff(state, handoff_context, result,
-                                       await self._replay_context(tier, endpoint)
-                                       if handoff_context else "")
+                    if self._REPLAY_OUTGOING:
+                        replayed = await self._replay_context(tier, endpoint) if handoff_context else ""
+                    else:
+                        replayed = {"result": "skipped_outgoing"} if handoff_context else ""
+                    self._note_handoff(state, handoff_context, result, replayed)
                 return result
 
             elif to_level == ConsciousnessLevel.CONSCIOUS:
@@ -919,6 +926,8 @@ class ConsciousnessMatrix:
     # than this. Its age is the text's own (when that prompt last ran, as
     # far as can be told), not the capture file's.
     _MAX_TEXT_AGE_S = float(os.environ.get("NEURAL_HANDOFF_MAX_TEXT_AGE_S", "600"))
+    # yj81.1: replay into a tier's CPU copy as it leaves the GPU (the old way).
+    _REPLAY_OUTGOING = os.environ.get("NEURAL_HANDOFF_REPLAY_OUTGOING", "0") == "1"
     # Where gaia_cpp saves each model's last prompt on release (engine
     # GAIA_CPP_CONTINUITY_DIR); read only, to date a restored text.
     _CONTINUITY_DIR = os.environ.get("GAIA_CPP_CONTINUITY_DIR", "/shared/kv_states/continuity")
@@ -952,7 +961,7 @@ class ConsciousnessMatrix:
                 rec[k] = info[k]
         state.last_handoff = rec
         log = logger.info if outcome in ("replayed", "nothing_held", "own_prefix",
-                                         "skipped_stale") else logger.warning
+                                         "skipped_stale", "skipped_outgoing") else logger.warning
         log("Neural Handoff for %s: %s (text %s tok, %s already cached, text age %s)",
             state.tier, outcome, rec["tokens"], rec["cached_prefix_tokens"],
             f"{rec['text_age_s']:.0f}s" if rec.get("text_age_s") is not None else "?")
