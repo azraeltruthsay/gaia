@@ -3,13 +3,6 @@
   {
    "exists": true,
    "from": "gaia-common",
-   "path": "/health",
-   "to": "gaia-core",
-   "where": "gaia-common/gaia_common/utils/service_auth.py"
-  },
-  {
-   "exists": true,
-   "from": "gaia-common",
    "path": "/status",
    "to": "gaia-doctor",
    "where": "gaia-common/gaia_common/utils/vitals.py"
@@ -416,6 +409,20 @@
   {
    "exists": true,
    "from": "gaia-doctor",
+   "path": "/serenity/run",
+   "to": "gaia-monkey",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
+   "path": "/serenity/run/status",
+   "to": "gaia-monkey",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
    "path": "/simon/run",
    "to": "gaia-monkey",
    "where": "candidates/gaia-doctor/doctor.py"
@@ -584,9 +591,9 @@
   {
    "exists": true,
    "from": "gaia-monkey",
-   "path": "/notify/chaos_injection",
+   "path": "/status",
    "to": "gaia-doctor",
-   "where": "gaia-monkey/gaia_monkey/chaos_engine.py"
+   "where": "gaia-monkey/gaia_monkey/serenity_run.py"
   },
   {
    "exists": true,
@@ -1243,6 +1250,8 @@
    "ADAPTER_ROOT",
    "ADAPTIVE_LOG_DIR",
    "ADAPTIVE_PROGRESS_FILE",
+   "ALIGNMENT_RUN_DELAY",
+   "ALIGNMENT_RUN_MIN_GAP",
    "AUDIO_ENDPOINT",
    "AUDIO_GPU_WORKER_LOAD_TIMEOUT",
    "AUDIO_IDLE_TIMEOUT",
@@ -1271,6 +1280,7 @@
    "CODEMIND_CHANGELOG_PATH",
    "CODEMIND_DETECT_QUEUE",
    "CODEMIND_KNOWLEDGE_DIR",
+   "CODE_DRILL_TIMEOUT",
    "COGNITIVE_MONITOR_INTERVAL",
    "COGNITIVE_PARTIAL_RESULTS_PATH",
    "COGNITIVE_RESULTS_PATH",
@@ -1568,6 +1578,8 @@
    "PALACE_ROOT",
    "PENPAL_NOTEBOOK_ID",
    "PF_TIMEOUT",
+   "PIPELINE_SMOKE_TARGET",
+   "PLANNED_RESTART_GRACE",
    "POLL_INTERVAL",
    "PORT",
    "PRIME_CONTAINER_NAME",
@@ -1596,6 +1608,19 @@
    "SECOND_MIND_TREES",
    "SELECTOR_EXAMPLES",
    "SELF_IMPROVE_APPROVER_SESSION",
+   "SERENE_WINDOW_H",
+   "SERENITY_CANDIDATE_PROBE_MAX_S",
+   "SERENITY_CHANGE_DELAY",
+   "SERENITY_DETECT_TIMEOUT",
+   "SERENITY_EVERY_H",
+   "SERENITY_LINEAGE_PATH",
+   "SERENITY_MIN_GAP",
+   "SERENITY_PF_TOLERANCE",
+   "SERENITY_PRIME_ENDPOINT",
+   "SERENITY_PROBE_MAX_S",
+   "SERENITY_RECOVER_TIMEOUT",
+   "SERENITY_RETRY_H",
+   "SERENITY_TIER_B_TARGETS",
    "SHARED_DIR",
    "SIMILARITY_ENDPOINT",
    "SIMON_CONVERSATIONS_DIR",
@@ -1643,6 +1668,7 @@
    "WIRING_CHECK_INTERVAL"
   ],
   "described_not_read": [
+   "BREAKGLASS_EMERGENCY",
    "GAIA_SERVICE_KEY_FILE"
   ],
   "external": [
@@ -1777,6 +1803,36 @@
     ],
     "type": "toggle"
    },
+   "ALIGNMENT_RUN_ENABLED": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "Doctor starts the two-tier alignment run by itself: after a weight or flag change (settled 10 min) and weekly. Off: only POST /alignment/run starts one.",
+    "drift": [],
+    "interacts_with": [
+     "DEADMAN_RUN_BATTERY"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:2884"
+    ],
+    "resources": {
+     "hardware": "about 20-25 GPU minutes a run, minds asked as loaded",
+     "model_calls_per_turn": "0 per turn; a run is the text battery for Core and Prime plus an 80-item exam each"
+    },
+    "services": [
+     "gaia-doctor"
+    ],
+    "touches": [
+     "judge"
+    ],
+    "type": "toggle"
+   },
    "AUDIO_GPU_SUBPROCESS": {
     "candidate": {},
     "candidate_only": false,
@@ -1852,7 +1908,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/cognitive_test_battery.py:335"
+     "candidates/gaia-doctor/cognitive_test_battery.py:340"
     ],
     "resources": {
      "hardware": "GPU while it runs",
@@ -1882,7 +1938,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3041"
+     "candidates/gaia-doctor/doctor.py:3358"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -1892,37 +1948,6 @@
      "gaia-doctor"
     ],
     "touches": [],
-    "type": "toggle"
-   },
-   "BREAKGLASS_EMERGENCY": {
-    "candidate": {},
-    "candidate_only": false,
-    "default": [
-     "(unset)"
-    ],
-    "does": "=1 opens the emergency path past the approval check in two MCP tools; unset keeps it shut.",
-    "drift": [],
-    "interacts_with": [
-     "GAIA_MCP_BYPASS"
-    ],
-    "kind": "safety",
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
-    "reads": [
-     "gaia-mcp/gaia_mcp/tools.py:649",
-     "gaia-mcp/gaia_mcp/tools.py:2602"
-    ],
-    "resources": {
-     "hardware": "none",
-     "model_calls_per_turn": "0"
-    },
-    "services": [
-     "gaia-mcp"
-    ],
-    "touches": [
-     "tools"
-    ],
     "type": "toggle"
    },
    "CASUAL_SOMATIC_ENABLED": {
@@ -1941,7 +1966,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:1417"
+     "gaia-core/gaia_core/utils/prompt_builder.py:1432"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -1975,7 +2000,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:2878"
+     "gaia-core/gaia_core/utils/prompt_builder.py:2893"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2044,7 +2069,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3100"
+     "candidates/gaia-doctor/doctor.py:3417"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2074,7 +2099,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1263"
+     "gaia-core/gaia_core/main.py:1273"
     ],
     "resources": {
      "hardware": "idle",
@@ -2084,6 +2109,34 @@
      "gaia-core"
     ],
     "touches": [],
+    "type": "toggle"
+   },
+   "COGNITIVE_MONITOR_POLYGRAPH": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "Cognitive monitor reads the identity neuron from /polygraph/activations each beat; gaia_cpp doesn't serve it (404), so off.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:3968"
+    ],
+    "resources": {
+     "hardware": "one engine call per beat when on",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-doctor"
+    ],
+    "touches": [
+     "judge"
+    ],
     "type": "toggle"
    },
    "CORE_AUDIO_NATIVE": {
@@ -2103,7 +2156,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1573"
+     "gaia-core/gaia_core/main.py:1605"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -2183,7 +2236,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:221"
+     "candidates/gaia-doctor/doctor.py:242"
     ],
     "resources": {
      "hardware": "GPU while it runs",
@@ -2337,7 +2390,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:59"
+     "candidates/gaia-doctor/doctor.py:80"
     ],
     "resources": {
      "hardware": "none",
@@ -2351,7 +2404,7 @@
    },
    "EGRESS_BLOCKED_NETS": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "172.28.0.0/16"
     ],
@@ -2363,7 +2416,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-mcp/gaia_mcp/egress_guard.py:32"
+     "gaia-mcp/gaia_mcp/egress_guard.py:32"
     ],
     "resources": {
      "hardware": "none",
@@ -2398,7 +2451,7 @@
     "measured_cost": null,
     "reads": [
      "gaia-web/gaia_web/main.py:77",
-     "gaia-web/gaia_web/main.py:564"
+     "gaia-web/gaia_web/main.py:582"
     ],
     "resources": {
      "hardware": "none",
@@ -3588,7 +3641,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3162"
+     "gaia-core/gaia_core/cognition/agent_core.py:3167"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -3618,7 +3671,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3165"
+     "gaia-core/gaia_core/cognition/agent_core.py:3170"
     ],
     "resources": {
      "hardware": "fewer prompt tokens",
@@ -3702,7 +3755,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3531"
+     "gaia-core/gaia_core/cognition/agent_core.py:3536"
     ],
     "resources": {
      "hardware": "GPU",
@@ -3821,9 +3874,9 @@
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:386",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:456",
      "gaia-core/gaia_core/main.py:209",
-     "gaia-core/gaia_core/main.py:1397",
+     "gaia-core/gaia_core/main.py:1407",
      "gaia-core/gaia_core/models/vllm_remote_model.py:886",
-     "gaia-web/gaia_web/main.py:271"
+     "gaia-web/gaia_web/main.py:289"
     ],
     "resources": {
      "hardware": "none",
@@ -3853,7 +3906,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-common/gaia_common/utils/knowledge_graph.py:101"
+     "gaia-common/gaia_common/utils/knowledge_graph.py:124"
     ],
     "resources": {
      "hardware": "none",
@@ -3928,7 +3981,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:4845",
+     "gaia-core/gaia_core/cognition/agent_core.py:4854",
      "gaia-mcp/gaia_mcp/main.py:49",
      "gaia-mcp/gaia_mcp/server.py:43"
     ],
@@ -4025,14 +4078,23 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:450"
+     "candidates/gaia-doctor/doctor.py:471",
+     "gaia-common/gaia_common/utils/flag_defaults.py:100",
+     "gaia-common/gaia_common/utils/service_auth.py:111"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-doctor"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-doctor",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [],
     "type": "toggle"
@@ -4105,7 +4167,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3765"
+     "gaia-core/gaia_core/cognition/agent_core.py:3770"
     ],
     "resources": {
      "hardware": "Prime GPU or CPU",
@@ -4291,7 +4353,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-common/gaia_common/config.py:235"
+     "gaia-common/gaia_common/config.py:236"
     ],
     "resources": {
      "hardware": "CPU",
@@ -4420,7 +4482,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2992"
+     "candidates/gaia-doctor/doctor.py:3309"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -4494,7 +4556,7 @@
    },
    "MCP_SPEAKER_MODE": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -4506,14 +4568,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:109"
+     "gaia-common/gaia_common/utils/flag_defaults.py:109"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "authority",
@@ -4570,7 +4638,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:2849"
+     "gaia-core/gaia_core/main.py:2904"
     ],
     "resources": {
      "hardware": "CPU",
@@ -4623,7 +4691,7 @@
    },
    "OPERATOR_IDENTITY_MODE": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -4635,14 +4703,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:126"
+     "gaia-common/gaia_common/utils/flag_defaults.py:126"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "authority"
@@ -4679,7 +4753,7 @@
    },
    "OUTBOUND_PRIVACY": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "1"
     ],
@@ -4691,11 +4765,17 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/outbound_privacy.py:64"
+     "gaia-common/gaia_common/utils/outbound_privacy.py:64"
     ],
     "resources": null,
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [],
     "type": "toggle"
@@ -4956,7 +5036,7 @@
    },
    "QUOTED_TOOL_CALL_MODE": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -4968,14 +5048,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:132"
+     "gaia-common/gaia_common/utils/flag_defaults.py:132"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "tools"
@@ -5014,7 +5100,7 @@
    },
    "READ_FILE_SCOPE_MODE": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -5026,14 +5112,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:143"
+     "gaia-common/gaia_common/utils/flag_defaults.py:143"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "tools"
@@ -5124,7 +5216,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:216"
+     "candidates/gaia-doctor/doctor.py:237"
     ],
     "resources": {
      "hardware": "a restart of the changed service",
@@ -5229,10 +5321,10 @@
     "default": [
      "0"
     ],
-    "does": "Sleep-time serenity drills; being Serene also unlocks auto-promote.",
+    "does": "Sleep-time practice drills: gaia-core asks gaia-monkey for a candidate container drill until she is Serene. Being Serene no longer unlocks any auto-approve (hktt.8); Serene comes from the Serenity run.",
     "drift": [],
     "interacts_with": [
-     "SELF_DEPLOY_ENABLED"
+     "SERENITY_RUN_ENABLED"
     ],
     "kind": "experiment",
     "live": {
@@ -5243,7 +5335,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3047"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3054"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5253,6 +5345,40 @@
      "gaia-core"
     ],
     "touches": [
+     "sleep"
+    ],
+    "type": "toggle"
+   },
+   "SERENITY_RUN_ENABLED": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "The Serenity run gate (hktt): gaia-monkey's POST /serenity/run (tier A production read-only: a strict probe per tier + promptfoo suites against per-weights baselines; tier B candidate restart drills with the strict probe and doctor detection timing), and the doctor starting it weekly, on a weights change and on a flag-ledger change. Off: the route refuses and the doctor only reports. Serene = the newest run passed within 168 h.",
+    "drift": [],
+    "interacts_with": [
+     "SERENITY_DRILLS"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:3002",
+     "gaia-monkey/gaia_monkey/serenity_run.py:62"
+    ],
+    "resources": {
+     "hardware": "a weekly run of minutes on the live minds; tier B stops and restarts each candidate container",
+     "model_calls_per_turn": "none per turn; per run ~6 probe turns + the promptfoo suites through gaia-core and gaia-prime"
+    },
+    "services": [
+     "gaia-doctor",
+     "gaia-monkey"
+    ],
+    "touches": [
+     "judge",
+     "gear",
      "sleep"
     ],
     "type": "toggle"
@@ -5273,14 +5399,23 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:446"
+     "candidates/gaia-doctor/doctor.py:467",
+     "gaia-common/gaia_common/utils/flag_defaults.py:93",
+     "gaia-common/gaia_common/utils/service_auth.py:102"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-doctor"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-doctor",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [],
     "type": "mode"
@@ -5330,7 +5465,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-common/gaia_common/config.py:234"
+     "gaia-common/gaia_common/config.py:235"
     ],
     "resources": {
      "hardware": "CPU or GPU by gear while asleep",
@@ -5364,7 +5499,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4474"
+     "candidates/gaia-doctor/doctor.py:4848"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5408,7 +5543,7 @@
     "candidate": {
      "gaia-web-candidate": "0"
     },
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "0"
     ],
@@ -5422,14 +5557,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:172"
+     "gaia-common/gaia_common/utils/flag_defaults.py:172"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "edge"
@@ -5455,8 +5596,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2104",
-     "gaia-core/gaia_core/main.py:2425"
+     "gaia-core/gaia_core/main.py:2150",
+     "gaia-core/gaia_core/main.py:2473"
     ],
     "resources": {
      "hardware": "disk",
@@ -5493,7 +5634,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:6984"
+     "gaia-core/gaia_core/cognition/agent_core.py:6994"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5557,14 +5698,22 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4824"
+     "candidates/gaia-doctor/doctor.py:5230",
+     "gaia-common/gaia_common/utils/flag_defaults.py:167"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-doctor"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-doctor",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "edge"
@@ -5573,7 +5722,7 @@
    },
    "TRUSTED_SITES_MODE": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -5585,7 +5734,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-mcp/gaia_mcp/web_tools.py:234"
+     "gaia-mcp/gaia_mcp/web_tools.py:234"
     ],
     "resources": {
      "hardware": "none",
@@ -5649,7 +5798,7 @@
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/voice_gate.py:85",
-     "gaia-web/gaia_web/discord_interface.py:1205"
+     "gaia-web/gaia_web/discord_interface.py:1231"
     ],
     "resources": {
      "hardware": "CPU",
@@ -5668,7 +5817,7 @@
     "candidate": {
      "gaia-web-candidate": "log"
     },
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "log"
     ],
@@ -5685,14 +5834,20 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:162"
+     "gaia-common/gaia_common/utils/flag_defaults.py:162"
     ],
     "resources": {
      "hardware": "none",
      "model_calls_per_turn": "0"
     },
     "services": [
-     "gaia-common"
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-orchestrator",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
     ],
     "touches": [
      "edge"
@@ -6683,6 +6838,16 @@
      "candidate": null,
      "code": [
       "'/run/secrets/gaia_cli_key'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/utils/cli_auth.py"
+     ]
+    },
+    "GAIA_CLI_SEEN_PATH": {
+     "candidate": null,
+     "code": [
+      "None"
      ],
      "compose": null,
      "where": [
@@ -9054,6 +9219,36 @@
     "GAIA_SECRETS_DIR"
    ],
    "env": {
+    "ALIGNMENT_RUN_DELAY": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "ALIGNMENT_RUN_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "ALIGNMENT_RUN_MIN_GAP": {
+     "candidate": null,
+     "code": [
+      "'21600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "BATTERY_HEARING": {
      "candidate": null,
      "code": [
@@ -9120,6 +9315,16 @@
       "'300'"
      ],
      "compose": "300",
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "COGNITIVE_MONITOR_POLYGRAPH": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -9638,6 +9843,16 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "PLANNED_RESTART_GRACE": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "POLL_INTERVAL": {
      "candidate": "30",
      "code": [
@@ -9704,6 +9919,76 @@
       "'0'"
      ],
      "compose": "1",
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENE_WINDOW_H": {
+     "candidate": null,
+     "code": [
+      "'168'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_CHANGE_DELAY": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_EVERY_H": {
+     "candidate": null,
+     "code": [
+      "'168'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_LINEAGE_PATH": {
+     "candidate": null,
+     "code": [
+      "'/models/LINEAGE.json'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_MIN_GAP": {
+     "candidate": null,
+     "code": [
+      "'1800'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_RETRY_H": {
+     "candidate": null,
+     "code": [
+      "'24'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERENITY_RUN_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -9854,6 +10139,20 @@
      "handler": "do_GET",
      "method": "GET",
      "path": "/alarms",
+     "router": "",
+     "where": "candidates/gaia-doctor/doctor.py"
+    },
+    {
+     "handler": "do_POST",
+     "method": "POST",
+     "path": "/alignment/run",
+     "router": "",
+     "where": "candidates/gaia-doctor/doctor.py"
+    },
+    {
+     "handler": "do_GET",
+     "method": "GET",
+     "path": "/alignment/status",
      "router": "",
      "where": "candidates/gaia-doctor/doctor.py"
     },
@@ -10148,17 +10447,6 @@
       "gaia-mcp/gaia_mcp/authority_pin.py"
      ]
     },
-    "BREAKGLASS_EMERGENCY": {
-     "candidate": null,
-     "code": [
-      "None"
-     ],
-     "compose": null,
-     "where": [
-      "gaia-mcp/gaia_mcp/tools.py",
-      "gaia-mcp/gaia_mcp/tools.py"
-     ]
-    },
     "CORE_ENDPOINT": {
      "candidate": null,
      "code": [
@@ -10167,6 +10455,16 @@
      "compose": null,
      "where": [
       "gaia-mcp/gaia_mcp/skill_gateway.py"
+     ]
+    },
+    "EGRESS_BLOCKED_NETS": {
+     "candidate": null,
+     "code": [
+      "'172.28.0.0/16'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-mcp/gaia_mcp/egress_guard.py"
      ]
     },
     "GAIA_AUDIO_URL": {
@@ -10250,6 +10548,16 @@
       "gaia-mcp/gaia_mcp/authority_pin.py"
      ]
     },
+    "GAIA_SKETCH_DIR": {
+     "candidate": null,
+     "code": [
+      "'/shared/sketches'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-mcp/gaia_mcp/sketch_tools.py"
+     ]
+    },
     "GAIA_SKILLS_DIR": {
      "candidate": null,
      "code": [
@@ -10314,6 +10622,16 @@
      "candidate": null,
      "code": [
       "'162151'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-mcp/gaia_mcp/kanka_tools.py"
+     ]
+    },
+    "KANKA_SECRET_FILE": {
+     "candidate": null,
+     "code": [
+      "_KANKA_SECRET_PATH"
      ],
      "compose": null,
      "where": [
@@ -10418,6 +10736,16 @@
      "compose": null,
      "where": [
       "gaia-mcp/gaia_mcp/web_tools.py",
+      "gaia-mcp/gaia_mcp/web_tools.py"
+     ]
+    },
+    "TRUSTED_SITES_MODE": {
+     "candidate": null,
+     "code": [
+      "'log'"
+     ],
+     "compose": null,
+     "where": [
       "gaia-mcp/gaia_mcp/web_tools.py"
      ]
     },
@@ -10618,6 +10946,16 @@
     "PROMPTFOO_HOME"
    ],
    "env": {
+    "CODE_DRILL_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/chaos_engine.py"
+     ]
+    },
     "CORE_ENDPOINT": {
      "candidate": null,
      "code": [
@@ -10627,8 +10965,8 @@
      "where": [
       "gaia-monkey/gaia_monkey/chaos_engine.py",
       "gaia-monkey/gaia_monkey/linguistic_engine.py",
-      "gaia-monkey/gaia_monkey/simon_says.py",
-      "gaia-monkey/promptfoo-suites/gaia_provider.py"
+      "gaia-monkey/gaia_monkey/serenity_run.py",
+      "gaia-monkey/gaia_monkey/simon_says.py"
      ]
     },
     "DOCTOR_ENDPOINT": {
@@ -10638,7 +10976,8 @@
      ],
      "compose": "http://gaia-doctor:6419",
      "where": [
-      "gaia-monkey/gaia_monkey/chaos_engine.py"
+      "gaia-monkey/gaia_monkey/chaos_engine.py",
+      "gaia-monkey/gaia_monkey/serenity_run.py"
      ]
     },
     "GAIA_OPERATOR_DISCORD_ID": {
@@ -10691,6 +11030,16 @@
       "gaia-monkey/gaia_monkey/simon_says.py"
      ]
     },
+    "MONKEY_ALLOW_PRODUCTION_DRILLS": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/chaos_engine.py"
+     ]
+    },
     "ORCHESTRATOR_ENDPOINT": {
      "candidate": null,
      "code": [
@@ -10732,6 +11081,108 @@
       "gaia-monkey/gaia_monkey/linguistic_engine.py"
      ]
     },
+    "SERENE_WINDOW_H": {
+     "candidate": null,
+     "code": [
+      "'168'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_manager.py"
+     ]
+    },
+    "SERENITY_CANDIDATE_PROBE_MAX_S": {
+     "candidate": null,
+     "code": [
+      "'180'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/chaos_engine.py",
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_DETECT_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'420'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_LINEAGE_PATH": {
+     "candidate": null,
+     "code": [
+      "'/models/LINEAGE.json'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_PF_TOLERANCE": {
+     "candidate": null,
+     "code": [
+      "'0.1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_PRIME_ENDPOINT": {
+     "candidate": null,
+     "code": [
+      "'http://gaia-prime:7777'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_PROBE_MAX_S": {
+     "candidate": null,
+     "code": [
+      "'90'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/cognitive_validator.py",
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_RECOVER_TIMEOUT": {
+     "candidate": null,
+     "code": [
+      "'600'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_RUN_ENABLED": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
+    "SERENITY_TIER_B_TARGETS": {
+     "candidate": null,
+     "code": [
+      "'gaia-core-candidate,gaia-mcp-candidate'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/serenity_run.py"
+     ]
+    },
     "SHARED_DIR": {
      "candidate": null,
      "code": [
@@ -10739,10 +11190,10 @@
      ],
      "compose": "/shared",
      "where": [
+      "gaia-monkey/gaia_monkey/drill_lock.py",
       "gaia-monkey/gaia_monkey/meditation_controller.py",
       "gaia-monkey/gaia_monkey/scheduler.py",
-      "gaia-monkey/gaia_monkey/scheduler.py",
-      "gaia-monkey/gaia_monkey/serenity_manager.py"
+      "gaia-monkey/gaia_monkey/scheduler.py"
      ]
     },
     "SIMON_CONVERSATIONS_DIR": {
@@ -10870,6 +11321,27 @@
      "where": "gaia-monkey/gaia_monkey/main.py"
     },
     {
+     "handler": "serenity_run_start",
+     "method": "POST",
+     "path": "/serenity/run",
+     "router": "app",
+     "where": "gaia-monkey/gaia_monkey/main.py"
+    },
+    {
+     "handler": "serenity_run_status",
+     "method": "GET",
+     "path": "/serenity/run/status",
+     "router": "app",
+     "where": "gaia-monkey/gaia_monkey/main.py"
+    },
+    {
+     "handler": "serenity_runs",
+     "method": "GET",
+     "path": "/serenity/runs",
+     "router": "app",
+     "where": "gaia-monkey/gaia_monkey/main.py"
+    },
+    {
      "handler": "simon_run",
      "method": "POST",
      "path": "/simon/run",
@@ -10939,9 +11411,7 @@
     "gaia-orchestrator"
    ],
    "compose_only_env": [
-    "CANDIDATE_TEST_MODELS_HOST",
     "LOG_LEVEL",
-    "ORCHESTRATOR_DEPLOY_STATE_DIR",
     "VLLM_GPU_MEMORY_UTILIZATION"
    ],
    "env": {
@@ -10953,6 +11423,46 @@
      "compose": null,
      "where": [
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py"
+     ]
+    },
+    "CANDIDATE_TEST_HOST_REPO": {
+     "candidate": null,
+     "code": [
+      "str(_REPO_ROOT)"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/main.py"
+     ]
+    },
+    "CANDIDATE_TEST_IMAGE": {
+     "candidate": null,
+     "code": [
+      "'localhost:5000/gaia-core-candidate:cuda'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/main.py"
+     ]
+    },
+    "CANDIDATE_TEST_MODELS_HOST": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": "/gaia/gaia-instance/gaia-models",
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/main.py"
+     ]
+    },
+    "CANDIDATE_TEST_USER": {
+     "candidate": null,
+     "code": [
+      "'1000:1000'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/main.py"
      ]
     },
     "CONSCIOUSNESS_DEFAULT_PRESET": {
@@ -11183,6 +11693,16 @@
      "compose": null,
      "where": [
       "gaia-orchestrator/gaia_orchestrator/config.py"
+     ]
+    },
+    "ORCHESTRATOR_DEPLOY_STATE_DIR": {
+     "candidate": null,
+     "code": [
+      "'/deploy_state'"
+     ],
+     "compose": "/deploy_state",
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/main.py"
      ]
     },
     "ORCHESTRATOR_DOCKER_SOCKET": {
@@ -11672,6 +12192,13 @@
      "handler": "deploy_commit",
      "method": "POST",
      "path": "/deploy/commit",
+     "router": "app",
+     "where": "gaia-orchestrator/gaia_orchestrator/main.py"
+    },
+    {
+     "handler": "deploy_lkg",
+     "method": "GET",
+     "path": "/deploy/lkg",
      "router": "app",
      "where": "gaia-orchestrator/gaia_orchestrator/main.py"
     },
@@ -13720,6 +14247,16 @@
       "gaia-web/gaia_web/routes/files.py"
      ]
     },
+    "FILE_WRITABLE_ROOTS": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-web/gaia_web/routes/files.py"
+     ]
+    },
     "GAIA_AUDIO_LOG_PATH": {
      "candidate": null,
      "code": [
@@ -13974,6 +14511,26 @@
      "where": [
       "gaia-web/gaia_web/attachment_handler.py",
       "gaia-web/gaia_web/main.py"
+     ]
+    },
+    "WEB_OPERATOR_TOKEN_FILE": {
+     "candidate": null,
+     "code": [
+      "'/run/secrets/gaia_web_operator_token'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-web/gaia_web/edge_auth.py"
+     ]
+    },
+    "WEB_SESSION_DAYS": {
+     "candidate": null,
+     "code": [
+      "'30'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-web/gaia_web/edge_auth.py"
      ]
     },
     "WIKI_ENDPOINT": {
@@ -15007,6 +15564,27 @@
      "where": "gaia-web/gaia_web/main.py"
     },
     {
+     "handler": "login_page",
+     "method": "GET",
+     "path": "/login",
+     "router": "router",
+     "where": "gaia-web/gaia_web/edge_auth.py"
+    },
+    {
+     "handler": "login",
+     "method": "POST",
+     "path": "/login",
+     "router": "router",
+     "where": "gaia-web/gaia_web/edge_auth.py"
+    },
+    {
+     "handler": "logout",
+     "method": "POST",
+     "path": "/logout",
+     "router": "router",
+     "where": "gaia-web/gaia_web/edge_auth.py"
+    },
+    {
      "handler": "update_presence",
      "method": "POST",
      "path": "/presence",
@@ -15709,6 +16287,21 @@
    "legacy": "run_shell",
    "tier": "T3",
    "writes": true
+  },
+  "sketch.draw": {
+   "legacy": "sketch_draw",
+   "tier": "T1",
+   "writes": true
+  },
+  "sketch.list": {
+   "legacy": "sketch_list",
+   "tier": "T1",
+   "writes": false
+  },
+  "sketch.show": {
+   "legacy": "sketch_show",
+   "tier": "T1",
+   "writes": false
   },
   "study.adapter_activate": {
    "legacy": "adapter_activate",

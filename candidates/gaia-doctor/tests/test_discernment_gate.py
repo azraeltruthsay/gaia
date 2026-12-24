@@ -31,6 +31,10 @@ def _setup(monkeypatch, tmp_path, running=False):
     doctor._simon_gate.update(due=0.0, why="", last_started=0.0, since=0.0, skipped=None)
     monkeypatch.setattr(doctor, "SIMON_GATE_WINDOW_H", 0)   # the window has its own tests
     doctor._deploy_waiting.clear()
+    # The real gate shells out to docker: not in the test image, and a failed
+    # gate left the service in _gate_waiting for the tests after this one.
+    monkeypatch.setattr(doctor, "_blueprint_gate", lambda: (True, "", {}))
+    doctor._gate_waiting.clear()
     return alarms, posts
 
 
