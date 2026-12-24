@@ -1345,6 +1345,7 @@
    "GAIA_AUTONOMOUS_LOG_PATH",
    "GAIA_BLUEPRINTS_ROOT",
    "GAIA_CHAT_HISTORY_DIR",
+   "GAIA_CLI_SEEN_PATH",
    "GAIA_CONFIDENCE_THRESHOLD",
    "GAIA_CONSTANTS_PATH",
    "GAIA_CORE_ENDPOINT",
@@ -1425,8 +1426,10 @@
    "GAIA_SAE_SAMPLE_RATE",
    "GAIA_SAE_STREAM_EVERY_N",
    "GAIA_SERVICE",
+   "GAIA_SERVICE_AUTH_PY",
    "GAIA_SESSIONS_PATH",
    "GAIA_SHARE_LITE_WITH",
+   "GAIA_SIGN_HOSTS",
    "GAIA_SKETCH_DIR",
    "GAIA_SKILLS_DIR",
    "GAIA_SKILL_FAILURE_LOG",
@@ -1868,7 +1871,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2715"
+     "candidates/gaia-doctor/doctor.py:2880"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2030,7 +2033,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2774"
+     "candidates/gaia-doctor/doctor.py:2939"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -3967,6 +3970,34 @@
     ],
     "type": "mode"
    },
+   "GAIA_SERVICE_AUTH_DEV": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "Dev runs only: a service with no service key lets calls through even in enforce mode.",
+    "drift": [],
+    "interacts_with": [
+     "SERVICE_AUTH_MODE"
+    ],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:366"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-doctor"
+    ],
+    "touches": [],
+    "type": "toggle"
+   },
    "GAIA_SKIP_PRIME_LOAD": {
     "candidate": {},
     "candidate_only": false,
@@ -4350,7 +4381,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2666"
+     "candidates/gaia-doctor/doctor.py:2831"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -5074,6 +5105,34 @@
     ],
     "type": "toggle"
    },
+   "SERVICE_AUTH_MODE": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "log"
+    ],
+    "does": "Inter-service signatures: log (default) lets unsigned calls through and logs 'harden-log:'; enforce answers them 401 (core, web, mcp, audio, orchestrator, doctor, monkey).",
+    "drift": [],
+    "interacts_with": [
+     "GAIA_SERVICE_AUTH_DEV"
+    ],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:362"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-doctor"
+    ],
+    "touches": [],
+    "type": "mode"
+   },
    "SESSION_HELD_RECALL": {
     "candidate": {},
     "candidate_only": false,
@@ -5153,7 +5212,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4148"
+     "candidates/gaia-doctor/doctor.py:4313"
     ],
     "resources": {
      "hardware": "GPU",
@@ -9072,6 +9131,38 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "GAIA_SERVICE_AUTH_DEV": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "GAIA_SERVICE_KEY": {
+     "candidate": null,
+     "code": [
+      "(required)",
+      "None"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py",
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "GAIA_SERVICE_KEY_PATH": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "GAIA_TRAINING_RUNS_DIR": {
      "candidate": null,
      "code": [
@@ -9318,6 +9409,16 @@
       "'0'"
      ],
      "compose": "1",
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "SERVICE_AUTH_MODE": {
+     "candidate": null,
+     "code": [
+      "'log'"
+     ],
+     "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -9618,7 +9719,9 @@
      "where": "candidates/gaia-doctor/doctor.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
      "mode": "ro",
@@ -10204,6 +10307,16 @@
      "compose": "596925786208993283",
      "where": [
       "gaia-monkey/gaia_monkey/simon_says.py"
+     ]
+    },
+    "GAIA_SERVICE_AUTH_PY": {
+     "candidate": null,
+     "code": [
+      "DEFAULT_PATH"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-monkey/gaia_monkey/service_auth_link.py"
      ]
     },
     "GAIA_USER_TZ": {

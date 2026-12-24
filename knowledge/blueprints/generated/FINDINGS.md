@@ -33,6 +33,7 @@ None.
 - gaia-core `MCP_ENDPOINT`: `'http://gaia-mcp:8765/jsonrpc'` / `None`
 - gaia-core `NANO_ENDPOINT`: `'http://localhost:8092'` / `None`
 - gaia-core `PRIME_ENDPOINT`: `'http://gaia-prime:7777'` / `None`
+- gaia-doctor `GAIA_SERVICE_KEY`: `(required)` / `None`
 - gaia-orchestrator `CORE_INFERENCE_ENDPOINT`: `'http://gaia-core:8092'` / `cfg.get_inference_endpoint('core') or 'http://gaia` / `cfg['inference_endpoints'].get('core', 'http://gai`
 - gaia-orchestrator `CORE_MODEL_PATH`: `'/models/core'` / `cfg.model_path('core', 'merged') or '/models/core'`
 - gaia-orchestrator `PRIME_INFERENCE_ENDPOINT`: `'http://gaia-prime:7777'` / `cfg.get_inference_endpoint('prime') or 'http://gai` / `cfg['inference_endpoints'].get('prime', 'http://ga`
