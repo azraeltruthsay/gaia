@@ -18,6 +18,7 @@ def test_turn_params_raises_when_speaker_lookup_fails(monkeypatch):
 
 def test_call_jsonrpc_fails_without_sending(monkeypatch):
     monkeypatch.setattr(turn_context, "speaker_for", _boom)
+    monkeypatch.setattr(turn_context, "current_session", lambda: "discord_dm_42")
     sent = []
     monkeypatch.setattr(mcp_client, "_call_jsonrpc", lambda *a, **k: sent.append(a) or {"ok": True})
     out = mcp_client.call_jsonrpc("issue_note", {"id": "gi-1", "text": "t"})
