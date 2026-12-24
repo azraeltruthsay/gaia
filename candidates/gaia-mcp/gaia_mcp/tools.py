@@ -2469,6 +2469,12 @@ def _issue_ledger():
 def _introspect_turns_impl(params: dict) -> dict:
     """a0aw.6: her turns over a time window, one block per turn (Notice step)."""
     from gaia_common.utils import turn_review
+    from gaia_common.utils.domain_tools import speaker_kind
+    # The log holds every conversation: she reviews it with Azrael or on her own.
+    if speaker_kind(_CALL_SPEAKER.get()) == "person":
+        return {"ok": True, "turns": 0,
+                "text": "My turn log holds other people's conversations too, so I only go over it "
+                        "with Azrael or on my own. What you've said to me is in this conversation."}
     # The selector sees action names, not params, so asks like "the last three hours"
     # arrive without a window: default to a day and let the budget keep the newest.
     hours = params.get("hours")
