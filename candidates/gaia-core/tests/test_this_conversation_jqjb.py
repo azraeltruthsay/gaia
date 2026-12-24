@@ -42,10 +42,15 @@ def test_topic_drops_the_pointing_back():
     "Remind me what the locker code was.",
     "In our story, who was the chief?",
     "Do you remember who the village chief was?",
-    "Who is the chief of Quellmarsh?",
 ])
 def test_refers_back_when_told_here(palace, q):
     assert tc.refers_back(q, SID, [])
+
+
+def test_a_plain_question_on_a_made_up_name_gets_the_record(palace):
+    # no pointing back: the record joins its usual grounding instead
+    assert not tc.refers_back("Who is the chief of Quellmarsh?", SID, [])
+    assert tc.told_plain("Who is the chief of Quellmarsh?", SID, [])
 
 
 def test_strong_reference_needs_no_record(palace):
@@ -157,3 +162,55 @@ def test_keep_after_archive(monkeypatch):
     assert _keep_after_archive(20) == 12
     monkeypatch.setenv("SESSION_KEEP_AFTER_ARCHIVE", "40")
     assert _keep_after_archive(20) == 18
+
+
+# ── a plain question keeps its usual path; pointing back takes the record ──
+_STORY = [{"role": "user", "content": "Let's write a story. The engineer Talia Venn works at a lighthouse "
+                                      "on Graymoor Point, and her keycard PIN is 4417."},
+          {"role": "assistant", "content": "Talia Venn climbs the lighthouse stairs."},
+          {"role": "user", "content": "I'm going to Paris next week, the Eiffel Tower is on my list."},
+          {"role": "assistant", "content": "Lovely!"}]
+
+
+def test_a_world_question_that_shares_words_is_not_pointing_back(monkeypatch):
+    monkeypatch.setenv("THIS_CONVERSATION_RECALL", "1")
+    from gaia_core.cognition import this_conversation as tc
+    monkeypatch.setattr(tc, "_record", lambda sid: [])
+    q = "Where is the Eiffel Tower?"
+    assert not tc.refers_back(q, "fake_session_1", _STORY)
+    assert tc.told_plain(q, "fake_session_1", _STORY)       # the record joins, the world still answers
+
+
+def test_a_plain_question_on_a_made_up_detail_gets_the_record(monkeypatch):
+    monkeypatch.setenv("THIS_CONVERSATION_RECALL", "1")
+    from gaia_core.cognition import this_conversation as tc
+    monkeypatch.setattr(tc, "_record", lambda sid: [])
+    assert tc.told_plain("Where does Talia work?", "fake_session_1", _STORY)   # works ~ work
+
+
+def test_pointing_back_needs_something_told_here(monkeypatch):
+    monkeypatch.setenv("THIS_CONVERSATION_RECALL", "1")
+    from gaia_core.cognition import this_conversation as tc
+    monkeypatch.setattr(tc, "_record", lambda sid: [])
+    assert tc.refers_back("What was Talia's PIN again?", "fake_session_1", _STORY)
+    assert not tc.refers_back("What was the boiling point of tin again?", "fake_session_1", _STORY)
+    for q in ("Who wrote Moby Dick?", "What is 7 times 6?", "What's the weather in Seattle today?"):
+        assert not tc.refers_back(q, "fake_session_1", _STORY) and not tc.told_plain(q, "fake_session_1", _STORY)
+
+
+def test_record_joins_the_usual_grounding():
+    from gaia_core.cognition.knowledge_router import GroundingContext
+    from gaia_core.cognition.turn import retrieval
+    base = GroundingContext(results=["world"], sources_queried=["web"])
+
+    class _Rec:
+        results = ["record"]
+
+    import gaia_core.cognition.knowledge_router as kr
+    orig = kr.recall_conversation
+    kr.recall_conversation = lambda *a, **k: _Rec()
+    try:
+        out = retrieval._with_record(base, "fake_session_1", "Where does Talia work?", [], "Talia work")
+    finally:
+        kr.recall_conversation = orig
+    assert out.results == ["record", "world"] and out.sources_queried[0] == "conversation"

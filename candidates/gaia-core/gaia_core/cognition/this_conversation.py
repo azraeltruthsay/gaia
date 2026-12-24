@@ -117,14 +117,14 @@ def told_here(session_id: str, question: str, history=None) -> bool:
     """Whether they said something in this session (on record or still on
     screen) that shares the question's words: all of them for a one- or
     two-word topic, two otherwise."""
-    want = content_terms(topic(question))
+    want = _stems(content_terms(topic(question)))
     if not want:
         return False
     need = min(2, len(want))
     visible = [h for h in history or [] if isinstance(h, dict) and h.get("role") == "user"]
     asked = (question or "").strip().lower()
     statements = [t for t in _user_statements(_record(session_id) + visible) if t.strip().lower() != asked]
-    if any(len(want & content_terms(text)) >= need for text in statements):
+    if any(len(want & _stems(content_terms(text))) >= need for text in statements):
         return True
     # A name they made up here ("a village called Brindlewick") is theirs.
     try:
@@ -133,6 +133,28 @@ def told_here(session_id: str, question: str, history=None) -> bool:
         return mentions_own_name(question, names)
     except Exception:
         return False
+
+
+def _stems(terms) -> set:
+    """"works" and "work", "codes" and "code" are the same word here."""
+    out = set()
+    for t in terms or ():
+        t = re.sub(r"'s$", "", str(t).lower())
+        out.add(t[:-1] if len(t) > 3 and t.endswith("s") and not t.endswith("ss") else t)
+    return out
+
+
+# Words that point back at something said before, short of naming the chat
+# ("what was the code again?", "do you remember…", "what did I say…").
+_WEAK_RE = re.compile(
+    r"\b(?:again|remember|recall|remind|earlier|before|previously|mentioned|"
+    r"(?:i|we|you)\s+(?:said|say|told|tell|called|named|picked|chose|decided))\b"
+    r"|\bdid\s+(?:i|we|you)\s+(?:say|tell|call|name|pick|choose|decide|mention)\b",
+    re.I)
+
+
+def weak_reference(text: str) -> bool:
+    return bool(_WEAK_RE.search(text or ""))
 
 
 def strong_reference(text: str) -> bool:
@@ -155,8 +177,30 @@ def refers_back(text: str, session_id: str, history=None) -> bool:
             return False  # "look up …", "what's the weather now?": the world, not the record
     except Exception:
         pass
-    # Weak or none: only when they told it here. A plain question qualifies
-    # too: a follow-up on something only said in this session.
+    # Weak: only when they told it here. A plain question with no pointing
+    # back ("Where is the Eiffel Tower?" after they mentioned a trip there) is
+    # not about the chat: it keeps its usual path; told_plain() adds the record.
+    return weak_reference(stripped) and told_here(session_id, stripped, history)
+
+
+def told_plain(text: str, session_id: str, history=None) -> bool:
+    """A plain question on something they told here, with no pointing back:
+    "Where does Talia work?" in a story they made up. The record is added to
+    its usual grounding, not put in its place (the world may answer it too)."""
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > 300 or not _ASKED_RE.search(stripped):
+        return False
+    if strong_reference(stripped) or weak_reference(stripped):
+        return False   # refers_back() decides those
+    low = stripped.lower()
+    if "http://" in low or "https://" in low:
+        return False
+    try:
+        from gaia_core.cognition.nlu.intent_detection import asks_to_look_up, is_current_question
+        if asks_to_look_up(stripped) or is_current_question(stripped):
+            return False
+    except Exception:
+        pass
     return told_here(session_id, stripped, history)
 
 

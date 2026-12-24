@@ -1709,7 +1709,8 @@
   ],
   "described_not_read": [
    "BREAKGLASS_EMERGENCY",
-   "GAIA_SERVICE_KEY_FILE"
+   "GAIA_SERVICE_KEY_FILE",
+   "THIS_CONVERSATION_RECALL"
   ],
   "external": [
    "DOZZLE_AUTH_PROVIDER",
@@ -1864,7 +1865,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2909"
+     "candidates/gaia-doctor/doctor.py:2911"
     ],
     "resources": {
      "hardware": "about 20-25 GPU minutes a run, minds asked as loaded",
@@ -1983,7 +1984,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3383"
+     "candidates/gaia-doctor/doctor.py:3385"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2114,7 +2115,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3442"
+     "candidates/gaia-doctor/doctor.py:3444"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2170,7 +2171,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3993"
+     "candidates/gaia-doctor/doctor.py:3995"
     ],
     "resources": {
      "hardware": "one engine call per beat when on",
@@ -4527,7 +4528,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3334"
+     "candidates/gaia-doctor/doctor.py:3336"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -5413,7 +5414,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3027",
+     "candidates/gaia-doctor/doctor.py:3029",
      "gaia-monkey/gaia_monkey/serenity_run.py:62"
     ],
     "resources": {
@@ -5493,6 +5494,37 @@
     ],
     "type": "toggle"
    },
+   "SESSION_KEEP_AFTER_ARCHIVE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "str(default)"
+    ],
+    "does": "Messages kept on screen after a session reaches its 20-message limit and is archived (default 8 = the last 4 exchanges; clamped to 2..18).",
+    "drift": [],
+    "interacts_with": [
+     "THIS_CONVERSATION_RECALL",
+     "CFR_CONVERSATION_ENABLED"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/memory/session_manager.py:95"
+    ],
+    "resources": {
+     "hardware": "prompt length",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "memory"
+    ],
+    "type": "value"
+   },
    "SLEEP_ENABLED": {
     "candidate": {
      "gaia-core-candidate": "False"
@@ -5547,7 +5579,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4873"
+     "candidates/gaia-doctor/doctor.py:4875"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5746,7 +5778,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:5255",
+     "candidates/gaia-doctor/doctor.py:5257",
      "gaia-common/gaia_common/utils/flag_defaults.py:167"
     ],
     "resources": {

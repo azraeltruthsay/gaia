@@ -95,12 +95,13 @@ def _offline(verbose: bool) -> dict:
         skipped = tool_routing.skip_reason(tool_routing.Routed(packet=None), q, False, lambda _q: False,
                                            SESSION_ID, history)
         found = ""
-        if k.conv_recall and not k.recent_recall:
+        if (k.conv_recall or getattr(k, "told_here", False)) and not k.recent_recall:
             ctx = (recall_conversation(SESSION_ID, q, history, topic=k.topic, this_conversation=True)
-                   if k.this_conversation else recall_conversation(SESSION_ID, q, history))
+                   if (k.this_conversation or getattr(k, "told_here", False))
+                   else recall_conversation(SESSION_ID, q, history))
             found = " ".join(r.content for r in ctx.results)
         on_screen = any(fact in (h.get("content") or "") for h in history)
-        rows.append({"question": q, "fact": fact, "recall": bool(k.conv_recall), "topic": k.topic,
+        rows.append({"question": q, "fact": fact, "recall": bool(k.conv_recall or getattr(k, "told_here", False)), "topic": k.topic,
                      "selector_skipped": bool(skipped), "hit": fact in found, "on_screen": on_screen,
                      "ms": round((time.time() - t0) * 1000, 1)})
     return {"mode": "offline", "flag": tc.enabled(), "archives": archived, "on_screen_after_trim": len(history),

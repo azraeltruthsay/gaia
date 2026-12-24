@@ -63,6 +63,8 @@ class Kinds:
     recent_recall: bool = False
     # jqjb: points back at this conversation; its whole record is searched for `topic`.
     this_conversation: bool = False
+    # A plain question on something told here: the record joins its grounding
+    told_here: bool = False
     topic: str = ""
 
 
@@ -221,6 +223,24 @@ def kinds(user_input: str, history, lookup_recalled, session_id: str = "") -> Ki
     return k
 
 
+def _with_record(ctx, session_id: str, user_input: str, history, topic: str):
+    """The record's exchanges first, then whatever the usual path found."""
+    try:
+        from gaia_core.cognition.knowledge_router import recall_conversation
+        rec = recall_conversation(session_id, user_input, history, topic=topic, this_conversation=True)
+    except Exception:
+        logger.debug("record for a told-here question failed", exc_info=True)
+        return ctx
+    if rec is None or not getattr(rec, "results", None):
+        return ctx
+    if ctx is None or not hasattr(ctx, "results"):
+        return rec
+    ctx.results = list(rec.results) + list(ctx.results)
+    if "conversation" not in ctx.sources_queried:
+        ctx.sources_queried = ["conversation"] + list(ctx.sources_queried)
+    return ctx
+
+
 def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, session_id: str) -> None:
     """jqjb (THIS_CONVERSATION_RECALL): a question about something said earlier
     in this conversation searches this session's own record, whatever its intent.
@@ -234,6 +254,11 @@ def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, sess
         if k.recent_recall and not tc.topic(user_input):
             return
         if not tc.refers_back(user_input, session_id, history):
+            if not (k.conv_recall or k.followup or k.recent_recall) and tc.told_plain(user_input, session_id, history):
+                k.told_here = True
+                k.topic = tc.topic(user_input)
+                logger.info("KnowledgeRouter: asks about something told here; the record joins grounding for %r",
+                            k.topic)
             return
         k.conv_recall = k.this_conversation = True
         k.followup = k.recent_recall = False
@@ -497,6 +522,8 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
             ctx = ground_query(query=user_input, intent=plan.intent if plan else "other",
                                # gwrg: a third search of the same question added nothing
                                skip_web=(web_pre_executed or no_web))
+        if k.told_here and not k.conv_recall:
+            ctx = _with_record(ctx, session_id, user_input, history, k.topic)
         out.grounding_ctx = ctx
         outcome_ledger.record_lookup(
             session_id, packet.header.packet_id,
