@@ -55,8 +55,13 @@ class SourceTrustConfig:
         "nature.com",
         "science.org",
         "ncbi.nlm.nih.gov",
-        # Test endpoints (used by smoke tests and during development)
-        "httpbin.org",
+    ]
+
+    # Hosts an allowed site may redirect a fetch to (a shared Google file's
+    # export, a GitHub raw file), without being fetchable directly
+    _DEFAULT_REDIRECT_TARGETS = [
+        "googleusercontent.com",
+        "githubusercontent.com",
     ]
 
     _DEFAULT_BLOCKED = [
@@ -85,6 +90,9 @@ class SourceTrustConfig:
         self.content_type_sources: Dict[str, List[str]] = cfg.get(
             "content_type_sources", self._DEFAULT_CONTENT_TYPE_SOURCES
         )
+        self.redirect_targets: List[str] = cfg.get(
+            "redirect_target_domains", self._DEFAULT_REDIRECT_TARGETS
+        )
         # Build a flat allowlist (trusted + reliable) for fetch gating
         self._allowlist = set(self.trusted) | set(self.reliable)
 
@@ -109,6 +117,11 @@ class SourceTrustConfig:
     def is_blocked(self, domain: str) -> bool:
         base = self._base_domain(domain)
         return base in self.blocked or domain in self.blocked
+
+    def is_redirect_target(self, domain: str) -> bool:
+        """True if a fetch from an allowed site may be redirected here."""
+        base = self._base_domain(domain)
+        return self.is_allowed(domain) or base in self.redirect_targets or domain in self.redirect_targets
 
     def domains_for_content_type(self, content_type: str) -> List[str]:
         return self.content_type_sources.get(content_type, [])
@@ -215,11 +228,57 @@ def _approved_path() -> Path:
     return Path(os.environ.get("SHARED_DIR", "/shared")) / "web" / "trusted_added.json"
 
 
-def approved_domains() -> List[str]:
+def trusted_sites_mode() -> str:
+    """TRUSTED_SITES_MODE: enforce reads only the sites signed when they were
+    approved; log (default) still reads unsigned ones and logs each."""
+    mode = os.environ.get("TRUSTED_SITES_MODE", "log").strip().lower()
+    return mode if mode in ("log", "enforce") else "log"
+
+
+def _entry_sig(domain: str, approved_at: str, key: bytes) -> str:
+    import hashlib
+    import hmac
+    msg = json.dumps({"domain": domain, "approved_at": approved_at}, sort_keys=True).encode()
+    return hmac.new(key, b"trusted-site\0" + msg, hashlib.sha256).hexdigest()
+
+
+def _pin_key() -> Optional[bytes]:
+    """gaia-mcp's own signing key (the authority pin's), or None."""
     try:
-        return [d["domain"] for d in json.loads(_approved_path().read_text()).get("domains", [])]
-    except (OSError, ValueError, KeyError, TypeError):
+        from gaia_mcp.authority_pin import _key
+        return _key()
+    except Exception:
+        return None
+
+
+def approved_domains() -> List[str]:
+    """Sites approved through web_trust_domain. Each entry carries a signature
+    made with gaia-mcp's pin key when it was approved; an entry whose
+    signature is missing or wrong is not read in enforce mode."""
+    try:
+        entries = json.loads(_approved_path().read_text()).get("domains", [])
+    except (OSError, ValueError, AttributeError):
         return []
+    key = _pin_key()
+    enforce = trusted_sites_mode() == "enforce"
+    out: List[str] = []
+    import hmac
+    for e in entries if isinstance(entries, list) else []:
+        try:
+            domain = str(e["domain"])
+        except (KeyError, TypeError):
+            continue
+        sig = e.get("sig") if isinstance(e, dict) else None
+        good = bool(key and isinstance(sig, str)
+                    and hmac.compare_digest(sig, _entry_sig(domain, str(e.get("approved_at", "")), key)))
+        if not good:
+            if enforce:
+                logger.warning("web: trusted site %s ignored: its approval isn't signed", domain)
+                continue
+            logger.warning("harden-log: TRUSTED_SITES_MODE would ignore %s (approval not signed); "
+                           "caller=web_tools route=trusted_added.json", domain)
+        out.append(domain)
+    return out
 
 
 def trust_domain_problem(params: dict) -> Optional[str]:
@@ -253,8 +312,15 @@ def web_trust_domain(params: dict) -> dict:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         data = {"domains": []}
-    data["domains"].append({"domain": domain, "reason": (params.get("reason") or "").strip() or "asked for in conversation",
-                            "approved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    approved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entry = {"domain": domain, "reason": (params.get("reason") or "").strip() or "asked for in conversation",
+             "approved_at": approved_at}
+    key = _pin_key()
+    if key:
+        entry["sig"] = _entry_sig(domain, approved_at, key)
+    else:
+        logger.error("web: %s approved but not signed: gaia_mcp_pin_key isn't mounted", domain)
+    data["domains"].append(entry)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1))
     os.replace(tmp, path)
@@ -711,6 +777,36 @@ def _long_document(url: str, title: str, text: str, find: str) -> str:
 _FETCH_TIMEOUT = 15  # seconds
 
 
+class _FetchRefused(Exception):
+    """A hop of a fetch went somewhere it may not."""
+
+
+def _guarded_get(url: str, trust, **kwargs):
+    """requests.get that follows redirects itself: every hop must be a public
+    address, not a blocked site, and (after the first) an allowed site or a
+    redirect target of one."""
+    import requests
+    from urllib.parse import urljoin
+    from gaia_mcp import egress_guard
+
+    for hop in range(egress_guard.MAX_REDIRECTS + 1):
+        try:
+            host = egress_guard.check_url(url)
+        except ValueError as e:
+            raise _FetchRefused(str(e))
+        if trust.is_blocked(host):
+            raise _FetchRefused(f"redirected to a blocked site ({host})")
+        if hop and not trust.is_redirect_target(host):
+            raise _FetchRefused(f"redirected to a site not in the allowlist ({host})")
+        resp = requests.get(url, allow_redirects=False, **kwargs)
+        location = (getattr(resp, "headers", None) or {}).get("Location") \
+            if getattr(resp, "is_redirect", False) else None
+        if not location:
+            return resp
+        url = urljoin(getattr(resp, "url", "") or url, location)
+    raise _FetchRefused(f"more than {egress_guard.MAX_REDIRECTS} redirects")
+
+
 _GDOC_RE = re.compile(r"^https?://docs\.google\.com/(document|spreadsheets|presentation)/d/([A-Za-z0-9_-]{10,})")
 _GDRIVE_RE = re.compile(r"^https?://drive\.google\.com/(?:file/d/([A-Za-z0-9_-]{10,})|(?:open|uc)\?(?:.*&)?id=([A-Za-z0-9_-]{10,}))")
 
@@ -724,9 +820,8 @@ def _drive_folder(fid: str, url: str, domain: str, trust) -> dict:
     (a subfolder lists in turn; a file downloads). Read through Drive's
     static folder view (2026-11-20: Andy's reference folder)."""
     import html as _html
-    import requests
     try:
-        r = requests.get(f"https://drive.google.com/embeddedfolderview?id={fid}", timeout=_FETCH_TIMEOUT,
+        r = _guarded_get(f"https://drive.google.com/embeddedfolderview?id={fid}", trust, timeout=_FETCH_TIMEOUT,
                          headers={"User-Agent": "GAIA-Research/1.0 (educational AI assistant)"})
         r.raise_for_status()
     except Exception as e:
@@ -784,7 +879,9 @@ def web_fetch(params: dict) -> dict:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"Unsupported URL scheme: {parsed.scheme}")
-    domain = parsed.netloc.lower()
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError("Credentials in the URL are not supported")
+    domain = (parsed.hostname or "").lower().rstrip(".")
     if not domain:
         raise ValueError("Could not parse domain from URL")
 
@@ -825,13 +922,14 @@ def web_fetch(params: dict) -> dict:
 
     # Fetch the page
     try:
-        import requests
-        resp = requests.get(
-            url,
+        resp = _guarded_get(
+            url, trust,
             timeout=_FETCH_TIMEOUT,
             headers={"User-Agent": "GAIA-Research/1.0 (educational AI assistant)"},
         )
         resp.raise_for_status()
+    except _FetchRefused as e:
+        return {"ok": False, "error": f"Didn't fetch that URL: {e}", "domain": domain}
     except Exception as e:
         return {"ok": False, "error": f"Failed to fetch URL: {e}", "domain": domain}
 

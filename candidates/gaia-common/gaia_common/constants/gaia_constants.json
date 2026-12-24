@@ -520,8 +520,7 @@
       "apnews.com",
       "nature.com",
       "science.org",
-      "ncbi.nlm.nih.gov",
-      "httpbin.org"
+      "ncbi.nlm.nih.gov"
     ],
     "blocked_domains": [
       "reddit.com",

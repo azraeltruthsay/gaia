@@ -19,7 +19,7 @@ Tool actions:
 
 Security:
   - All actions go through MCP approval workflow
-  - URL allowlist/blocklist enforced
+  - Public addresses only; the web blocklist applies; every redirect re-checked
   - No access to local file:// URLs
   - JavaScript evaluation sandboxed to page context
   - Browser runs headless in container (no display access)
@@ -31,31 +31,44 @@ from typing import Dict, List
 
 logger = logging.getLogger("GAIA.BrowserTools")
 
-# URL security
-_BLOCKED_SCHEMES = {"file", "ftp", "data", "javascript"}
-_BLOCKED_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254"}  # metadata service
+# URL security: public sites only (egress_guard), and never a blocked site
 _ALLOWED_SCHEMES = {"http", "https"}
 
 
 def _validate_url(url: str) -> str:
-    """Validate and sanitize a URL. Raises ValueError if unsafe."""
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
+    """Validate a URL before it is opened. Raises ValueError if unsafe.
 
-    if parsed.scheme not in _ALLOWED_SCHEMES:
-        raise ValueError(f"Blocked URL scheme: {parsed.scheme}")
-
-    if parsed.hostname and parsed.hostname in _BLOCKED_HOSTS:
-        raise ValueError(f"Blocked host: {parsed.hostname}")
-
-    # Block internal Docker network
-    if parsed.hostname and (
-        parsed.hostname.startswith("gaia-") or
-        parsed.hostname.endswith(".internal")
-    ):
-        raise ValueError(f"Blocked internal host: {parsed.hostname}")
-
+    The host must resolve to public addresses only (no loopback, private,
+    link-local, metadata or Docker-network addresses, no internal names),
+    and must not be on the web tools' blocked list."""
+    from gaia_mcp import egress_guard
+    host = egress_guard.check_url(url)
+    try:
+        from gaia_mcp.web_tools import _get_config
+        trust, _, _ = _get_config()
+        blocked = trust.is_blocked(host)
+    except Exception:
+        logger.warning("browser: blocked-site list unavailable; refusing %s", host, exc_info=True)
+        raise ValueError("Blocked host: the site list couldn't be read")
+    if blocked:
+        raise ValueError(f"Blocked host: {host} is on the blocked list")
     return url
+
+
+def _get_checked(url: str, **kwargs):
+    """httpx GET that follows redirects itself, checking every hop."""
+    import httpx
+    from urllib.parse import urljoin
+    from gaia_mcp.egress_guard import MAX_REDIRECTS
+
+    for _ in range(MAX_REDIRECTS + 1):
+        _validate_url(url)
+        resp = httpx.get(url, follow_redirects=False, **kwargs)
+        location = resp.headers.get("location") if resp.is_redirect else None
+        if not location:
+            return resp
+        url = urljoin(str(resp.url), location)
+    raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects")
 
 
 # ── Tier 1: HTTP Fetch + Parse (always available) ─────────────────────
@@ -74,13 +87,13 @@ def _http_browse(url: str, extract: str = "text") -> Dict:
     import httpx
     from bs4 import BeautifulSoup
 
-    url = _validate_url(url)
-
     try:
-        resp = httpx.get(url, timeout=15, follow_redirects=True, headers={
+        resp = _get_checked(url, timeout=15, headers={
             "User-Agent": "GAIA/1.0 (Sovereign AI Research Assistant)",
         })
         resp.raise_for_status()
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     except httpx.HTTPError as e:
         return {"ok": False, "error": f"HTTP error: {e}"}
 
@@ -237,12 +250,29 @@ def _get_browser():
             "--disable-extensions",
         ],
     )
-    _browser_context = browser.new_context(
+    ctx = browser.new_context(
         user_agent="GAIA/1.0 (Sovereign AI Research Assistant)",
         viewport={"width": 1280, "height": 720},
     )
+    # Every request the page makes (redirects, frames, scripts) is checked
+    ctx.route("**/*", _route_guard)
+    _browser_context = ctx
     logger.info("Playwright browser context created (headless Chromium)")
     return _browser_context
+
+
+def _route_guard(route, request=None) -> None:
+    """Playwright route handler: only requests to allowed hosts go out."""
+    req_url = (request or route.request).url
+    try:
+        if req_url.startswith(("http://", "https://")):
+            _validate_url(req_url)
+        elif not req_url.startswith(("about:", "data:", "blob:")):
+            raise ValueError("scheme")
+    except ValueError:
+        route.abort("blockedbyclient")
+        return
+    route.continue_()
 
 
 def _playwright_browse(url: str, extract: str = "text") -> Dict:

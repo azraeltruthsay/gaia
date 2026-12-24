@@ -516,14 +516,10 @@ TEST_CASES = [
     TestCase(
         num=18,
         category="Web fetch (tool)",
-        prompt="Fetch the page at https://httpbin.org/html and tell me what literary work it contains.",
-        # httpbin's /html serves Moby Dick Chapter 101 ("The Decanter"). The
-        # passage talks about Perth the blacksmith and Captain Ahab but never
-        # actually uses the words "Moby Dick" or "Melville" — Core has to
-        # reverse-identify the work from the prose, which it can't reliably
-        # do at E4B size. Accept either: (a) correct identification of the
-        # work/author, or (b) engagement with the actual content (Ahab,
-        # Perth, blacksmith — proof the model read the fetched page).
+        prompt="Fetch the page at https://www.gutenberg.org/ebooks/2701 and tell me what literary work it is.",
+        # Project Gutenberg's page for ebook 2701 (Moby Dick). The URL names
+        # only a number, so a correct answer means the page was read. Accept
+        # the work/author or words from the page itself.
         validators=[
             v_non_empty,
             v_contains_any(
