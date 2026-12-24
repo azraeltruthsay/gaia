@@ -226,6 +226,31 @@ def told_plain(text: str, session_id: str, history=None) -> bool:
     return told_here(session_id, stripped, history)
 
 
+def said_earlier(session_id: str, text: str, history=None, limit: int = 800) -> str:
+    """What they told her earlier in this conversation that shares a word with
+    `text` (newest first), from the record or, without one, the turns on
+    screen. Questions are left out: they don't hold an answer. yj81.1: the
+    second mind saw only the last six messages, and doubted a key they'd
+    given her sixteen messages back."""
+    want = content_terms(text or "")
+    if not want:
+        return ""
+    from gaia_common.utils.conversation_memory import recorded
+    visible = [h for h in history or [] if isinstance(h, dict) and h.get("role") == "user"]
+    records = _record(session_id) if recorded(session_id) else []
+    out, seen, size = [], set(), 0
+    for said in reversed(_user_statements(records + visible)):
+        key = said.strip().lower()
+        if key in seen or not (want & content_terms(said)):
+            continue
+        seen.add(key)
+        if size + len(said) > limit:
+            break
+        out.append(said)
+        size += len(said)
+    return "\n".join(out)
+
+
 def _visible_exchanges(history) -> List[Dict[str, Any]]:
     """The exchanges still in the session's history, oldest first, shaped like
     the record's: each user message with the reply that followed it."""
