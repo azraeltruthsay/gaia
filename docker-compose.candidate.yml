@@ -149,6 +149,10 @@ services:
     ports:
       - "127.0.0.1:6416:6415"
 
+    networks:
+      - default
+      - gaia-egress   # Groq fallback, as production
+
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6415/health"]
       interval: 30s
@@ -202,8 +206,8 @@ services:
         limits:
           memory: 2G
 
-    ports:
-      - "127.0.0.1:6417:6414"
+    # 127.0.0.1:6417 is published by port-edge (docker-compose.yml): this
+    # candidate has no route out, so it can't publish its own.
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6414/health"]
@@ -265,6 +269,10 @@ services:
     ports:
       - "127.0.0.1:8767:8765"
 
+    networks:
+      - default
+      - gaia-egress   # web tools and Kanka, as production
+
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8765/health"]
       interval: 15s
@@ -318,8 +326,8 @@ services:
       # LMCache's disk tier can never be re-hit (see lmcache_config.yaml note).
       - PYTHONHASHSEED=0
 
-    ports:
-      - "127.0.0.1:7778:7777"
+    # 127.0.0.1:7778 is published by port-edge (docker-compose.yml): this
+    # candidate has no route out, so it can't publish its own.
 
     # LMCache KV persistence (GAIA_Project-foh, verified working 2026-07-03):
     # the old "blocked by HMA" note was written for a PRIOR Prime model with a
@@ -434,8 +442,8 @@ services:
       - GAIA_LOG_DIR=/logs
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
-    ports:
-      - "127.0.0.1:8768:8766"
+    # 127.0.0.1:8768 is published by port-edge (docker-compose.yml): this
+    # candidate has no route out, so it can't publish its own.
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8766/health"]
@@ -487,11 +495,11 @@ services:
       - COGNITIVE_MONITOR_INTERVAL=${COGNITIVE_MONITOR_INTERVAL:-300}
       # Disable restarts and sovereign promotion — candidate observes only
       - DOCTOR_DRY_RUN=1
+      # Read-only Docker API (list, inspect, logs): docker-proxy-ro
+      - DOCKER_HOST=tcp://docker-proxy-ro:2375
 
     volumes:
-      # Docker socket (read-only — candidate should NOT restart containers)
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      # Docker CLI + compose plugin
+      # Docker CLI + compose plugin (the API comes through DOCKER_HOST)
       - /usr/bin/docker:/usr/bin/docker:ro
       - /usr/lib/docker/cli-plugins/docker-compose:/usr/lib/docker/cli-plugins/docker-compose:ro
       # Project root for code monitoring (read-only)
@@ -499,11 +507,11 @@ services:
       # Candidate shared state (separate from production)
       - gaia-candidate-shared:/candidate-shared:rw
 
-    group_add:
-      - "${DOCKER_GID:-962}"
-
-    ports:
-      - "127.0.0.1:6421:6419"
+    # 127.0.0.1:6421 is published by port-edge (docker-compose.yml): this
+    # candidate has no route out, so it can't publish its own.
+    networks:
+      - default
+      - gaia-dockerapi-ro
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6419/health"]
@@ -542,7 +550,16 @@ secrets:
   kanka_api_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/kanka_api_key
 
+# Networks are created by docker-compose.yml (bring the main stack up first).
+# gaia-network is internal (no route out); gaia-egress is for the candidates
+# that call out; gaia-dockerapi-ro reaches the read-only Docker API proxy.
 networks:
   default:
     name: gaia-network
+    external: true
+  gaia-egress:
+    name: gaia-egress
+    external: true
+  gaia-dockerapi-ro:
+    name: gaia-dockerapi-ro
     external: true

@@ -1,5 +1,6 @@
 # Kibana configuration for GAIA
-# Connects to local Elasticsearch, no external auth
+# Connects to Elasticsearch as kibana_system; ELASTICSEARCH_USERNAME and
+# ELASTICSEARCH_PASSWORD come from docker-compose.yml (password from a secret)
 
 server.host: "0.0.0.0"
 server.name: "gaia-kibana"

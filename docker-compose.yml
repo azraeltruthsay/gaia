@@ -46,8 +46,7 @@ services:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - host_bridge_token  # 8xr4.28: the Windows helper's key for /host/* (knowledge/blueprints/HOST_BRIDGE.md)
     volumes:
-      # Docker socket for container management
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Docker API through docker-proxy-ops (DOCKER_HOST below), not the socket
       # Source code (development mode — live reload)
       - ./gaia-orchestrator:/app:rw
       # Shared state for persistence
@@ -79,11 +78,9 @@ services:
       # Deploy state (last-known-good commit): this service only
       - ../gaia-instance/orchestrator-state:/deploy_state:rw
 
-    # Grant access to the host Docker socket (GID 962 = docker group on host)
-    group_add:
-      - "962"
-
     environment:
+      # Docker SDK and CLI (compose, run, restart) go through the proxy
+      - DOCKER_HOST=tcp://docker-proxy-ops:2375
       - VLLM_GPU_MEMORY_UTILIZATION=0.3
       - ORCHESTRATOR_HOST=0.0.0.0
       - ORCHESTRATOR_PORT=6410
@@ -114,11 +111,11 @@ services:
       # Logging
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
 
-    ports:
-      - "127.0.0.1:6410:6410"
-
+    # Host port 127.0.0.1:6410 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
     networks:
       - gaia-net
+      - gaia-dockerapi-ops
 
     # GPU runtime for NVML monitoring (pynvml) — no VRAM reservation
     deploy:
@@ -201,8 +198,8 @@ services:
       # while Prime audited; 609 ms at 8). Re-measure after a model swap.
       - GGUF_THREADS=8
 
-    ports:
-      - "127.0.0.1:7777:7777"
+    # Host port 127.0.0.1:7777 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:7777/health"]
@@ -470,6 +467,7 @@ services:
 
     networks:
       - gaia-net
+      - gaia-egress   # Groq fallback, weather (open-meteo), course fetches
 
     depends_on:
       gaia-mcp:
@@ -501,8 +499,6 @@ services:
     hostname: gaia-web
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
-    group_add:
-      - "${DOCKER_GID:-962}"
 
     env_file:
       - .env.discord
@@ -529,8 +525,8 @@ services:
       - ./knowledge/consent:/knowledge/consent:ro
       # Static assets (if needed)
       - ./gaia-web/static:/app/static:ro
-      # Docker socket for terminal access
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Terminal (TERMINAL_ENABLED=1) reaches Docker through docker-proxy-web,
+      # which runs only with --profile terminal; no socket mount here.
       # Logs (consolidated service logs)
       - ../gaia-instance/logs:/logs:rw
       # Shared state
@@ -593,6 +589,8 @@ services:
 
     networks:
       - gaia-net
+      - gaia-egress          # Discord gateway and media links
+      - gaia-dockerapi-web   # terminal only (docker-proxy-web, profile terminal)
 
     depends_on:
       gaia-core:
@@ -703,9 +701,10 @@ services:
       # Logging
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
 
-    ports:
-      - "127.0.0.1:8766:8766"
-
+    # Host port 127.0.0.1:8766 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
+    # No route out: models and datasets are local (/models). To let a run
+    # download (HF hub, datasets), add gaia-egress here and recreate.
     networks:
       - gaia-net
 
@@ -812,6 +811,7 @@ services:
 
     networks:
       - gaia-net
+      - gaia-egress   # web tools, Kanka, NotebookLM
 
     # Security hardening
     security_opt:
@@ -885,8 +885,8 @@ services:
       - NANO_ENDPOINT=${NANO_ENDPOINT:-http://gaia-core:8092}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
 
-    ports:
-      - "127.0.0.1:8080:8080"
+    # Host port 127.0.0.1:8080 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
@@ -952,22 +952,36 @@ services:
   # dozzle: The X-Ray - Real-time Docker log viewer
   # ═══════════════════════════════════════════════════════════════════════════
   dozzle:
-    image: amir20/dozzle:latest
+    image: amir20/dozzle:v10.0.4
     container_name: dozzle
     hostname: dozzle
     restart: unless-stopped
 
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Reads containers and logs through the read-only proxy; no socket mount.
+    # Sign-in: users from the dozzle_users secret (bcrypt hashes; generate
+    # with `docker run --rm amir20/dozzle:v10.0.4 generate <name> --password ...`).
+    secrets:
+      - source: dozzle_users
+        target: /data/users.yml
 
     environment:
       - DOZZLE_NO_ANALYTICS=true
+      - DOCKER_HOST=tcp://docker-proxy-ro:2375
+      - DOZZLE_AUTH_PROVIDER=simple
+      - DOZZLE_AUTH_TTL=12h
 
-    ports:
-      - "127.0.0.1:9999:8080"
-
+    # 127.0.0.1:9999 is published by port-edge.
     networks:
-      - gaia-net
+      - gaia-logs
+      - gaia-dockerapi-ro
+
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
 
   # ═══════════════════════════════════════════════════════════════════════════
   # gaia-doctor: The Immune System - Persistent HA watchdog
@@ -983,6 +997,7 @@ services:
 
     secrets:
       - gaia_service_key   # signs the doctor's calls and checks its POST routes
+      - elasticsearch_password   # log queries and the log window (closes old indexes)
 
     environment:
       - POLL_INTERVAL=15
@@ -1009,16 +1024,19 @@ services:
       - MONKEY_ENDPOINT=${MONKEY_ENDPOINT:-http://gaia-monkey:6420}
       - CORE_ENDPOINT=${CORE_ENDPOINT:-http://gaia-core:6415}
       - ES_ENDPOINT=${ES_ENDPOINT:-http://elasticsearch:9200}
+      # Elasticsearch sign-in: user elastic, password from the secret below
+      - ES_PASSWORD_FILE=/run/secrets/elasticsearch_password
       - SHARED_DIR=/shared
       - COGNITIVE_MONITOR_INTERVAL=${COGNITIVE_MONITOR_INTERVAL:-300}
+      # Docker CLI (exec, logs, restart, compose recreates) through the proxy
+      - DOCKER_HOST=tcp://docker-proxy-ops:2375
 
     volumes:
       # oeki: .env.discord etc. are links into ../gaia-instance/secrets; the
-      # compose recreates the doctor runs must read them too. (It already holds
-      # the docker socket, so this grants nothing it couldn't reach.)
+      # compose recreates the doctor runs must read them too. (Its Docker
+      # access can create containers, so this grants nothing it couldn't reach.)
       - ../gaia-instance/secrets:/gaia/gaia-instance/secrets:ro
-      # Docker socket (read-write — doctor needs to restart containers)
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Docker API through docker-proxy-ops (DOCKER_HOST above), not the socket
       # Docker CLI + compose plugin (bind-mounted from host, avoids installing full docker.io)
       - /usr/bin/docker:/usr/bin/docker:ro
       - /usr/lib/docker/cli-plugins/docker-compose:/usr/lib/docker/cli-plugins/docker-compose:ro
@@ -1034,14 +1052,12 @@ services:
       - ./docker-compose.candidate.yml:/compose/docker-compose.candidate.yml:ro
       - ./docker-compose.ha.yml:/compose/docker-compose.ha.yml:ro
 
-    group_add:
-      - "${DOCKER_GID:-962}"
-
-    ports:
-      - "127.0.0.1:6419:6419"
-
+    # Host port 127.0.0.1:6419 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
     networks:
       - gaia-net
+      - gaia-logs            # Elasticsearch
+      - gaia-dockerapi-ops
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6419/health"]
@@ -1066,7 +1082,7 @@ services:
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Docker CLI only; the API comes through docker-proxy-chaos (DOCKER_HOST)
       - /usr/bin/docker:/usr/bin/docker:ro
       - /usr/lib/docker/cli-plugins/docker-compose:/usr/lib/docker/cli-plugins/docker-compose:ro
       - gaia-shared:/shared:rw
@@ -1075,12 +1091,9 @@ services:
       # Azrael's exchanges; read-only, conversations only.
       - ../gaia-instance/knowledge/mempalace/conversations:/conversations:ro
 
-    # a57i: the socket is root:docker 660 and the image runs as uid 1000;
-    # without the group every drill failed with "permission denied".
-    group_add:
-      - "${DOCKER_GID:-962}"
-
     environment:
+      # Drills: stop/start/restart/exec on the drill targets only (the proxy's list)
+      - DOCKER_HOST=tcp://docker-proxy-chaos:2375
       - CORE_ENDPOINT=http://gaia-core:6415
       - DOCTOR_ENDPOINT=http://gaia-doctor:6419
       - SHARED_DIR=/shared
@@ -1090,11 +1103,11 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - PROMPTFOO_HOME=/tmp/.promptfoo
 
-    ports:
-      - "127.0.0.1:6420:6420"
-
+    # Host port 127.0.0.1:6420 is published by port-edge (this service has no
+    # route out, and a container only on internal networks can't publish).
     networks:
       - gaia-net
+      - gaia-dockerapi-chaos
 
     depends_on:
       - gaia-core
@@ -1125,11 +1138,18 @@ services:
       - LT_HOST=0.0.0.0
       - LT_PORT=5000
 
+    # Language models persist here; on first start (empty volume) LibreTranslate
+    # downloads LT_LOAD_ONLY's models, which is why it has gaia-egress. Once the
+    # volume is filled, gaia-egress can be dropped.
+    volumes:
+      - gaia-translate-models:/home/libretranslate/.local
+
     ports:
       - "127.0.0.1:5100:5000"
 
     networks:
       - gaia-net
+      - gaia-egress
 
     deploy:
       resources:
@@ -1159,15 +1179,18 @@ services:
       - gaia-elastic-data:/usr/share/elasticsearch/data
       - ./elk/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
 
+    secrets:
+      - elasticsearch_password
+
     environment:
       - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
-      - ELASTIC_PASSWORD=
+      # The elastic user's bootstrap password (read once, while no .security
+      # index exists; after that the index holds it)
+      - ELASTIC_PASSWORD_FILE=/run/secrets/elasticsearch_password
 
-    ports:
-      - "127.0.0.1:9200:9200"
-
+    # 127.0.0.1:9200 is published by port-edge.
     networks:
-      - gaia-net
+      - gaia-logs
 
     deploy:
       resources:
@@ -1177,11 +1200,33 @@ services:
           memory: 1G
 
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s"]
+      test: ["CMD-SHELL", "printf 'user = \"elastic:%s\"\\n' \"$$(cat /run/secrets/elasticsearch_password)\" | curl -fsS -o /dev/null -K - 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s'"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 60s
+
+  # One-shot: sets kibana_system's password (scripts/elk_setup.sh), then exits.
+  elk-setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: elk-setup
+    restart: "no"
+    entrypoint: ["/bin/bash", "/elk_setup.sh"]
+    volumes:
+      - ./scripts/elk_setup.sh:/elk_setup.sh:ro
+    secrets:
+      - elasticsearch_password
+      - kibana_system_password
+    networks:
+      - gaia-logs
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   logstash:
     image: docker.elastic.co/logstash/logstash:8.17.0
@@ -1192,15 +1237,20 @@ services:
     volumes:
       - ./elk/logstash/pipeline/:/usr/share/logstash/pipeline/:ro
 
+    secrets:
+      - elasticsearch_password
+
     environment:
       - "LS_JAVA_OPTS=-Xms512m -Xmx512m"
       - XPACK_MONITORING_ENABLED=false
+      - ES_USER=elastic
 
-    ports:
-      - "127.0.0.1:5044:5044"
+    # The pipeline reads ES_PASSWORD (gaia.conf); it comes from the secret here
+    entrypoint: ["/bin/bash", "-c", "export ES_PASSWORD=\"$$(cat /run/secrets/elasticsearch_password)\"; exec /usr/local/bin/docker-entrypoint"]
 
+    # 127.0.0.1:5044 is published by port-edge.
     networks:
-      - gaia-net
+      - gaia-logs
 
     depends_on:
       elasticsearch:
@@ -1227,23 +1277,30 @@ services:
     volumes:
       - ./elk/kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
 
-    ports:
-      - "127.0.0.1:5601:5601"
+    secrets:
+      - kibana_system_password
 
+    environment:
+      - ELASTICSEARCH_USERNAME=kibana_system
+
+    entrypoint: ["/bin/bash", "-c", "export ELASTICSEARCH_PASSWORD=\"$$(cat /run/secrets/kibana_system_password)\"; exec /bin/tini -- /usr/local/bin/kibana-docker"]
+
+    # 127.0.0.1:5601 is published by port-edge.
     networks:
-      - gaia-net
+      - gaia-logs
 
     depends_on:
-      elasticsearch:
-        condition: service_healthy
+      elk-setup:
+        condition: service_completed_successfully
 
     deploy:
       resources:
         limits:
           memory: 1G
 
+    # 200 signed in or 401 signed out: either way Kibana is serving
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5601/api/status"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:5601/api/status | grep -qE '^(200|401)$$'"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -1260,11 +1317,15 @@ services:
     volumes:
       - ./elk/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
       - /mnt/dockerdata/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - gaia-filebeat-data:/usr/share/filebeat/data
 
+    environment:
+      # Container metadata through the read-only proxy (filebeat.yml)
+      - DOCKER_HOST=tcp://docker-proxy-ro:2375
+
     networks:
-      - gaia-net
+      - gaia-logs
+      - gaia-dockerapi-ro
 
     depends_on:
       logstash:
@@ -1275,17 +1336,281 @@ services:
         limits:
           memory: 256M
 
+  # ═══════════════════════════════════════════════════════════════════════════
+  # Docker API proxies: the only containers that mount the docker socket.
+  # Each serves one set of API paths (wollomatic/socket-proxy allowlists,
+  # anchored regexes) to the named clients only, on its own internal network.
+  # A refused call returns 403 and is logged ("blocked request").
+  # ═══════════════════════════════════════════════════════════════════════════
+  # gaia-orchestrator and gaia-doctor: compose up/down/recreate, docker run
+  # (candidate tests), stop/start/restart, exec, logs, inspect. No build,
+  # swarm, secrets, plugins, system or image push/delete.
+  docker-proxy-ops:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: docker-proxy-ops
+    hostname: docker-proxy-ops
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_GID:-962}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=gaia-orchestrator,gaia-doctor
+      - -allowhealthcheck
+      - -loglevel=INFO
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|info|events|containers/json|containers/[^/]+/(json|logs|top|stats)|images/json|images/.+/json|networks|networks/[^/]+|volumes|volumes/[^/]+|exec/[0-9a-f]+/json)'
+      - '-allowHEAD=(/v1\.[0-9]+)?/_ping'
+      - '-allowPOST=(/v1\.[0-9]+)?/(containers/create|containers/[^/]+/(start|stop|restart|kill|wait|attach|exec|resize|rename)|exec/[0-9a-f]+/(start|resize)|networks/create|networks/[^/]+/(connect|disconnect)|volumes/create|images/create)'
+      - '-allowDELETE=(/v1\.[0-9]+)?/(containers/[^/]+|networks/[^/]+)'
+    networks:
+      - gaia-dockerapi-ops
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # dozzle, filebeat, gaia-doctor-candidate: list, inspect, logs, stats, events.
+  docker-proxy-ro:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: docker-proxy-ro
+    hostname: docker-proxy-ro
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_GID:-962}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=dozzle,filebeat,gaia-doctor-candidate
+      - -allowhealthcheck
+      - -loglevel=INFO
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|info|events|containers/json|containers/[^/]+/(json|logs|stats))'
+      - '-allowHEAD=(/v1\.[0-9]+)?/_ping'
+    networks:
+      - gaia-dockerapi-ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # gaia-monkey's drills: stop, start, restart and exec on its drill targets.
+  docker-proxy-chaos:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: docker-proxy-chaos
+    hostname: docker-proxy-chaos
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_GID:-962}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=gaia-monkey
+      - -allowhealthcheck
+      - -loglevel=INFO
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|containers/gaia-(core|web|mcp|prime|audio|study)(-candidate)?/json|exec/[0-9a-f]+/json)'
+      - '-allowHEAD=(/v1\.[0-9]+)?/_ping'
+      - '-allowPOST=(/v1\.[0-9]+)?/(containers/gaia-(core|web|mcp|prime|audio|study)(-candidate)?/(stop|start|restart|exec)|exec/[0-9a-f]+/(start|resize))'
+    networks:
+      - gaia-dockerapi-chaos
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # gaia-web's terminal (TERMINAL_ENABLED=1): list, inspect, and exec in the
+  # named containers. Not started by default: `docker compose --profile
+  # terminal up -d docker-proxy-web` together with TERMINAL_ENABLED=1.
+  docker-proxy-web:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: docker-proxy-web
+    hostname: docker-proxy-web
+    restart: unless-stopped
+    profiles: ["terminal"]
+    group_add:
+      - "${DOCKER_GID:-962}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=gaia-web
+      - -allowhealthcheck
+      - -loglevel=INFO
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|containers/json|containers/[^/]+/json|images/[^/]+/json|exec/[0-9a-f]+/json)'
+      - '-allowHEAD=(/v1\.[0-9]+)?/_ping'
+      - '-allowPOST=(/v1\.[0-9]+)?/(containers/gaia-(core|web|study|audio|prime|wiki|translate)(-candidate)?/exec|exec/[0-9a-f]+/(start|resize))'
+    networks:
+      - gaia-dockerapi-web
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # port-edge: publishes the 127.0.0.1 ports of services that have no route
+  # out. A container whose networks are all internal can't publish ports, and
+  # any non-internal bridge here routes to the internet (masquerade off still
+  # did, under WSL), so those services stay internal-only and this forwards
+  # (scripts/edge_forward.sh). Listeners bind only to its gaia-edge address.
+  # Services with gaia-egress (core, web, mcp, translate) publish their own.
+  # ═══════════════════════════════════════════════════════════════════════════
+  port-edge:
+    image: alpine/socat:1.8.0.3
+    container_name: port-edge
+    hostname: port-edge
+    restart: unless-stopped
+    user: "65534:65534"
+    entrypoint: ["/bin/sh", "/edge/forward.sh"]
+    volumes:
+      - ./scripts/edge_forward.sh:/edge/forward.sh:ro
+      - ./scripts/edge_healthcheck.sh:/edge/healthcheck.sh:ro
+    environment:
+      - EDGE_IP=172.29.1.10
+      # listen_port:host:port. Candidate ports refuse the connection while
+      # that candidate is down.
+      - >-
+        FORWARDS=6410:gaia-orchestrator:6410
+        7777:gaia-prime:7777
+        8766:gaia-study:8766
+        8080:gaia-audio:8080
+        6419:gaia-doctor:6419
+        6420:gaia-monkey:6420
+        9999:dozzle:8080
+        9200:elasticsearch:9200
+        5044:logstash:5044
+        5601:kibana:5601
+        6417:gaia-web-candidate:6414
+        7778:gaia-prime-candidate:7777
+        8768:gaia-study-candidate:8766
+        6421:gaia-doctor-candidate:6419
+    ports:
+      - "127.0.0.1:6410:6410"
+      - "127.0.0.1:7777:7777"
+      - "127.0.0.1:8766:8766"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:6419:6419"
+      - "127.0.0.1:6420:6420"
+      - "127.0.0.1:9999:9999"
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:5044:5044"
+      - "127.0.0.1:5601:5601"
+      - "127.0.0.1:6417:6417"
+      - "127.0.0.1:7778:7778"
+      - "127.0.0.1:8768:8768"
+      - "127.0.0.1:6421:6421"
+    networks:
+      gaia-edge:
+        ipv4_address: 172.29.1.10
+        gw_priority: 100
+      gaia-net: {}
+      gaia-logs: {}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/edge/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Networks
+#   gaia-net (gaia-network)  internal: every GAIA service and candidate; no route out
+#   gaia-egress              internet: gaia-core, gaia-web, gaia-mcp, gaia-translate
+#                            (+ core/mcp candidates)
+#   gaia-edge                port-edge only: where the no-egress services' ports are published
+#   gaia-logs                internal: elasticsearch, logstash, kibana, filebeat, dozzle,
+#                            elk-setup, gaia-doctor, port-edge
+#   gaia-dockerapi-*         internal: one Docker API proxy and its clients
+# scripts/check_networks.sh checks this map from inside each container.
 # ═══════════════════════════════════════════════════════════════════════════
 networks:
   gaia-net:
     name: gaia-network
     driver: bridge
+    internal: true
     ipam:
       config:
         - subnet: 172.28.0.0/16
+  gaia-egress:
+    name: gaia-egress
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+  gaia-edge:
+    name: gaia-edge
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.1.0/24
+  gaia-logs:
+    name: gaia-logs
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.2.0/24
+  gaia-dockerapi-ops:
+    name: gaia-dockerapi-ops
+    internal: true
+  gaia-dockerapi-ro:
+    name: gaia-dockerapi-ro
+    internal: true
+  gaia-dockerapi-chaos:
+    name: gaia-dockerapi-chaos
+    internal: true
+  gaia-dockerapi-web:
+    name: gaia-dockerapi-web
+    internal: true
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Volumes
@@ -1314,6 +1639,10 @@ volumes:
   # Filebeat registry persistence
   gaia-filebeat-data:
     name: gaia-filebeat-data
+
+  # LibreTranslate's downloaded language models
+  gaia-translate-models:
+    name: gaia-translate-models
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Secrets (VouchCore ADC Pattern)
@@ -1355,3 +1684,13 @@ secrets:
     # served approval_challenge.py, which nothing ever verified). Enroll
     # with scripts/enroll_mcp_totp.py before first use.
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_totp_secret
+  elasticsearch_password:
+    # Elasticsearch's elastic user (logstash, gaia-doctor, elk-setup). Letters
+    # and digits, 16+ (openssl rand -hex 24).
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/elasticsearch_password
+  kibana_system_password:
+    # Kibana's kibana_system user; elk-setup sets it. Letters and digits, 16+.
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/kibana_system_password
+  dozzle_users:
+    # Dozzle sign-in users (users.yml with bcrypt hashes, from `dozzle generate`)
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/dozzle_users.yml

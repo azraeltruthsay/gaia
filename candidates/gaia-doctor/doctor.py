@@ -413,6 +413,31 @@ def manifest_file_problems(manifest: dict) -> tuple:
 MONKEY_ENDPOINT = os.environ.get("MONKEY_ENDPOINT", "http://gaia-monkey:6420")
 CORE_ENDPOINT = os.environ.get("CORE_ENDPOINT", "http://gaia-core:6415")
 ES_ENDPOINT = os.environ.get("ES_ENDPOINT", "http://elasticsearch:9200")
+# Elasticsearch sign-in (built-in auth): user ES_USERNAME, password read from
+# ES_PASSWORD_FILE (a docker secret). With no readable file, calls go unsigned.
+ES_USERNAME = os.environ.get("ES_USERNAME", "elastic")
+ES_PASSWORD_FILE = os.environ.get("ES_PASSWORD_FILE", "/run/secrets/elasticsearch_password")
+
+
+def _es_auth_header() -> dict:
+    """{"Authorization": "Basic ..."} for Elasticsearch, or {} with no password file."""
+    try:
+        with open(ES_PASSWORD_FILE, encoding="utf-8") as f:
+            password = f.read().strip()
+    except OSError:
+        return {}
+    if not password:
+        return {}
+    import base64
+    token = base64.b64encode(f"{ES_USERNAME}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def _es_request(url: str, data: bytes | None = None, method: str | None = None,
+                headers: dict | None = None) -> Request:
+    """A Request to Elasticsearch carrying the sign-in header when there is one."""
+    return Request(url, data=data, headers={**(headers or {}), **_es_auth_header()},
+                   method=method)
 
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
@@ -5062,7 +5087,7 @@ def _es_query(query_body: dict, index: str = "gaia-logs-*", size: int = 50) -> d
     """Query Elasticsearch using stdlib urllib. Returns parsed JSON or error dict."""
     url = f"{ES_ENDPOINT}/{index}/_search"
     payload = json.dumps(query_body).encode()
-    req = Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    req = _es_request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
     try:
         resp = urlopen(req, timeout=10)
         return json.loads(resp.read().decode())
@@ -5144,7 +5169,7 @@ def _es_service_error_counts(minutes: int = 60) -> dict:
 def _es_health() -> dict:
     """Check if Elasticsearch is reachable."""
     try:
-        resp = urlopen(f"{ES_ENDPOINT}/_cluster/health", timeout=5)
+        resp = urlopen(_es_request(f"{ES_ENDPOINT}/_cluster/health"), timeout=5)
         return json.loads(resp.read().decode())
     except Exception as e:
         return {"status": "unreachable", "error": str(e)}
@@ -5165,8 +5190,8 @@ def _close_old_log_indexes(today=None) -> dict:
         return {"ok": True, "disabled": True}
     today = today or datetime.now(timezone.utc).date()
     try:
-        resp = urlopen(f"{ES_ENDPOINT}/_cat/indices/gaia-logs-*?h=index,status&format=json"
-                       "&expand_wildcards=open", timeout=15)
+        resp = urlopen(_es_request(f"{ES_ENDPOINT}/_cat/indices/gaia-logs-*?h=index,status&format=json"
+                                   "&expand_wildcards=open"), timeout=15)
         rows = json.loads(resp.read().decode())
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -5186,8 +5211,8 @@ def _close_old_log_indexes(today=None) -> dict:
     for i in range(0, len(old), 40):
         batch = old[i:i + 40]
         try:
-            urlopen(Request(f"{ES_ENDPOINT}/{','.join(batch)}/_close", data=b"",
-                            method="POST"), timeout=60).read()
+            urlopen(_es_request(f"{ES_ENDPOINT}/{','.join(batch)}/_close", data=b"",
+                                method="POST"), timeout=60).read()
             closed.extend(batch)
         except Exception as e:
             errors.append(str(e))

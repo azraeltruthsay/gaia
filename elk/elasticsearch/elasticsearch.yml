@@ -1,5 +1,5 @@
 # Elasticsearch configuration for GAIA
-# Single-node, internal only — no external access needed
+# Single-node, on the gaia-logs network only (log shippers, Kibana, gaia-doctor)
 
 cluster.name: "gaia-logs"
 network.host: 0.0.0.0
@@ -7,9 +7,18 @@ network.host: 0.0.0.0
 # Single-node discovery
 discovery.type: single-node
 
-# Disable security (internal Docker network only)
-xpack.security.enabled: false
+# Built-in authentication on. The elastic user's password comes from the
+# elasticsearch_password secret (ELASTIC_PASSWORD_FILE in docker-compose.yml);
+# scripts/elk_setup.sh sets kibana_system's from kibana_system_password.
+# Plain HTTP stays: the gaia-logs network is internal and single-node needs
+# no transport TLS.
+xpack.security.enabled: true
 xpack.security.enrollment.enabled: false
+xpack.security.http.ssl.enabled: false
+xpack.security.transport.ssl.enabled: false
+
+# No GeoIP database downloads (the logs network has no route out)
+ingest.geoip.downloader.enabled: false
 
 # Performance tuning for log workload
 indices.memory.index_buffer_size: "20%"
