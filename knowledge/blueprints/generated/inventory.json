@@ -1252,6 +1252,10 @@
    "BASE_MODEL_PATH",
    "BLUEPRINTS_DIR",
    "BLUEPRINT_GATE_RETRY",
+   "CANDIDATE_TEST_HOST_REPO",
+   "CANDIDATE_TEST_IMAGE",
+   "CANDIDATE_TEST_MODELS_HOST",
+   "CANDIDATE_TEST_USER",
    "CFR_LIBRARY_CONTAINER",
    "CFR_RECALL_EXCHANGES",
    "CFR_RECALL_MAX_MESSAGES",
@@ -1334,6 +1338,7 @@
    "ES_ENDPOINT",
    "FAILURE_THRESHOLD",
    "FILE_ROOTS",
+   "FILE_WRITABLE_ROOTS",
    "FOUNDING_DOCS_DIR",
    "FOYER_INTERVAL_SECONDS",
    "FOYER_PATH",
@@ -1367,6 +1372,7 @@
    "GAIA_CPP_PROCESS_LOAD_TIMEOUT",
    "GAIA_CPP_SLOTS",
    "GAIA_CPP_SLOTS_GPU",
+   "GAIA_DEPLOY_REQUESTS_DIR",
    "GAIA_DISCORD_CHANNELS",
    "GAIA_DISCORD_LOG_PATH",
    "GAIA_DRAIN_TIMEOUT_S",
@@ -1533,6 +1539,7 @@
    "ORCHESTRATOR_COMPOSE_FILE_LIVE",
    "ORCHESTRATOR_CORE_CANDIDATE_URL",
    "ORCHESTRATOR_CORE_URL",
+   "ORCHESTRATOR_DEPLOY_STATE_DIR",
    "ORCHESTRATOR_DOCKER_SOCKET",
    "ORCHESTRATOR_ENDPOINT",
    "ORCHESTRATOR_GPU_AUDIO_VRAM_QUOTA",
@@ -1613,6 +1620,8 @@
    "TRANSMISSION_STATE",
    "TRIAGE_MIN_SEED_CHARS",
    "TRIAGE_STALE_DAYS",
+   "TRUSTED_HOSTS",
+   "TRUSTED_HOSTS_EXTRA",
    "VECTOR_STORE_PATH",
    "VLLM_HTTP_POOL_SIZE",
    "VLLM_MAX_MODEL_LEN",
@@ -1627,6 +1636,8 @@
    "WARM_POOL_DIR",
    "WEB_ATTACHMENT_DIR",
    "WEB_SEARCH_FALLBACK_BACKENDS",
+   "WEB_SESSION_DAYS",
+   "WG_BIND",
    "WIKI_AUTO_DIR",
    "WIKI_ENDPOINT",
    "WIRING_CHECK_INTERVAL"
@@ -1871,7 +1882,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2900"
+     "candidates/gaia-doctor/doctor.py:3041"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2033,7 +2044,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2959"
+     "candidates/gaia-doctor/doctor.py:3100"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2172,7 +2183,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:215"
+     "candidates/gaia-doctor/doctor.py:221"
     ],
     "resources": {
      "hardware": "GPU while it runs",
@@ -4014,7 +4025,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:366"
+     "candidates/gaia-doctor/doctor.py:450"
     ],
     "resources": {
      "hardware": "none",
@@ -4409,7 +4420,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2851"
+     "candidates/gaia-doctor/doctor.py:2992"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -5001,6 +5012,34 @@
     ],
     "type": "toggle"
    },
+   "READ_FILE_SCOPE_MODE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "gaia-mcp read_file of version-control internals, logs, transcripts and session stores: log (default) reads and logs 'harden-log:', enforce refuses.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:143"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "tools"
+    ],
+    "type": "mode"
+   },
    "SAMVEGA_REVIEW_ENABLED": {
     "candidate": {},
     "candidate_only": false,
@@ -5085,7 +5124,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:210"
+     "candidates/gaia-doctor/doctor.py:216"
     ],
     "resources": {
      "hardware": "a restart of the changed service",
@@ -5234,7 +5273,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:362"
+     "candidates/gaia-doctor/doctor.py:446"
     ],
     "resources": {
      "hardware": "none",
@@ -5325,7 +5364,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4333"
+     "candidates/gaia-doctor/doctor.py:4474"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5362,6 +5401,38 @@
     ],
     "touches": [
      "sleep"
+    ],
+    "type": "toggle"
+   },
+   "TERMINAL_ENABLED": {
+    "candidate": {
+     "gaia-web-candidate": "0"
+    },
+    "candidate_only": true,
+    "default": [
+     "0"
+    ],
+    "does": "gaia-web's container terminal websocket; off by default, and when on it needs the operator session and a same-origin request.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {
+     "gaia-web": "0"
+    },
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:172"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "edge"
     ],
     "type": "toggle"
    },
@@ -5468,6 +5539,38 @@
     ],
     "type": "toggle"
    },
+   "TRUSTED_HOST_MODE": {
+    "candidate": {
+     "gaia-web-candidate": "log"
+    },
+    "candidate_only": false,
+    "default": [
+     "log"
+    ],
+    "does": "Host header allowlist on every HTTP service: log (default) logs foreign Host headers; enforce answers them 400.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {
+     "gaia-web": "log"
+    },
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-doctor/doctor.py:4824"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-doctor"
+    ],
+    "touches": [
+     "edge"
+    ],
+    "type": "mode"
+   },
    "TRUSTED_SITES_MODE": {
     "candidate": {},
     "candidate_only": true,
@@ -5560,6 +5663,41 @@
      "observer"
     ],
     "type": "toggle"
+   },
+   "WEB_AUTH_MODE": {
+    "candidate": {
+     "gaia-web-candidate": "log"
+    },
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "gaia-web operator login and dashboard-header check: log (default) logs what enforce would refuse; enforce requires the session, bearer token or service signature.",
+    "drift": [],
+    "interacts_with": [
+     "TRUSTED_HOST_MODE",
+     "TERMINAL_ENABLED"
+    ],
+    "kind": "safety",
+    "live": {
+     "gaia-web": "log"
+    },
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:162"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "edge"
+    ],
+    "type": "mode"
    }
   }
  },
@@ -6532,7 +6670,7 @@
      ]
     },
     "GAIA_CHAT_HISTORY_DIR": {
-     "candidate": null,
+     "candidate": "/logs/candidate/chat_history",
      "code": [
       "'/logs/chat_history'"
      ],
@@ -7605,7 +7743,7 @@
      ]
     },
     "LOGS_DIR": {
-     "candidate": null,
+     "candidate": "/logs/candidate",
      "code": [
       "'/logs'"
      ],
@@ -7635,7 +7773,7 @@
      ]
     },
     "MCP_ENDPOINT": {
-     "candidate": "http://gaia-mcp:8765/jsonrpc",
+     "candidate": "http://gaia-mcp-candidate:8765/jsonrpc",
      "code": [
       "'http://gaia-mcp:8765/jsonrpc'",
       "None"
@@ -7659,7 +7797,7 @@
      ]
     },
     "MCP_LITE_ENDPOINT": {
-     "candidate": "http://gaia-mcp:8765/jsonrpc",
+     "candidate": "http://gaia-mcp-candidate:8765/jsonrpc",
      "code": [
       "None"
      ],
@@ -8893,6 +9031,12 @@
      "type": "volume"
     },
     {
+     "mode": "rw",
+     "source": "/gaia/gaia-instance/deploy-requests",
+     "target": "/deploy_requests",
+     "type": "bind"
+    },
+    {
      "mode": "ro",
      "source": "gaia-core/gaia_core",
      "target": "/app/gaia_core",
@@ -9248,6 +9392,16 @@
       "'2'"
      ],
      "compose": "4",
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "GAIA_DEPLOY_REQUESTS_DIR": {
+     "candidate": null,
+     "code": [
+      "None"
+     ],
+     "compose": null,
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -9637,6 +9791,46 @@
       "candidates/gaia-doctor/doctor.py"
      ]
     },
+    "TRUSTED_HOSTS": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "TRUSTED_HOSTS_EXTRA": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "TRUSTED_HOST_MODE": {
+     "candidate": null,
+     "code": [
+      "'log'"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
+    "WG_BIND": {
+     "candidate": null,
+     "code": [
+      "''"
+     ],
+     "compose": null,
+     "where": [
+      "candidates/gaia-doctor/doctor.py"
+     ]
+    },
     "WIRING_CHECK_INTERVAL": {
      "candidate": null,
      "code": [
@@ -9905,6 +10099,12 @@
      "source": "gaia-shared",
      "target": "/shared",
      "type": "volume"
+    },
+    {
+     "mode": "rw",
+     "source": "/gaia/gaia-instance/deploy-requests",
+     "target": "/deploy_requests",
+     "type": "bind"
     },
     {
      "mode": "ro",
@@ -10289,7 +10489,8 @@
    "secrets": [
     "gaia_mcp_pin_key",
     "gaia_mcp_totp_secret",
-    "gaia_service_key"
+    "gaia_service_key",
+    "kanka_api_key"
    ],
    "volumes": [
     {
@@ -10738,7 +10939,9 @@
     "gaia-orchestrator"
    ],
    "compose_only_env": [
+    "CANDIDATE_TEST_MODELS_HOST",
     "LOG_LEVEL",
+    "ORCHESTRATOR_DEPLOY_STATE_DIR",
     "VLLM_GPU_MEMORY_UTILIZATION"
    ],
    "env": {
@@ -11858,6 +12061,18 @@
      "type": "bind"
     },
     {
+     "mode": "ro",
+     "source": ".git/hooks",
+     "target": "/gaia/GAIA_Project/.git/hooks",
+     "type": "bind"
+    },
+    {
+     "mode": "ro",
+     "source": ".git/config",
+     "target": "/gaia/GAIA_Project/.git/config",
+     "type": "bind"
+    },
+    {
      "mode": "rw",
      "source": "candidates",
      "target": "/gaia/GAIA_Project/candidates",
@@ -11915,6 +12130,12 @@
      "mode": "ro",
      "source": "/gaia/gaia-instance/gaia-models",
      "target": "/models",
+     "type": "bind"
+    },
+    {
+     "mode": "rw",
+     "source": "/gaia/gaia-instance/orchestrator-state",
+     "target": "/deploy_state",
      "type": "bind"
     }
    ]
@@ -13326,7 +13547,11 @@
     "PORT",
     "PRIME_MODEL_PATH",
     "PYTHONPATH",
-    "SHARED_DIR"
+    "SHARED_DIR",
+    "TERMINAL_ENABLED",
+    "TRUSTED_HOST_MODE",
+    "WEB_AUTH_MODE",
+    "WG_BIND"
    ],
    "env": {
     "ACTIVATION_STREAM_PATH": {
@@ -13377,7 +13602,7 @@
      "code": [
       "''"
      ],
-     "compose": "http://gaia-core-candidate:6415",
+     "compose": "",
      "where": [
       "gaia-web/gaia_web/main.py",
       "gaia-web/gaia_web/routes/audio.py",
@@ -14812,7 +15037,8 @@
    ],
    "secrets": [
     "discord_bot_token",
-    "gaia_service_key"
+    "gaia_service_key",
+    "gaia_web_operator_token"
    ],
    "volumes": [
     {

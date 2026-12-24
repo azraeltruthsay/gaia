@@ -9,9 +9,12 @@ None.
 ## Env: candidate differs from production
 
 - gaia-core `CORE_ENDPOINT`: prod `None`, candidate `http://gaia-core-candidate:6415`
+- gaia-core `GAIA_CHAT_HISTORY_DIR`: prod `None`, candidate `/logs/candidate/chat_history`
 - gaia-core `GAIA_FORCE_CPU`: prod `0`, candidate `1`
 - gaia-core `GAIA_IS_CANDIDATE`: prod `None`, candidate `1`
-- gaia-core `MCP_LITE_ENDPOINT`: prod `None`, candidate `http://gaia-mcp:8765/jsonrpc`
+- gaia-core `LOGS_DIR`: prod `None`, candidate `/logs/candidate`
+- gaia-core `MCP_ENDPOINT`: prod `http://gaia-mcp:8765/jsonrpc`, candidate `http://gaia-mcp-candidate:8765/jsonrpc`
+- gaia-core `MCP_LITE_ENDPOINT`: prod `None`, candidate `http://gaia-mcp-candidate:8765/jsonrpc`
 - gaia-doctor `CFR_LIBRARY_SYNC`: prod `None`, candidate `0`
 - gaia-doctor `DOCTOR_DRY_RUN`: prod `None`, candidate `1`
 - gaia-doctor `FAILURE_THRESHOLD`: prod `4`, candidate `2`
