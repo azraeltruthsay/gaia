@@ -4,12 +4,14 @@ import os
 import tempfile
 
 # 2nzm.6: importing the server applies the authority pin; tests pin into
-# scratch with a scratch key, never /shared/authority or the real key.
+# scratch with a scratch key, never the real pin or key. Set, not defaulted:
+# inside the live gaia-mcp container (where the doctor runs these tests)
+# AUTHORITY_PIN_PATH already names the real pin.
 _PIN_DIR = tempfile.mkdtemp(prefix="pin-")
-os.environ.setdefault("AUTHORITY_PIN_PATH", os.path.join(_PIN_DIR, "pinned.json"))
+os.environ["AUTHORITY_PIN_PATH"] = os.path.join(_PIN_DIR, "pinned.json")
 with open(os.path.join(_PIN_DIR, "key"), "w") as _f:
     _f.write("test-key")
-os.environ.setdefault("GAIA_MCP_PIN_KEY_FILE", os.path.join(_PIN_DIR, "key"))
+os.environ["GAIA_MCP_PIN_KEY_FILE"] = os.path.join(_PIN_DIR, "key")
 
 import pyotp  # noqa: E402
 import pytest  # noqa: E402
