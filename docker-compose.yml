@@ -351,6 +351,10 @@ services:
       - PRESEND_HEDGE_UNSUPPORTED=${PRESEND_HEDGE_UNSUPPORTED:-1}
       - PUSHBACK_CONVERSATION_FIRST=${PUSHBACK_CONVERSATION_FIRST:-1}
       - SAMVEGA_REPLAY_CONVERSATION=${SAMVEGA_REPLAY_CONVERSATION:-1}
+      # wt65: "gear 2", "at ease", "park" from Azrael's verified channel shift her
+      # gear; the reply names a gear only once the orchestrator confirms it
+      # (on 2026-12-24, Azrael)
+      - GEAR_REQUEST_ENABLED=${GEAR_REQUEST_ENABLED:-1}
       # a57i: practice drills on the candidates until Serene. Serene comes from
       # the Serenity run (gaia-monkey POST /serenity/run) and unlocks the
       # initiative cycle only, no auto-promote (hktt.8). Turned on by Azrael 2026-11-17.

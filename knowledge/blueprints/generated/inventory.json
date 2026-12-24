@@ -4369,8 +4369,12 @@
      "OPERATOR_IDENTITY_MODE"
     ],
     "kind": "organ",
-    "live": {},
-    "live_differs": [],
+    "live": {
+     "gaia-core": "1"
+    },
+    "live_differs": [
+     "1"
+    ],
     "measured_cost": null,
     "reads": [
      "gaia-common/gaia_common/utils/domain_tools.py:1019",
@@ -7955,7 +7959,7 @@
      "code": [
       "'0'"
      ],
-     "compose": null,
+     "compose": "1",
      "where": [
       "gaia-core/gaia_core/cognition/gear_request.py"
      ]
