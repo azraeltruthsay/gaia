@@ -137,6 +137,9 @@ def speaker(source: str, session_id: str, metadata: Optional[dict]) -> dict:
     if claimed:
         who["who"] = operator_name
         who["operator"] = True
+        # Signed, not only labelled: under log mode an unsigned label still
+        # counts above; what needs the signature reads this (gear_request).
+        who["verified"] = verified
     elif who["who"].strip().casefold() == operator_name.casefold():
         # A display name anyone can set.
         who["who"] = f"someone calling themselves {operator_name}"

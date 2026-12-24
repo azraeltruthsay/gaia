@@ -27,7 +27,7 @@ def plan_flaws(agent, plan_text: str, user_input: str):
 
 
 def operator_bypass(agent, packet, plan_text: str, user_input: str, session_id: str, *,
-                    pipeline_depth, selected_model_name):
+                    pipeline_depth, selected_model_name, source: str = "", plan=None):
     """Generator: OPERATOR streams a confident plan directly; returns True when it did."""
     if not (pipeline_depth == "OPERATOR" and plan_text and len(plan_text.strip()) > 5):
         return False
@@ -38,6 +38,15 @@ def operator_bypass(agent, packet, plan_text: str, user_input: str, session_id: 
         return False
     logger.info("OPERATOR: initial plan confident — bypassing Council Debate")
     text = agent._suppress_repetition(plan_text.strip())
+    # fhp1 (2026-12-24, live): a confident plan went out unchecked. Answered
+    # from a recall of this chat, it named a chief the chat never named.
+    # Checked like a deliberated reply before it is sent.
+    # Not casual: the check's own test (applies) leaves social turns alone;
+    # the deliberation's "casual" frame covers every chat turn, this one included.
+    intent = str(getattr(plan, "intent", "") if plan else "").lower() \
+        or str(getattr(getattr(packet, "intent", None), "user_intent", "") or "").lower()
+    text, _presend = agent._check_before_sending(packet, user_input, text, source, session_id,
+                                                 intent, False)
     header = agent._build_response_header(selected_model_name, packet, None, None, None)
     agent.session_manager.add_message(session_id, "assistant", text)
     yield {"type": "token", "value": header + text}

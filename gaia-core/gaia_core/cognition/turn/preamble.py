@@ -213,6 +213,18 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         logger.warning("Gear switch failed, continuing", exc_info=True)
 
     if external and addressed:
+        # wt65: asked in words to change gears. Code checks who asked and asks
+        # the gearbox; the reply says what it did (gear_request.py).
+        try:
+            from gaia_core.cognition import gear_request
+            target = gear_request.parse(user_input) if gear_request.enabled() else None
+            if target:
+                t.keep_message()
+                reply = yield from gear_request.handle(target, session_id)
+                yield from t.answer(reply)
+                return Pre(True, t.persisted, reading)
+        except Exception:
+            logger.warning("Gear request failed, continuing", exc_info=True)
         # Asked to nap or sleep: she reads the request, sees what runs, decides.
         try:
             rest = agent._rest_request(user_input, session_id, source, raw_metadata)

@@ -340,6 +340,17 @@ services:
       - OBSERVER_ON_STREAM=${OBSERVER_ON_STREAM:-1}
       # aidw.1: her selector decides tool/none on every non-social turn (GROUNDED_SPEECH.md)
       - TOOL_DECIDE_EVERY_TURN=${TOOL_DECIDE_EVERY_TURN:-1}
+      # jqjb: a question about something said earlier in this chat searches this
+      # chat's own record, whatever its intent (on 2026-12-24, Azrael)
+      - THIS_CONVERSATION_RECALL=${THIS_CONVERSATION_RECALL:-1}
+      # fhp1: a claim about this chat is checked against this chat; one that
+      # doesn't hold (and no rewrite does) is replaced by an honest hedge;
+      # "Wasn't it X?" searches the chat first; the samvega replay keeps the chat
+      # (on 2026-12-24, Azrael)
+      - CLAIM_SCOPE_CONVERSATION=${CLAIM_SCOPE_CONVERSATION:-1}
+      - PRESEND_HEDGE_UNSUPPORTED=${PRESEND_HEDGE_UNSUPPORTED:-1}
+      - PUSHBACK_CONVERSATION_FIRST=${PUSHBACK_CONVERSATION_FIRST:-1}
+      - SAMVEGA_REPLAY_CONVERSATION=${SAMVEGA_REPLAY_CONVERSATION:-1}
       # a57i: practice drills on the candidates until Serene. Serene comes from
       # the Serenity run (gaia-monkey POST /serenity/run) and unlocks the
       # initiative cycle only, no auto-promote (hktt.8). Turned on by Azrael 2026-11-17.

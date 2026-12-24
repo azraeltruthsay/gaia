@@ -61,6 +61,11 @@ class Kinds:
     own_history: bool = False
     followup: bool = False
     recent_recall: bool = False
+    # jqjb: points back at this conversation; its whole record is searched for `topic`.
+    this_conversation: bool = False
+    # A plain question on something told here: the record joins its grounding
+    told_here: bool = False
+    topic: str = ""
 
 
 @dataclass
@@ -189,7 +194,7 @@ def skip(user_input: str, plan, intent_reading, goal_inference) -> Tuple[bool, b
     return _is_personal(user_input, plan, intent_reading, goal_inference), False
 
 
-def kinds(user_input: str, history, lookup_recalled) -> Kinds:
+def kinds(user_input: str, history, lookup_recalled, session_id: str = "") -> Kinds:
     """What kind of question it is; each kind is grounded its own way, and the
     chitchat and intent gates don't apply to them."""
     from gaia_core.cognition.nlu.intent_detection import (
@@ -214,7 +219,54 @@ def kinds(user_input: str, history, lookup_recalled) -> Kinds:
     k.recent_recall = not lookup_recalled and is_recent_recall(user_input)
     if lookup_recalled or k.recent_recall:
         k.pushback = k.conv_recall = k.followup = k.own_history = False
+    _this_conversation(k, user_input, history, lookup_recalled, session_id)
     return k
+
+
+def _with_record(ctx, session_id: str, user_input: str, history, topic: str):
+    """The record's exchanges first, then whatever the usual path found."""
+    try:
+        from gaia_core.cognition.knowledge_router import recall_conversation
+        rec = recall_conversation(session_id, user_input, history, topic=topic, this_conversation=True)
+    except Exception:
+        logger.debug("record for a told-here question failed", exc_info=True)
+        return ctx
+    if rec is None or not getattr(rec, "results", None):
+        return ctx
+    if ctx is None or not hasattr(ctx, "results"):
+        return rec
+    ctx.results = list(rec.results) + list(ctx.results)
+    if "conversation" not in ctx.sources_queried:
+        ctx.sources_queried = ["conversation"] + list(ctx.sources_queried)
+    return ctx
+
+
+def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, session_id: str) -> None:
+    """jqjb (THIS_CONVERSATION_RECALL): a question about something said earlier
+    in this conversation searches this session's own record, whatever its intent.
+    "What was the locker code again?" was classed chat, skipped as chitchat, and
+    the trim had cut the turn that held it. A topic-less "where were we?" stays
+    with the turns on screen (vdaj)."""
+    try:
+        from gaia_core.cognition import this_conversation as tc
+        if not tc.enabled() or lookup_recalled or k.pushback or k.own_history or not session_id:
+            return
+        if k.recent_recall and not tc.topic(user_input):
+            return
+        if not tc.refers_back(user_input, session_id, history):
+            if not (k.conv_recall or k.followup or k.recent_recall) and tc.told_plain(user_input, session_id, history):
+                k.told_here = True
+                k.topic = tc.topic(user_input)
+                logger.info("KnowledgeRouter: asks about something told here; the record joins grounding for %r",
+                            k.topic)
+            return
+        k.conv_recall = k.this_conversation = True
+        k.followup = k.recent_recall = False
+        k.topic = tc.topic(user_input)
+        logger.info("KnowledgeRouter: refers back to this conversation; searching its record for %r",
+                    k.topic or "(latest)")
+    except Exception:
+        logger.debug("this-conversation check failed", exc_info=True)
 
 
 def note_pushback(session_id: str, packet, user_input: str, history) -> None:
@@ -410,7 +462,7 @@ def attach(packet, ctx, user_input: str, k: Kinds, memory_answer: bool, disputed
             key="web_grounding",
             value={user_input[:50]: {
                 "results": [], "conversation": True,
-                "topic": conversation_topic(user_input),
+                "topic": k.topic or conversation_topic(user_input),
                 "day": q if re.fullmatch(r"\d\d-\d\d", q) else "",
                 # none at all: this is their first conversation
                 "on_record": _conversation_count(session_id),
@@ -437,7 +489,7 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
     except Exception:
         pass
     skipped, compose = skip(user_input, plan, intent_reading, goal_inference)
-    k = kinds(user_input, history, lookup_recalled)
+    k = kinds(user_input, history, lookup_recalled, session_id)
     if k.pushback:
         note_pushback(session_id, packet, user_input, history)
     out = Retrieved(kinds=k)
@@ -449,10 +501,20 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
         elif k.recent_recall:
             logger.info("KnowledgeRouter: skipped — asks about this conversation; the visible turns answer it")
         elif k.pushback:
-            ctx, disputed = _ground_pushback(history, user_input)
+            ctx = None
+            from gaia_core.cognition import conversation_grounding as cg
+            if cg.pushback_first_enabled():
+                # fhp1: "Wasn't it Chief Maddox?" in their story: what was said here answers it.
+                ctx, _ = cg.ground_pushback(session_id, history, user_input)
+            if ctx is None:
+                ctx, disputed = _ground_pushback(history, user_input)
+            else:
+                from gaia_core.cognition.knowledge_router import disputed_exchange
+                disputed = disputed_exchange(history, user_input)[1]
         elif k.conv_recall:
             from gaia_core.cognition.knowledge_router import recall_conversation
-            ctx = recall_conversation(session_id, user_input, history)
+            ctx = (recall_conversation(session_id, user_input, history, topic=k.topic, this_conversation=True)
+                   if k.this_conversation else recall_conversation(session_id, user_input, history))
         elif k.own_history:
             from gaia_core.cognition.knowledge_router import recall_own_history
             ctx = recall_own_history(user_input)
@@ -469,6 +531,8 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
             ctx = ground_query(query=user_input, intent=plan.intent if plan else "other",
                                # gwrg: a third search of the same question added nothing
                                skip_web=(web_pre_executed or no_web))
+        if k.told_here and not k.conv_recall:
+            ctx = _with_record(ctx, session_id, user_input, history, k.topic)
         out.grounding_ctx = ctx
         outcome_ledger.record_lookup(
             session_id, packet.header.packet_id,

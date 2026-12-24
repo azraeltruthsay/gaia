@@ -1712,7 +1712,8 @@ class AgentCore:
             from gaia_core.cognition.turn import debate as _t_debate
             if (yield from _t_debate.operator_bypass(self, packet, refined_plan_text, user_input, session_id,
                                                      pipeline_depth=pipeline_depth,
-                                                     selected_model_name=selected_model_name)):
+                                                     selected_model_name=selected_model_name,
+                                                     source=source, plan=plan)):
                 return
 
             _debate = yield from _t_debate.council(

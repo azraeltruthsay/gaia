@@ -302,3 +302,36 @@ def test_an_offer_or_a_doubt_is_not_a_claim():
                   "I don't recall setting a name for him.",
                   "Yes, Saltmere is the town."):
         assert cg.unheld_commitment(reply, ev) == ""
+
+
+def test_operator_bypass_checks_before_sending():
+    # A confident plan once went out unchecked and named a chief the chat never set (2026-12-24)
+    from types import SimpleNamespace
+    from gaia_core.cognition.turn import debate
+
+    seen = {}
+
+    class Agent:
+        def _assess_confidence(self, text, q):
+            return {"needs_grounding": False}
+
+        def _suppress_repetition(self, t):
+            return t
+
+        def _check_before_sending(self, packet, user_input, text, source, session_id, intent, casual):
+            seen.update(text=text, source=source, intent=intent)
+            return "checked reply", "hedged"
+
+        def _build_response_header(self, *a):
+            return ""
+
+        session_manager = SimpleNamespace(add_message=lambda *a: seen.setdefault("stored", a[2]))
+
+    packet = SimpleNamespace(response=SimpleNamespace(), status=SimpleNamespace(), intent=None,
+                             to_serializable_dict=lambda: {})
+    gen = debate.operator_bypass(Agent(), packet, "I called him Silas.", "Wasn't it Tolland?", "s-1",
+                                 pipeline_depth="OPERATOR", selected_model_name="core", source="discord",
+                                 plan=SimpleNamespace(intent="chat"))
+    events = list(gen)
+    assert seen["text"] == "I called him Silas." and seen["source"] == "discord" and seen["intent"] == "chat"
+    assert events[0]["value"] == "checked reply" and seen["stored"] == "checked reply"

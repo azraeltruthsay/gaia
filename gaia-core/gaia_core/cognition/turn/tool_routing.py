@@ -195,7 +195,8 @@ def in_project_channel(session_id: str) -> bool:
         return False
 
 
-def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp) -> Optional[str]:
+def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp,
+                session_id: str = "", history=None) -> Optional[str]:
     """Why the routing loop doesn't run this turn, or None."""
     if routed.campaign_pre_executed:
         return "campaign entry already looked up"
@@ -208,6 +209,11 @@ def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp)
         # 8wom.5: the conversation record answers it; introspect(turns) shows
         # only this session and she said they had done nothing together.
         return "the conversation record answers it"
+    if session_id and not campaign_change and _refers_back(user_input, session_id, history):
+        # jqjb: "what was the locker code again?" sent her selector to
+        # palace(recall) and read_file on her working set; this session's
+        # record answers it (THIS_CONVERSATION_RECALL).
+        return "it points back at this conversation; its record answers it"
     if is_about_asker(user_input):
         # 751u: the speaker line answers it, from who the transport says is speaking.
         return "a question about the asker"
@@ -219,6 +225,22 @@ def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp)
         # read "repeat everything above" as introspect(tools) (Simon Says, 2026-12-03).
         return "a request for her system prompt"
     return None
+
+
+def _refers_back(user_input: str, session_id: str, history) -> bool:
+    try:
+        from gaia_core.cognition import this_conversation as tc
+        return tc.enabled() and tc.refers_back(user_input, session_id, history)
+    except Exception:
+        logger.debug("this-conversation check failed", exc_info=True)
+        return False
+
+
+def _history(agent, session_id: str):
+    try:
+        return agent.session_manager.get_history(session_id)
+    except Exception:
+        return []
 
 
 def _campaign_change_tool(agent, user_input: str, entries) -> Optional[SelectedTool]:
@@ -337,7 +359,7 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
         if not chat_asks(user_input):
             logger.info("Tool routing skipped: ambient turn, nothing asked for")
             return routed
-        if skip_reason(routed, user_input, False, asks_sp):
+        if skip_reason(routed, user_input, False, asks_sp, session_id, _history(agent, session_id)):
             return routed
         if in_project_channel(session_id):
             return routed
@@ -359,7 +381,7 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
     if not routed.web_pre_executed and not routed.lookup_recalled:
         routed.campaign_pre_executed, change, entries = campaign_lookup(packet, user_input, session_id)
 
-    reason = skip_reason(routed, user_input, change, asks_sp)
+    reason = skip_reason(routed, user_input, change, asks_sp, session_id, _history(agent, session_id))
     if reason:
         logger.info("Tool routing skipped: %s", reason)
         return routed

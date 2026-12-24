@@ -1280,7 +1280,8 @@ def _asker_is_operator(session_id: str) -> bool:
 
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
-                        top_k: int = 3) -> GroundingContext:
+                        top_k: int = 3, topic: Optional[str] = None,
+                        this_conversation: bool = False) -> GroundingContext:
     """6qzb: a question about the conversation itself ("What did we talk about
     regarding the memory palace?"), answered from the palace's record of this
     session's past exchanges.
@@ -1296,16 +1297,37 @@ def recall_conversation(session_id: str, question: str,
     and marked as said elsewhere. A name is the topic when one is given, since
     the words around it ("this was Andy my friend") were never in the exchange.
     At most top_k come back, up to two of them from elsewhere.
+
+    jqjb: `this_conversation` (a question that points back at this conversation,
+    THIS_CONVERSATION_RECALL): only this session's record, the turns still on
+    screen included (the answer shape carries the record, not the screen), for
+    `topic` as the caller read it; with no topic, the latest exchanges.
     """
     from gaia_common.utils.conversation_memory import (
         ELSEWHERE_PREFIX, ConversationMemory, channel_of, local_day)
     from gaia_core.cognition.nlu.intent_detection import conversation_topic, names_in_context
 
     t0 = time.time()
-    topic = " ".join(names_in_context(question, history)) or conversation_topic(question)
+    if topic is None:
+        topic = " ".join(names_in_context(question, history)) or conversation_topic(question)
     ctx = GroundingContext(query=topic or question, sources_queried=["conversation"])
     try:
         memory = ConversationMemory()
+        if this_conversation:
+            hits = memory.recall(session_id, topic, top_k=top_k) if topic else []
+            if not hits and not topic:
+                hits = memory.latest(session_id, top_k)
+            for h in hits:
+                ctx.results.append(GroundingResult(
+                    source="conversation", trust_tier="own_record",
+                    content=(f"Earlier in this conversation, on {local_day(h.get('ts') or '')}, they said: "
+                             f"\"{h.get('user', '')}\" — and you replied: \"{h.get('reply', '')}\""),
+                    title="earlier in this conversation", retrieved_at=h.get("ts", ""),
+                    score=float(h.get("score", 0.0) or 0.0), query=topic))
+            ctx.elapsed_ms = (time.time() - t0) * 1000
+            logger.info("KnowledgeRouter: conversation recall %r in %s (this conversation) → %d exchange(s) in %.0fms",
+                        topic or "(latest)", session_id, len(ctx.results), ctx.elapsed_ms)
+            return ctx
         visible = {(h.get("content") or "").strip() for h in (history or [])
                    if isinstance(h, dict) and h.get("role") == "user"}
         n = top_k + len(visible)

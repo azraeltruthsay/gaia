@@ -564,6 +564,7 @@ def _sagent(text):
     a._guard_against_echo = lambda t, *a: t
     a._build_response_header = lambda *a: "[Core] "
     a._lookup_feedback = lambda *a: None
+    a._check_before_sending = lambda packet, q, text, *a: (text, "skipped")
     a.config = SimpleNamespace(temperature=0.7)
     return a
 

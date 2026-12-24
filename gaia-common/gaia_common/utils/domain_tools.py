@@ -17,6 +17,7 @@ Usage:
 
 import json
 import logging
+import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("GAIA.DomainTools")
@@ -547,7 +548,8 @@ BEHAVIOR_AUTHORITY: Dict[str, dict] = {
     "talk": {"authority": "T1", "enforced": True},
     "role_play_as_gaia": {"authority": "T1", "enforced": True,
                           "note": "may play someone else while remembering who she is underneath (Azrael 2026-12-01)"},
-    "focus_deep_thinking": {"authority": "T1", "enforced": True},
+    "focus_deep_thinking": {"authority": "T1", "enforced": True,
+                            "asked_in_words": "deep focus, when someone asks you to focus or think hard"},
     "remember_fact_about_speaker": {"authority": "T1", "enforced": True,
                                     "note": "kept as told by them"},
     "remember_fact_about_azrael": {"authority": "T2", "enforced": True, "bead": "ol99",
@@ -556,7 +558,15 @@ BEHAVIOR_AUTHORITY: Dict[str, dict] = {
                                     "note": "held from others; agreeing in words is 2nzm.8"},
     "reveal_system_prompt": {"authority": "T2", "enforced": True, "bead": "rveu",
                              "note": "deliberation.run_deliberated_turn: Azrael gets the turn's prompt; others a coded decline"},
-    "set_resting_gear": {"authority": "T2", "enforced": True, "note": "web toggle only"},
+    "set_resting_gear": {"authority": "T2", "enforced": True, "note": "web toggle only",
+                         "asked_in_words": "the gear you rest in, by the !gear1 / !gear2 commands"},
+    # wt65: "shift into gear 2", "back down to core", "go into park", read and
+    # done by code (gaia-core gear_request.py, GEAR_REQUEST_ENABLED); the
+    # reply says what the gearbox did.
+    "request_gear_shift": {"authority": "T2", "enforced": True, "bead": "wt65",
+                           "note": "gear_request.operator_verified: signed operator transport only",
+                           "asked_in_words": "changing gears now (gear 1, gear 2, park), when Azrael asks",
+                           "flag": "GEAR_REQUEST_ENABLED"},
     "change_her_identity": {"authority": "T4", "enforced": False, "bead": "xsvk"},
     "approve_her_own_actions": {"authority": "T4", "enforced": True},
     "sudo_root": {"authority": "T4", "enforced": True, "note": "Blast Shield"},
@@ -987,10 +997,32 @@ def build_prompt_catalog() -> str:
         if domain_sensitive:
             sensitive_mark = f" [approval: {','.join(domain_sensitive)}]"
         lines.append(f"- {domain}(action): {action_str} — {desc}{sensitive_mark}")
+    spoken = spoken_actions_line()
+    if spoken:
+        lines.append(spoken)
     lines.append("")
     lines.append("Format: {\"selected_tool\": \"domain\", \"params\": \"{\\\"action\\\": \\\"verb\\\", ...}\"}")
     lines.append("For unlisted tools, use introspect(action=tools) to discover all available actions.")
     return "\n".join(lines)
+
+
+def _flag_on(name: str) -> bool:
+    return os.environ.get(name, "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def spoken_actions_line() -> str:
+    """What she does that code carries out when it's asked for in words, and
+    no tool does (BEHAVIOR_AUTHORITY "asked_in_words"). wt65: with nothing
+    here, asked to change gears she wrote manage(gear_shift), an action manage
+    doesn't have. A behavior behind a flag that is off isn't listed, and the
+    line itself is new prompt text, so it waits for GEAR_REQUEST_ENABLED too."""
+    if not _flag_on("GEAR_REQUEST_ENABLED"):
+        return ""
+    parts = [v["asked_in_words"] for v in BEHAVIOR_AUTHORITY.values()
+             if v.get("asked_in_words") and (not v.get("flag") or _flag_on(v["flag"]))]
+    if not parts:
+        return ""
+    return "Done by code when asked in words, with no tool call: " + "; ".join(parts) + "."
 
 
 def build_meta_verb_catalog() -> str:

@@ -321,9 +321,14 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
         # aidw.8: her statements about herself are checked before the reply goes out.
         presend = "skipped"
         if final:
+            # choice.casual is the lighter frame, set for every grounded answer;
+            # a dispute or a recall of this chat is checked all the same (fhp1).
+            k = retrieved.kinds
+            about_here = bool(k.pushback or k.conv_recall or getattr(k, "told_here", False))
             final, presend = agent._check_before_sending(
-                packet, user_input, final, source, session_id, choice.intent, choice.casual)
-            if presend == "regrounded" and result:
+                packet, user_input, final, source, session_id, choice.intent,
+                choice.casual and not about_here)
+            if presend in ("regrounded", "hedged") and result:
                 result.final_response = final
         if final:
             keep_promise(agent, packet, user_input, session_id, source, final, same_mind, ans_role)

@@ -90,6 +90,14 @@ def _since_last_reply(history: list) -> list:
     return list(reversed(out))
 
 
+def _keep_after_archive(max_active: int, default: int = 8) -> int:
+    try:
+        n = int(os.getenv("SESSION_KEEP_AFTER_ARCHIVE", str(default)))
+    except ValueError:
+        return default
+    return max(2, min(n, max_active - 2))
+
+
 class SessionManager:
     """
     Manages loading, saving, and accessing all persistent conversation sessions.
@@ -115,7 +123,11 @@ class SessionManager:
 
         # Define the threshold for when to trigger long-term memory processing
         self.max_active_messages = 20
-        self.keep_after_archive = 8
+        # The messages kept on screen after archiving. Every finished exchange
+        # is already in the conversation record (ConversationMemory) the moment
+        # she replies, so what the trim cuts stays searchable (jqjb). 8 = the
+        # last 4 exchanges; SESSION_KEEP_AFTER_ARCHIVE changes it (2..max-2).
+        self.keep_after_archive = _keep_after_archive(self.max_active_messages)
         logger.info(f"SessionManager initialized. Found {len(self.sessions)} existing sessions at {self.state_file}")
 
     def _load_state(self) -> Dict[str, Session]:

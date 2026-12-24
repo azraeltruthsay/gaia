@@ -474,10 +474,11 @@ def extract_claims(reply: str, generate, question: str = "", scope: str = "self"
 
 def check_claims(question: str, reply: str, evidence: str, model_pool,
                  generate=None, look_up_fn=None, max_claims: int = MAX_CLAIMS,
-                 stop_on_confirmed: bool = False) -> list:
-    """Each statement she made about herself, checked: against the turn's
-    evidence first; what that doesn't hold, against what her selector would
-    look up for it (read-only). Returns [{claim, status, call, evidence}]."""
+                 stop_on_confirmed: bool = False, scope: str = "self") -> list:
+    """Each statement she made about herself (scope="all": every statement
+    of fact, for a turn about the conversation, fhp1), checked: against the
+    turn's evidence first; what that doesn't hold, against what her selector
+    would look up for it (read-only). Returns [{claim, status, call, evidence}]."""
     if generate is None:
         generate = _core_generate(model_pool)
         if generate is None:
@@ -485,7 +486,9 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
     look_up_fn = look_up_fn or look_up
     results, cache = [], {}
     _QUESTIONS_MEMO.clear()   # reuse within this check only (turn evidence, then a lookup)
-    for claim in extract_self_claims(reply, generate, question)[:max_claims]:
+    claims = (extract_self_claims(reply, generate, question) if scope == "self"
+              else extract_claims(reply, generate, question, scope=scope) or [])
+    for claim in claims[:max_claims]:
         if has_lookup(evidence) and confirm(claim, reply, evidence, question, generate) == REJECTED:
             results.append({"claim": claim, "status": "backed", "call": "", "evidence": ""})
             continue

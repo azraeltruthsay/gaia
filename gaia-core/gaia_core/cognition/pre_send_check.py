@@ -21,6 +21,11 @@ seconds on the CPU. At most MAX_CLAIMS statements are checked, to bound
 the wait. PRE_SEND_CHECK=0 turns it off. JUDGE_ORGAN=1 (default 0) judges
 through judge.py (ufm6): statements split one by one, scope guard, lookup
 required; the regrounded answer is judged statement by statement too.
+
+fhp1 (conversation_grounding.py, default off): CLAIM_SCOPE_CONVERSATION
+checks a claim about this conversation only against what was said here, and
+PRESEND_HEDGE_UNSUPPORTED sends an honest hedge in place of a claim that
+didn't hold when no rewrite did.
 """
 from __future__ import annotations
 
@@ -69,9 +74,13 @@ def applies(source: str, session_id: str, intent: str, question: str, casual: bo
 
 def check_before_sending(question: str, reply: str, evidence: str, model_pool, *,
                          generate: Optional[Callable] = None, look_up_fn: Optional[Callable] = None,
-                         rewrite: Optional[Callable] = None, session_id: str = "") -> Tuple[str, str]:
+                         rewrite: Optional[Callable] = None, session_id: str = "",
+                         history=None) -> Tuple[str, str]:
     """Returns (text to send, outcome): outcome is one of skipped, ok,
-    regrounded, kept (contradicted, but no rewrite held up)."""
+    regrounded, kept (contradicted, but no rewrite held up), hedged (the
+    same, and the hedge went out in place of the claim: fhp1,
+    PRESEND_HEDGE_UNSUPPORTED)."""
+    from gaia_core.cognition import conversation_grounding as cg
     from gaia_core.cognition import finding_grounding as fg
     t0 = time.time()
     if generate is None:
@@ -80,7 +89,18 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
             return reply, "skipped"          # Core off the GPU
     if not (reply or "").strip():
         return reply, "skipped"
-    organ = _judge_organ()
+    # fhp1: a claim about this conversation ("Wasn't it Chief Maddox?" in
+    # their story) is checked only against what was said here; the web's
+    # namesakes neither back nor contradict it (CLAIM_SCOPE_CONVERSATION).
+    scoped = cg.scope_enabled() and cg.conversation_scoped(question, "", history)
+    if cg.scope_enabled():
+        look_up_fn = cg.conversation_look_up(session_id, history, fallback=look_up_fn or fg.look_up,
+                                             question=question, draft=reply)
+        if scoped:
+            evidence = cg.conversation_evidence(session_id, question, history, exclude=(question, reply))
+            logger.info("Pre-send check: a claim about this conversation; checked against what was said "
+                        "here (%s)", "found" if evidence else "nothing on it")
+    organ = None if scoped else _judge_organ()
     if organ is not None:
         # ufm6 step 1 (JUDGE_ORGAN=1): the one claim-judging organ, same shape.
         verdicts = organ.judge_reply(question, reply, evidence, scope="self", max_claims=MAX_CLAIMS,
@@ -91,8 +111,26 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
                    for v in verdicts]
     else:
         results = fg.check_claims(question, reply, evidence, model_pool, generate=generate,
-                                  look_up_fn=look_up_fn, max_claims=MAX_CLAIMS, stop_on_confirmed=True)
+                                  look_up_fn=look_up_fn, max_claims=MAX_CLAIMS, stop_on_confirmed=True,
+                                  scope="all" if scoped else "self")
     wrong = [r for r in results if r["status"] == fg.CONFIRMED]
+    if not wrong and cg.scope_enabled():
+        # Nothing said here holds the name she gave: nothing to reground from.
+        bare = [r for r in results if r["status"] == fg.UNVERIFIED and (scoped or r.get("call") == cg.CALL_LABEL)
+                and cg.not_held(r["claim"], f"{evidence}\n{r.get('evidence') or ''}")]
+        if bare:
+            r = bare[0]
+            logger.info("Pre-send check: \"%s\" names what wasn't said in this conversation, %.1fs",
+                        r["claim"][:80], time.time() - t0)
+            return _unsupported(reply, r["claim"], question, True, t0)
+    if not wrong and not results and scoped:
+        # No statement came out of the draft, though it may still state a name
+        # as fact ("Yes, it was Chief X."): check its names against what was said.
+        stated = cg.unheld_commitment(reply, evidence)
+        if stated:
+            logger.info("Pre-send check: \"%s\" states what wasn't said in this conversation, %.1fs",
+                        stated[:80], time.time() - t0)
+            return _unsupported(reply, stated, question, True, t0)
     if not wrong:
         logger.info("Pre-send check: ok (%d statement(s), %.1fs)", len(results), time.time() - t0)
         return reply, "ok"
@@ -106,7 +144,7 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
     if not source_answers(question, ev, generate):
         logger.info("Pre-send check: \"%s\" didn't hold up, but %s doesn't answer the question; draft kept "
                     "for the audit, %.1fs", r["claim"][:80], call or "the evidence", time.time() - t0)
-        return reply, "kept"
+        return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
     try:
         from gaia_common.utils.tool_call_parser import tool_answer_messages
         new = ((rewrite or generate)(tool_answer_messages(question, call or "the lookup", ev)) or "").strip()
@@ -114,13 +152,26 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
         logger.debug("Pre-send check: rewrite failed", exc_info=True)
         new = ""
     new = re.sub(r"^\s*\[[^\]\n]{1,40}\]\s*", "", new).strip()
-    if new and not _rewrite_contradicted(organ, question, new, ev, generate):
+    if new and not _rewrite_contradicted(organ, question, new, ev, generate) and not (
+            (scoped or call == cg.CALL_LABEL) and cg.not_held(new, ev)):
         logger.info("Pre-send check: regrounded from %s (\"%s\" didn't hold up), %.1fs",
                     call or "the evidence", r["claim"][:80], time.time() - t0)
         return new, "regrounded"
     logger.info("Pre-send check: \"%s\" didn't hold up and no rewrite did; draft kept for the audit, %.1fs",
                 r["claim"][:80], time.time() - t0)
-    return reply, "kept"
+    return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
+
+
+def _unsupported(reply: str, claim: str, question: str, conversation: bool, t0: float) -> Tuple[str, str]:
+    """fhp1: a claim that didn't hold, with no rewrite that did, isn't sent
+    (PRESEND_HEDGE_UNSUPPORTED): what she can say honestly goes out instead,
+    and the draft stays on record for the audit. Off: the draft goes out."""
+    from gaia_core.cognition import conversation_grounding as cg
+    if not cg.hedge_enabled():
+        return reply, "kept"
+    text = cg.hedge(reply, claim, question, conversation=conversation)
+    logger.info("Pre-send check: hedged in place of \"%s\", %.1fs", claim[:80], time.time() - t0)
+    return text, "hedged"
 
 
 def _judge_organ():
@@ -146,7 +197,8 @@ def _rewrite_contradicted(organ, question: str, new: str, ev: str, generate) -> 
 
 def _remember(question: str, call: str, session_id: str = "") -> None:
     from gaia_common.utils.drill import is_drill_session
-    if not call or is_drill_session(session_id):   # rdq1.2: a drill doesn't teach her selector
+    from gaia_core.cognition.conversation_grounding import CALL_LABEL
+    if not call or call == CALL_LABEL or is_drill_session(session_id):   # rdq1.2: a drill doesn't teach her selector
         return
     try:
         from gaia_common.utils import selector_examples
