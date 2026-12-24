@@ -1,5 +1,11 @@
+/** gaia-web's edge auth asks a cookie-carrying request that changes state to
+ * say it comes from the dashboard (edge_auth.py, 1ruf). */
+export const DASHBOARD_HEADERS = { 'X-GAIA-Dashboard': '1' } as const;
+
 async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init);
+  const headers = new Headers(init?.headers);
+  headers.set('X-GAIA-Dashboard', '1');
+  const resp = await fetch(url, { ...init, headers });
   const text = await resp.text();
   let parsed: unknown = null;
   try {

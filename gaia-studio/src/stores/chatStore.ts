@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { api } from '@/lib/api';
+import { api, DASHBOARD_HEADERS } from '@/lib/api';
 import { subscribeAutonomous } from './telemetryStore';
 
 export type ChatMessageType = 'user' | 'gaia' | 'gaia-streaming' | 'gaia-auto' | 'system';
@@ -306,6 +306,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     try {
       const headers: Record<string, string> = {
+        ...DASHBOARD_HEADERS,
         'X-Session-ID': conv.sessionId,
         'X-Context-Pool': conv.contextMode === 'pooled' ? 'true' : 'false',
       };
