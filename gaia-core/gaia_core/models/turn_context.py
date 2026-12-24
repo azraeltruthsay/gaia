@@ -71,3 +71,24 @@ def set_speaker(session_id: str, who: dict) -> None:
 
 def speaker_for(session_id: str):
     return _speakers.get(session_id) if session_id else None
+
+
+# yj81.1: a turn someone asked her to stop (!abort). Its model calls return
+# nothing from here on, so the turn ends quickly without starting new
+# generations; the next turn on the session clears it.
+_aborted: dict = {}
+
+
+def abort_session(session_id: str) -> None:
+    if session_id:
+        import time
+        _aborted[session_id] = time.time()
+
+
+def aborted(session_id=None) -> bool:
+    sid = current_session() if session_id is None else session_id
+    return bool(sid) and sid in _aborted
+
+
+def clear_abort(session_id: str) -> None:
+    _aborted.pop(session_id, None)

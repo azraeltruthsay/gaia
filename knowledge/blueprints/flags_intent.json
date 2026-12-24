@@ -1886,6 +1886,35 @@
    "touches": [
     "judge"
    ]
+  },
+  "GAIA_CPP_MAX_GENERATION_S": {
+   "does": "Seconds a gaia_cpp generation may run before it is aborted; 0 (default) is no limit. The abort stops every generation in flight on that engine, so on Prime's GPU slots a runaway takes the others with it: set it well above the longest normal reply (yj81.1).",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "kv"
+   ]
+  },
+  "NEURAL_HANDOFF_REPLAY_OUTGOING": {
+   "does": "On a gear shift, also replay the conversation into the mind leaving the GPU (its CPU copy). Off: only the incoming mind gets the replay; the outgoing replay held the lifecycle sync ~23 s while the first turn went to the wrong mind (yj81.1).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU prefill of the carried text on the outgoing mind at each shift"
+   },
+   "interacts_with": [
+    "TRANSMISSION_ENABLED",
+    "GAIA_CPP_CONTINUITY"
+   ],
+   "measured_cost": "on: lifecycle sync waited 23.1 s after a 2->1 shift (probe 1, 2026-12-24)",
+   "touches": [
+    "gear"
+   ]
   }
  }
 }

@@ -1425,6 +1425,7 @@
    "GAIA_DISCORD_LOG_PATH",
    "GAIA_DRAIN_TIMEOUT_S",
    "GAIA_ENGINE_EXPERT_CACHE",
+   "GAIA_FACE_FILE",
    "GAIA_GCP_INLINE_LIMIT",
    "GAIA_GENERATION_LOG_DIR",
    "GAIA_GENERATION_LOG_PATH",
@@ -1688,6 +1689,8 @@
    "TRIAGE_STALE_DAYS",
    "TRUSTED_HOSTS",
    "TRUSTED_HOSTS_EXTRA",
+   "TURN_ABORT_CORE_ENDPOINT",
+   "TURN_ABORT_PRIME_ENDPOINT",
    "VECTOR_STORE_PATH",
    "VLLM_HTTP_POOL_SIZE",
    "VLLM_MAX_MODEL_LEN",
@@ -2017,7 +2020,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:1450"
+     "gaia-core/gaia_core/utils/prompt_builder.py:1481"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2051,7 +2054,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:2912"
+     "gaia-core/gaia_core/utils/prompt_builder.py:2944"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2150,7 +2153,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1298"
+     "gaia-core/gaia_core/main.py:1327"
     ],
     "resources": {
      "hardware": "idle",
@@ -2244,7 +2247,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1630"
+     "gaia-core/gaia_core/main.py:1669"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -2416,7 +2419,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-web/gaia_web/discord_interface.py:241"
+     "gaia-web/gaia_web/discord_interface.py:262"
     ],
     "resources": {
      "hardware": "none",
@@ -2538,8 +2541,8 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-web/gaia_web/main.py:77",
-     "gaia-web/gaia_web/main.py:582"
+     "gaia-web/gaia_web/main.py:78",
+     "gaia-web/gaia_web/main.py:584"
     ],
     "resources": {
      "hardware": "none",
@@ -2756,7 +2759,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:403",
+     "gaia-core/gaia_core/main.py:413",
      "gaia-core/gaia_core/models/_model_pool_impl.py:334",
      "gaia-core/gaia_core/models/_model_pool_impl.py:414"
     ],
@@ -2819,8 +2822,8 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:249",
-     "gaia-engine/gaia_engine/cpp/backend.py:454"
+     "gaia-engine/gaia_engine/cpp/backend.py:247",
+     "gaia-engine/gaia_engine/cpp/backend.py:497"
     ],
     "resources": {
      "hardware": "adapter load; GPU",
@@ -2854,7 +2857,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:253"
+     "gaia-engine/gaia_engine/cpp/backend.py:251"
     ],
     "resources": null,
     "services": [
@@ -2888,8 +2891,8 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:249",
-     "gaia-engine/gaia_engine/cpp/backend.py:453"
+     "gaia-engine/gaia_engine/cpp/backend.py:247",
+     "gaia-engine/gaia_engine/cpp/backend.py:496"
     ],
     "resources": null,
     "services": [
@@ -2926,7 +2929,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:153"
+     "gaia-engine/gaia_engine/cpp/backend.py:151"
     ],
     "resources": {
      "hardware": "none",
@@ -3167,7 +3170,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:628"
+     "gaia-engine/gaia_engine/cpp/backend.py:725"
     ],
     "resources": {
      "hardware": "disk under /shared/kv_states; time at release and load",
@@ -3220,6 +3223,39 @@
     ],
     "type": "toggle"
    },
+   "GAIA_CPP_MAX_GENERATION_S": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "Seconds a gaia_cpp generation may run before it is aborted; 0 (default) is no limit. The abort stops every generation in flight on that engine, so on Prime's GPU slots a runaway takes the others with it: set it well above the longest normal reply (yj81.1).",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-engine/gaia_engine/cpp/backend.py:598"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
+    ],
+    "touches": [
+     "kv"
+    ],
+    "type": "toggle"
+   },
    "GAIA_CPP_PREFIX_REUSE": {
     "candidate": {},
     "candidate_only": false,
@@ -3236,7 +3272,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:406"
+     "gaia-engine/gaia_engine/cpp/backend.py:449"
     ],
     "resources": {
      "hardware": "faster prompt processing; KV memory held",
@@ -3729,7 +3765,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3168"
+     "gaia-core/gaia_core/cognition/agent_core.py:3181"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -3759,7 +3795,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3171"
+     "gaia-core/gaia_core/cognition/agent_core.py:3184"
     ],
     "resources": {
      "hardware": "fewer prompt tokens",
@@ -3843,7 +3879,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3537"
+     "gaia-core/gaia_core/cognition/agent_core.py:3550"
     ],
     "resources": {
      "hardware": "GPU",
@@ -3959,13 +3995,13 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/gear_request.py:207",
+     "gaia-core/gaia_core/cognition/gear_request.py:233",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:386",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:456",
-     "gaia-core/gaia_core/main.py:209",
-     "gaia-core/gaia_core/main.py:1432",
-     "gaia-core/gaia_core/models/vllm_remote_model.py:886",
-     "gaia-web/gaia_web/main.py:289"
+     "gaia-core/gaia_core/main.py:219",
+     "gaia-core/gaia_core/main.py:1461",
+     "gaia-core/gaia_core/models/vllm_remote_model.py:901",
+     "gaia-web/gaia_web/main.py:291"
     ],
     "resources": {
      "hardware": "none",
@@ -4070,7 +4106,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:4855",
+     "gaia-core/gaia_core/cognition/agent_core.py:4868",
      "gaia-mcp/gaia_mcp/main.py:49",
      "gaia-mcp/gaia_mcp/server.py:43"
     ],
@@ -4256,7 +4292,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3771"
+     "gaia-core/gaia_core/cognition/agent_core.py:3784"
     ],
     "resources": {
      "hardware": "Prime GPU or CPU",
@@ -4377,7 +4413,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-common/gaia_common/utils/domain_tools.py:1019",
+     "gaia-common/gaia_common/utils/domain_tools.py:1021",
      "gaia-core/gaia_core/cognition/gear_request.py:64"
     ],
     "resources": {
@@ -4723,6 +4759,39 @@
     ],
     "type": "mode"
    },
+   "NEURAL_HANDOFF_REPLAY_OUTGOING": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "On a gear shift, also replay the conversation into the mind leaving the GPU (its CPU copy). Off: only the incoming mind gets the replay; the outgoing replay held the lifecycle sync ~23 s while the first turn went to the wrong mind (yj81.1).",
+    "drift": [],
+    "interacts_with": [
+     "TRANSMISSION_ENABLED",
+     "GAIA_CPP_CONTINUITY"
+    ],
+    "kind": "tuning",
+    "live": {
+     "gaia-orchestrator": "0"
+    },
+    "live_differs": [],
+    "measured_cost": "on: lifecycle sync waited 23.1 s after a 2->1 shift (probe 1, 2026-12-24)",
+    "reads": [
+     "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py:930"
+    ],
+    "resources": {
+     "hardware": "CPU prefill of the carried text on the outgoing mind at each shift",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-orchestrator"
+    ],
+    "touches": [
+     "gear"
+    ],
+    "type": "toggle"
+   },
    "OBSERVER_FORCE_LLM": {
     "candidate": {},
     "candidate_only": false,
@@ -4772,7 +4841,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:2948"
+     "gaia-core/gaia_core/main.py:2997"
     ],
     "resources": {
      "hardware": "CPU",
@@ -5870,8 +5939,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2175",
-     "gaia-core/gaia_core/main.py:2508"
+     "gaia-core/gaia_core/main.py:2214",
+     "gaia-core/gaia_core/main.py:2547"
     ],
     "resources": {
      "hardware": "disk",
@@ -5908,7 +5977,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:7046"
+     "gaia-core/gaia_core/cognition/agent_core.py:7063"
     ],
     "resources": {
      "hardware": "GPU",
@@ -6072,7 +6141,7 @@
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/voice_gate.py:85",
-     "gaia-web/gaia_web/discord_interface.py:1231"
+     "gaia-web/gaia_web/discord_interface.py:1263"
     ],
     "resources": {
      "hardware": "CPU",
@@ -7554,6 +7623,7 @@
      "compose": "596925786208993283",
      "where": [
       "gaia-core/gaia_core/cognition/knowledge_router.py",
+      "gaia-core/gaia_core/cognition/stop_turn.py",
       "gaia-core/gaia_core/cognition/told_facts.py"
      ]
     },
@@ -9030,6 +9100,26 @@
       "gaia-core/gaia_core/cognition/heartbeat.py"
      ]
     },
+    "TURN_ABORT_CORE_ENDPOINT": {
+     "candidate": null,
+     "code": [
+      "'http://localhost:8092'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/stop_turn.py"
+     ]
+    },
+    "TURN_ABORT_PRIME_ENDPOINT": {
+     "candidate": null,
+     "code": [
+      "'http://gaia-prime:7777'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/stop_turn.py"
+     ]
+    },
     "VLLM_HTTP_POOL_SIZE": {
      "candidate": null,
      "code": [
@@ -9173,6 +9263,13 @@
      "handler": "delete_session",
      "method": "DELETE",
      "path": "/api/sessions/{session_id}",
+     "router": "app",
+     "where": "gaia-core/gaia_core/main.py"
+    },
+    {
+     "handler": "abort_turn",
+     "method": "POST",
+     "path": "/api/sessions/{session_id}/abort",
      "router": "app",
      "where": "gaia-core/gaia_core/main.py"
     },
@@ -11120,6 +11217,16 @@
       "gaia-mcp/gaia_mcp/main.py"
      ]
     },
+    "GAIA_FACE_FILE": {
+     "candidate": null,
+     "code": [
+      "'/shared/face/face.json'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-mcp/gaia_mcp/sketch_tools.py"
+     ]
+    },
     "GAIA_LOG_DIR": {
      "candidate": null,
      "code": [
@@ -12227,6 +12334,16 @@
       "'600'"
      ],
      "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
+     ]
+    },
+    "NEURAL_HANDOFF_REPLAY_OUTGOING": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": "0",
      "where": [
       "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
      ]
@@ -13416,6 +13533,16 @@
       "gaia-engine/gaia_engine/cpp/backend.py"
      ]
     },
+    "GAIA_CPP_MAX_GENERATION_S": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
     "GAIA_CPP_MMPROJ": {
      "candidate": null,
      "code": [
@@ -13645,6 +13772,13 @@
      "path": "/hidden/read",
      "router": "",
      "where": "gaia-engine/gaia_engine/core.py"
+    },
+    {
+     "handler": "do_POST",
+     "method": "POST",
+     "path": "/inference/abort",
+     "router": "",
+     "where": "gaia-engine/gaia_engine/manager.py"
     },
     {
      "handler": "do_POST",
@@ -14909,6 +15043,16 @@
       "gaia-web/gaia_web/routes/logs.py"
      ]
     },
+    "GAIA_FACE_FILE": {
+     "candidate": null,
+     "code": [
+      "'/shared/face/face.json'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-web/gaia_web/routes/face.py"
+     ]
+    },
     "GAIA_GENERATION_LOG_PATH": {
      "candidate": null,
      "code": [
@@ -15534,6 +15678,13 @@
      "path": "/api/discord/dm-users",
      "router": "router",
      "where": "gaia-web/gaia_web/routes/discord.py"
+    },
+    {
+     "handler": "get_face",
+     "method": "GET",
+     "path": "/api/face",
+     "router": "router",
+     "where": "gaia-web/gaia_web/routes/face.py"
     },
     {
      "handler": "browse",
@@ -16934,6 +17085,11 @@
   },
   "sketch.draw": {
    "legacy": "sketch_draw",
+   "tier": "T1",
+   "writes": true
+  },
+  "sketch.face": {
+   "legacy": "sketch_face",
    "tier": "T1",
    "writes": true
   },
