@@ -58,6 +58,22 @@ _VALID_ENTITY_TYPES = frozenset({
 # KankaClient
 # ---------------------------------------------------------------------------
 
+_KANKA_SECRET_PATH = "/run/secrets/kanka_api_key"
+
+
+def resolve_kanka_api_key() -> str:
+    """The Kanka API key: the Docker secret file first, then KANKA_API_KEY.
+    "" when neither is set. KANKA_SECRET_FILE names another file (tests)."""
+    try:
+        with open(os.getenv("KANKA_SECRET_FILE", _KANKA_SECRET_PATH), "r", encoding="utf-8") as fh:
+            key = fh.read().strip()
+            if key:
+                return key
+    except OSError:
+        pass
+    return os.getenv("KANKA_API_KEY", "").strip()
+
+
 class KankaClient:
     """HTTP client for the Kanka.io API with rate limiting and TTL cache."""
 
@@ -68,7 +84,7 @@ class KankaClient:
         max_requests_per_minute: int = 25,
         cache_ttl_seconds: int = 300,
     ):
-        self.api_key = api_key or os.getenv("KANKA_API_KEY", "")
+        self.api_key = api_key or resolve_kanka_api_key()
         self.base_url = base_url.rstrip("/")
         self._max_rpm = max_requests_per_minute
         self._request_timestamps: List[float] = []
@@ -102,7 +118,8 @@ class KankaClient:
         if not self.api_key:
             return {
                 "ok": False,
-                "error": "KANKA_API_KEY is not set. Add it to .env and restart gaia-mcp.",
+                "error": ("No Kanka API key: put it in the kanka_api_key Docker secret "
+                          "(/run/secrets/kanka_api_key; KANKA_API_KEY is the fallback) and recreate gaia-mcp."),
             }
 
         # Cache check (GET only)

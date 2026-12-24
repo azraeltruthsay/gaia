@@ -3,6 +3,7 @@ GAIA MCP Tools - Tool Dispatcher and Implementations.
 """
 
 import asyncio
+import contextvars
 import os
 import re
 import subprocess
@@ -149,6 +150,11 @@ _OUTSIDE_CONTENT_TOOLS = {"web_search", "web_fetch", "read_file", "browser_brows
                           "browser_links", "browser_forms"}
 
 
+# Who asked for the call being run (gaia-core's _speaker), for log lines
+# written inside a tool.
+_CALL_SPEAKER: contextvars.ContextVar = contextvars.ContextVar("gaia_mcp_call_speaker", default=None)
+
+
 class AuthorityRefused(PermissionError):
     """A T2 action asked for by someone other than Azrael. Refused, not
     parked: a TOTP code doesn't make it the right person asking (2nzm.7)."""
@@ -239,6 +245,7 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
     # speaker, or one that isn't a mapping, is someone unknown: refused under
     # MCP_SPEAKER_MODE=enforce, logged under log.
     _speaker = params.pop("_speaker", None) if isinstance(params, dict) else None
+    _CALL_SPEAKER.set(_speaker if isinstance(_speaker, dict) else None)
     if _dom and _auth(*_dom) == "T2":
         from gaia_common.utils.domain_tools import speaker_kind
         _kind = speaker_kind(_speaker)
@@ -705,6 +712,24 @@ def _ai_write_impl(params: dict, gaia_helper: GAIARescueHelper) -> dict:
         raise
 
 
+def _write_roots() -> List[Path]:
+    return [Path("/knowledge").resolve(), Path("/sandbox").resolve(), Path(_REPO).resolve()]
+
+
+def _production_lock(p: Path) -> None:
+    """Refuse a write under the repo anywhere but candidates/."""
+    repo = Path(_REPO).resolve()
+    if p != repo and repo not in p.parents:
+        return
+    if (repo / "candidates") in p.parents:
+        return
+    log_gaia_error(logger, "GAIA-MCP-030", f"Attempted write outside candidates/: {p}")
+    raise PermissionError(
+        "PRODUCTION LOCK ACTIVE: in the repo only candidates/ can be written. "
+        "Modify code in /candidates/ and use the promotion pipeline instead."
+    )
+
+
 def _checked_write_path(path) -> Path:
     """The resolved path `write_file` may write, or raises: Production Lock
     and the writable-volume allowlist. Also run before asking a human to
@@ -723,26 +748,12 @@ def _checked_write_path(path) -> Path:
     p = p.resolve()
 
     # --- PRODUCTION LOCK (Sovereign Shield) ---
-    # Block direct writes to live service directories.
-    # Forces usage of /candidates/ path for development.
-    path_str = str(p)
-    is_live_code = any(segment in path_str for segment in ["/gaia-core/", "/gaia-web/", "/gaia-mcp/", "/gaia-common/"])
-    is_candidate = "/candidates/" in path_str
-
-    if is_live_code and not is_candidate:
-        if os.getenv("BREAKGLASS_EMERGENCY") != "1":
-            log_gaia_error(logger, "GAIA-MCP-030", f"Attempted write to live code path: {p}")
-            raise PermissionError(
-                "PRODUCTION LOCK ACTIVE: Direct writes to live services are forbidden. "
-                "Modify code in /candidates/ and use the promotion pipeline instead."
-            )
+    # In the repo only candidates/ is writable: live services, compose,
+    # scripts and everything else change through the promotion pipeline.
+    _production_lock(p)
 
     # Allowlist: only the writable data volumes from docker-compose.yml
-    allow_roots = [
-        Path("/knowledge").resolve(),
-        Path("/sandbox").resolve(),
-        Path("/gaia/GAIA_Project").resolve()
-    ]
+    allow_roots = _write_roots()
     if not any(str(p).startswith(str(a) + "/") or str(p) == str(a) for a in allow_roots):
         raise ValueError(f"Path not allowed — write_file is restricted to: {[str(a) for a in allow_roots]}"
                          " (a bare file name goes in /sandbox)")
@@ -778,6 +789,8 @@ def preflight(method: str, params: Dict, approval_store: "ApprovalStore" = None)
             approval_store.validate_against_blast_shield(method, params)
         if method == "write_file":
             _checked_write_path(params.get("path"))
+        if method == "replace":
+            _checked_write_path(params.get("file_path") or params.get("path"))
         if method == "adapter_activate":
             from gaia_common.utils.adapter_registry import activation_problem
             _act = activation_problem(params.get("slot") or "engineering", params.get("name") or "")
@@ -838,6 +851,37 @@ def _secret_shaped(path: Path) -> bool:
     return any(_SECRET_NAME_RE.search(part) for part in path.parts[1:])
 
 
+# What read_file keeps out of (READ_FILE_SCOPE_MODE): version-control
+# internals, logs, conversation transcripts and session stores. Folder names
+# match any path part; file names match the last part.
+_READ_SCOPE_DIRS = {".git": "version-control internals", "logs": "logs", "chat_history": "conversation transcripts",
+                    "session_vectors": "session stores", "raw_sessions": "conversation transcripts"}
+_READ_SCOPE_FILES = re.compile(r"^(?:sessions\.json|discord_dm_.*|.*\.log(?:\.\d+)?)$", re.IGNORECASE)
+# Secret-shaped names inside a file name (the full-name check is _SECRET_NAME_RE)
+_READ_SCOPE_SECRETISH = re.compile(r"(?:^|[._-])(?:token|secret|credential|api[_-]?key|passwd|password)s?(?:[._-]|$)"
+                                   r"|storage_state\.json$|cookies", re.IGNORECASE)
+# Only data files: source such as token_budget.py stays readable
+_READ_SCOPE_DATA_SUFFIXES = {"", ".json", ".jsonl", ".txt", ".yaml", ".yml", ".env", ".toml", ".ini", ".cfg", ".conf"}
+
+
+def _read_scope_refusal(path: Path) -> str:
+    """Why read_file keeps out of this path, or "" when it may read it."""
+    parts = path.parts[1:]
+    for part in parts[:-1]:
+        if part in _READ_SCOPE_DIRS:
+            return _READ_SCOPE_DIRS[part]
+    if parts and parts[-1] in _READ_SCOPE_DIRS:
+        return _READ_SCOPE_DIRS[parts[-1]]
+    if len(parts) >= 2 and parts[0] == "knowledge" and parts[1] == "5c":
+        return "conversation transcripts"
+    name = path.name
+    if _READ_SCOPE_FILES.match(name):
+        return "logs" if ".log" in name.lower() else "conversation transcripts"
+    if path.suffix.lower() in _READ_SCOPE_DATA_SUFFIXES and _READ_SCOPE_SECRETISH.search(name):
+        return "secret-shaped file name"
+    return ""
+
+
 def _listable(path: Path) -> bool:
     return any(str(path) == r or str(path).startswith(r + "/") for r in (str(Path(x).resolve()) for x in _LIST_ROOTS))
 
@@ -850,9 +894,11 @@ def _list_dir_impl(params: dict):
     """List a directory (shallow, non-recursive)."""
     path = params.get("path") or "/knowledge"
     p = Path(path).resolve()
+    if not _listable(p):
+        raise ValueError(f"Path not allowed: {p}. Allowed: {', '.join(_LIST_ROOTS)}")
     if not p.is_dir():
         raise ValueError(f"{p} is not a directory")
-    entries = sorted([e.name for e in p.iterdir()])
+    entries = sorted(e.name for e in p.iterdir() if not _SECRET_NAME_RE.search(e.name))
     return {"ok": True, "path": str(p), "entries": entries[:200]}
 
 
@@ -1859,6 +1905,15 @@ def _read_file_impl(params: dict):
         raise ValueError(f"Path not allowed: {p}. Allowed: {', '.join(_LIST_ROOTS)}")
     if _secret_shaped(p):
         raise ValueError(f"{p.name} holds secrets and isn't readable")
+    _why = _read_scope_refusal(p)
+    if _why:
+        from gaia_common.utils.flag_defaults import read_file_scope_mode
+        _sp = _CALL_SPEAKER.get() or {}
+        _who = _sp.get("who") or _sp.get("id") or ("operator" if _sp.get("operator") else "") or "no speaker"
+        if read_file_scope_mode() == "enforce":
+            logger.warning("read_file refused %s (%s) caller=%s route=read_file", p, _why, _who)
+            raise ValueError(f"{p} isn't readable with read_file ({_why})")
+        logger.warning("harden-log: read_file would refuse %s (%s) caller=%s route=read_file", p, _why, _who)
     if not p.is_file():
         raise ValueError(f"{p} is not a file")
     data = p.read_bytes()
@@ -2669,31 +2724,9 @@ def _replace_impl(params: dict) -> dict:
     if not all([path, old_string is not None, new_string is not None]):
         raise ValueError("file_path, old_string, and new_string are required")
 
-    # 1. Resolve and validate path
-    p = Path(path).resolve()
-    
-    # --- PRODUCTION LOCK (Sovereign Shield) ---
-    path_str = str(p)
-    is_live_code = any(segment in path_str for segment in ["/gaia-core/", "/gaia-web/", "/gaia-mcp/", "/gaia-common/"])
-    is_candidate = "/candidates/" in path_str
-    
-    if is_live_code and not is_candidate:
-        if os.getenv("BREAKGLASS_EMERGENCY") != "1":
-            logger.critical(f"🛡️ PRODUCTION LOCK: Attempted replace in live code path: {p}")
-            raise PermissionError(
-                "PRODUCTION LOCK ACTIVE: Direct modifications to live services are forbidden. "
-                "Modify code in /candidates/ and use the promotion pipeline instead."
-            )
-
-    allow_roots = [
-        Path("/knowledge").resolve(), 
-        Path("/sandbox").resolve(),
-        Path("/gaia/GAIA_Project").resolve()
-    ]
-    if not any(str(p).startswith(str(a) + "/") or str(p) == str(a) for a in allow_roots):
-        raise ValueError("Path not allowed for replace")
-    if _secret_shaped(p):
-        raise ValueError(f"{p.name} holds secrets and can't be changed")
+    # 1. Resolve and validate path: the same Production Lock, allowlist and
+    # secret check as write_file
+    p = _checked_write_path(path)
 
     if not p.is_file():
         raise ValueError(f"{path} is not a file")

@@ -4,6 +4,8 @@ Approval Store for MCP sensitive actions.
 Manages pending actions that require human approval before execution.
 """
 
+import os
+import re
 import threading
 import time
 import uuid
@@ -35,6 +37,45 @@ def _who(speaker: Any) -> str:
     if isinstance(speaker, dict):
         return str(speaker.get("who") or speaker.get("id") or "someone")
     return "unknown (no speaker sent)"
+
+# Folders no tool may write into, or read through the shell
+_BLOCKED_PATHS = (
+    "/etc", "/boot", "/.ssh", "/run/secrets",
+    "/authority", "/shared/authority",   # 2nzm.6: the pinned tiers are gaia-mcp's own
+    "/proc", "/sys", "/dev", "/root",
+    "/sys/fs/cgroup", "/dev/shm", "/var/spool",
+)
+# Folders a shell command may neither read inside nor name a parent of:
+# secrets, process environments, the NotebookLM session, the authority pin.
+_SHELL_READ_BLOCKED = ("/run", "/proc", "/auth", "/authority", "/sys")
+# Commands that walk the working directory when given no path
+_CWD_WALKERS = {"find", "grep", "egrep", "fgrep", "rg", "du", "ls", "tree"}
+_INTERPRETER_RE = re.compile(r"^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|ruby|perl[0-9.]*|php[0-9.]*"
+                             r"|lua[0-9.]*|tclsh|wish|bash|sh|dash|zsh|ksh|fish|csh|tcsh|busybox|env)$")
+
+
+def _inside(path: str, root: str) -> bool:
+    """True when path is root or below it (path-component aware)."""
+    path = path.rstrip("/") or "/"
+    root = root.rstrip("/") or "/"
+    if root == "/":
+        return True
+    return path == root or path.startswith(root + "/")
+
+
+def _path_candidates(token: str) -> List[str]:
+    """The strings in one argument that a program could open as a path."""
+    out = [token]
+    for sep in ("=", ":", ","):
+        if sep in token:
+            out.extend(token.split(sep)[1:] if sep == "=" else token.split(sep))
+    if token.startswith("-") and "/" in token:
+        out.append(token[token.index("/"):])
+        # a short flag with its value attached, e.g. -f./x or -Iconf
+        if not token.startswith("--") and len(token) > 2:
+            out.append(token[2:])
+    # a bare flag is not a path
+    return [c for c in out if c and not (c.startswith("-") and "/" not in c)]
 
 
 class ApprovalStore:
@@ -93,7 +134,8 @@ class ApprovalStore:
             self._validate_shell_command(cmd)
 
         if method in ("write_file", "ai_write", "replace"):
-            path = str(params.get("path", ""))
+            # replace names its target file_path; the others name it path
+            path = str(params.get("path") or params.get("file_path") or "")
             self._validate_path(path)
 
         # Also validate paths in shell commands
@@ -183,9 +225,10 @@ class ApprovalStore:
         if base_cmd in ("nc", "ncat", "netcat", "socat") and any(l in flags for l in ["-l", "-lp", "--listen"]):
             self._block(cmd, "network listener")
 
-        # Arbitrary code execution (bypasses whitelist)
-        if base_cmd in ("python", "python3", "node", "ruby", "perl") and ({"-c", "-e"} & flags):
-            self._block(cmd, f"arbitrary code execution ({base_cmd})")
+        # Interpreters: with any argument they run code the allowlist never
+        # saw (a script file, -m, combined flags such as -Sc)
+        if _INTERPRETER_RE.match(os.path.basename(base_cmd)) and len(tokens) > 1:
+            self._block(cmd, f"interpreter with arguments ({base_cmd})")
 
         # Find with exec
         if base_cmd == "find" and ({"-exec", "-execdir", "-delete"} & flags):
@@ -211,27 +254,57 @@ class ApprovalStore:
         # Also normalize the raw path (without symlink resolution)
         normed = os.path.normpath(path)
 
-        blocked_paths = [
-            "/etc", "/boot", "/.ssh", "/run/secrets",
-            "/authority", "/shared/authority",   # 2nzm.6: the pinned tiers are gaia-mcp's own
-            "/proc", "/sys", "/dev", "/root",
-            "/sys/fs/cgroup", "/dev/shm", "/var/spool",
-        ]
-        for bp in blocked_paths:
-            if resolved.startswith(bp) or normed.startswith(bp):
+        for bp in _BLOCKED_PATHS:
+            if _inside(resolved, bp) or _inside(normed, bp):
                 logger.critical("BLAST SHIELD: Blocked path (resolved=%s, raw=%s, blocked=%s)", resolved, path, bp)
                 raise ValueError(f"Blast Shield: Writing to system/sensitive path '{bp}' is forbidden.")
 
-    def _validate_shell_paths(self, cmd: str):
-        """Extract and validate paths from shell commands."""
-        import re
-        # Find anything that looks like an absolute path
-        paths = re.findall(r'(/[a-zA-Z0-9_./-]+)', cmd)
-        for p in paths:
+    def _validate_shell_paths(self, cmd: str, cwd: Optional[str] = None):
+        """Check every path a shell command would touch.
+
+        run_shell runs shlex.split(command) with no shell, so the arguments
+        checked here are exactly the ones the program receives: quotes and
+        escapes are already resolved. Each argument (and any value after
+        '=', ':' or ',', or after a short flag) is resolved against the
+        working directory the command runs in, then refused when it is
+        inside a blocked folder or is a folder that contains one (a
+        recursive grep or find of '/' or '/run' reaches /run/secrets).
+        """
+        import shlex
+
+        try:
+            tokens = shlex.split(cmd)
+        except ValueError:
+            self._block(cmd, "command could not be parsed")
+            return
+        if not tokens:
+            return
+        cwd = cwd or os.getcwd()
+        base = os.path.basename(tokens[0])
+        candidates: List[str] = []
+        for tok in tokens[1:]:
+            candidates.extend(_path_candidates(tok))
+        # with no path argument these walk the working directory
+        if base in _CWD_WALKERS:
+            candidates.append(".")
+        for cand in candidates:
+            if not cand:
+                continue
+            raw = cand if os.path.isabs(cand) else os.path.join(cwd, cand)
+            normed = os.path.normpath(raw)
             try:
-                self._validate_path(p)
-            except ValueError:
-                raise
+                resolved = os.path.realpath(raw)
+            except (OSError, ValueError):
+                resolved = normed
+            for p in {normed, resolved}:
+                for bp in _BLOCKED_PATHS:
+                    if _inside(p, bp):
+                        self._block(cmd, f"path inside a protected folder ({bp})")
+                for bp in _SHELL_READ_BLOCKED:
+                    if _inside(p, bp):
+                        self._block(cmd, f"path inside a protected folder ({bp})")
+                    if _inside(bp, p):
+                        self._block(cmd, f"path contains a protected folder ({p} holds {bp})")
 
     def _block(self, cmd: str, reason: str):
         """Log and raise for a blocked command."""

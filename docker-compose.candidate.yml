@@ -267,6 +267,8 @@ services:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - gaia_mcp_totp_secret
       - gaia_mcp_pin_key
+      # read by the Kanka tools before KANKA_API_KEY (the env line can go once this is live)
+      - kanka_api_key
 
     command: ["python", "-m", "uvicorn", "gaia_mcp.main:app", "--host", "0.0.0.0", "--port", "8765"]
 
@@ -520,6 +522,8 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_totp_secret
   gaia_mcp_pin_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key
+  kanka_api_key:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/kanka_api_key
 
 networks:
   default:

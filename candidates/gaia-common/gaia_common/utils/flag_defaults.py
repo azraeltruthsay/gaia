@@ -130,3 +130,15 @@ def quoted_tool_call_mode() -> str:
     """QUOTED_TOOL_CALL_MODE: enforce = a tool call inside a fenced code block
     of a reply is shown as text, not run; log = it runs, and is logged."""
     return _mode("QUOTED_TOOL_CALL_MODE", os.getenv("QUOTED_TOOL_CALL_MODE", "log"))
+
+# READ_FILE_SCOPE_MODE: gaia-mcp's read_file keeps out of version-control
+# internals, logs, conversation transcripts and session stores. "log" (the
+# default) still reads them and logs each read it would refuse with the
+# prefix "harden-log:"; "enforce" refuses them.
+READ_FILE_SCOPE_MODE_DEFAULT = "log"
+
+
+def read_file_scope_mode() -> str:
+    """READ_FILE_SCOPE_MODE: "log" or "enforce"; anything else reads as log."""
+    raw = os.getenv("READ_FILE_SCOPE_MODE", "log").strip().lower()
+    return "enforce" if raw == "enforce" else READ_FILE_SCOPE_MODE_DEFAULT

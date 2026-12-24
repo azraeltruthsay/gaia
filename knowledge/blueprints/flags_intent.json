@@ -1425,6 +1425,19 @@
     "routing"
    ]
   },
+  "READ_FILE_SCOPE_MODE": {
+   "does": "gaia-mcp read_file of version-control internals, logs, transcripts and session stores: log (default) reads and logs 'harden-log:', enforce refuses.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "tools"
+   ]
+  },
   "SAMVEGA_REVIEW_ENABLED": {
    "does": "Sleep task: she reviews open Samvega findings (lesson / issue / dismiss); a replay verifies (aidw.7).",
    "kind": "organ",

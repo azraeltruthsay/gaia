@@ -813,6 +813,8 @@ services:
       - gaia_mcp_totp_secret
       # 2nzm.6: signs the pinned authority tiers; gaia-mcp only
       - gaia_mcp_pin_key
+      # read by the Kanka tools before KANKA_API_KEY (the env line can go once this is live)
+      - kanka_api_key
 
   # ═══════════════════════════════════════════════════════════════════════════
   # gaia-audio: The Ears & Mouth - Full-duplex STT/TTS sensory service
