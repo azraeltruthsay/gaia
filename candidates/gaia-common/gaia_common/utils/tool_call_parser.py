@@ -553,8 +553,17 @@ TOOL_ANSWER_SYSTEM = (
 _REFERS_BACK_RE = re.compile(r"\b(?:it|its|that|this|those|these|them|they|the same)\b", re.I)
 
 
+_ASKS_TO_KEEP_RE = re.compile(
+    r"\b(?:remember|save|store|keep|note|write\s+(?:it|that|this)\s+down|jot|record|log)\b", re.I)
+
+
+def asked_to_keep(user_input: str) -> bool:
+    """Whether the request asks her to save, store or remember something."""
+    return bool(_ASKS_TO_KEEP_RE.search(user_input or ""))
+
+
 def tool_answer_messages(user_input: str, tool_label: str, tool_text: str,
-                         earlier: str = "", failed: bool = False) -> list:
+                         earlier: str = "", failed: bool = False, own_note: str = "") -> list:
     """System + user messages for answering a request a tool already served.
 
     Result first, then the request as something already done: with the
@@ -576,6 +585,18 @@ def tool_answer_messages(user_input: str, tool_label: str, tool_text: str,
     returned the following": introspect(trace) failed, and framed as a result
     she answered "I checked the recent history" (av4l)."""
     before = ""
+    if own_note and not failed:
+        # jdxm: asked "And his castle?", she saved a note on her own and the
+        # reply described the saved record (its id, its size) instead of
+        # answering. A note she keeps is hers; the reply answers them.
+        return [
+            {"role": "system", "content": TOOL_ANSWER_SYSTEM},
+            {"role": "user", "content": (
+                f"You saved a note for yourself with {tool_label}: \"{own_note[:600]}\" "
+                f"They didn't ask for it; keeping it was your own choice.\n\n"
+                f'They asked: "{user_input}" Answer what they asked. '
+                f"Your reply to them:")},
+        ]
     if earlier and earlier.strip() != user_input.strip() and _REFERS_BACK_RE.search(user_input or ""):
         before = f'Just before, they had said: "{earlier.strip()[:600]}"\n'
     if failed:

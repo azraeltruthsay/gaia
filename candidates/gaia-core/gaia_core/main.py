@@ -2651,8 +2651,18 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                                     _tool_text = f"{_tc_note}\n\n{_tool_text}"
                             except Exception:
                                 logger.debug("unrelated-recall note failed", exc_info=True)
+                        # jdxm: a note she saved on her own, unasked: answer them, not the receipt.
+                        _own_note = ""
+                        try:
+                            from gaia_common.utils.tool_call_parser import asked_to_keep as _asked_to_keep
+                            if (tc.tool_name in ("palace", "memory") and (tc.tool_action or "") in ("store", "remember")
+                                    and not _asked_to_keep(user_input or "")):
+                                _own_note = str((tc.tool_params or {}).get("content") or "").strip()
+                        except Exception:
+                            _own_note = ""
                         continuation_messages = tool_answer_messages(user_input, _tool_label, _tool_text,
-                                                                     earlier=_earlier, failed=_tool_failed)
+                                                                     earlier=_earlier, failed=_tool_failed,
+                                                                     own_note=_own_note)
                         if not _tool_failed:
                             # tl1p.4: a picture the tool made (sketch) is in front of her as she answers.
                             from gaia_core.utils.tool_images import attach_tool_images
