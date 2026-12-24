@@ -193,3 +193,26 @@ def test_at_ease_is_the_release_to_gear_1(text):
 @pytest.mark.parametrize("text", ["Are you at ease?", "I feel at ease today with how things are going"])
 def test_at_ease_in_other_senses_is_left_alone(text):
     assert gr.parse(text) is None
+
+
+@pytest.mark.parametrize("text", ["Ok, what about now? Can you shift now?", "Try again", "shift now please"])
+def test_a_retry_means_the_last_gear_asked_for(text):
+    gr._last.clear()
+    gr.note_request("s-retry", gr.FOCUSING, clock=lambda: 1000.0)
+    assert gr.retry_target(text, "s-retry", clock=lambda: 1100.0) == gr.FOCUSING
+
+
+def test_a_retry_needs_a_recent_request_in_this_conversation():
+    gr._last.clear()
+    assert gr.retry_target("Can you shift now?", "s-none") is None
+    gr.note_request("s-old", gr.FOCUSING, clock=lambda: 0.0)
+    assert gr.retry_target("Can you shift now?", "s-old", clock=lambda: 10_000.0) is None
+    gr.note_request("s-other", gr.FOCUSING, clock=lambda: 0.0)
+    assert gr.retry_target("What about now?", "s-elsewhere", clock=lambda: 10.0) is None
+
+
+def test_other_talk_with_now_is_not_a_retry():
+    gr._last.clear()
+    gr.note_request("s-x", gr.FOCUSING, clock=lambda: 0.0)
+    assert gr.retry_target("Let's go back to the story now and see what the harbour chief does next.",
+                           "s-x", clock=lambda: 5.0) is None

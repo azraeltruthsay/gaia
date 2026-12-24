@@ -217,8 +217,12 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         # the gearbox; the reply says what it did (gear_request.py).
         try:
             from gaia_core.cognition import gear_request
-            target = gear_request.parse(user_input) if gear_request.enabled() else None
+            target = None
+            if gear_request.enabled():
+                target = (gear_request.parse(user_input)
+                          or gear_request.retry_target(user_input, session_id))
             if target:
+                gear_request.note_request(session_id, target)
                 t.keep_message()
                 reply = yield from gear_request.handle(target, session_id)
                 yield from t.answer(reply)

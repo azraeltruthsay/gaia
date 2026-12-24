@@ -123,6 +123,32 @@ def parse(text: str) -> Optional[str]:
     return target
 
 
+# ── A retry ─────────────────────────────────────────────────────────────
+# "What about now? Can you shift now?" right after a request that didn't go
+# through (maintenance, a busy gearbox) names no gear: it means the last one.
+_RETRY_RE = re.compile(
+    r"\b(?:shift|switch|change\s+gears?)\b[\s\w',]{0,20}?\bnow\b"
+    r"|\b(?:what|how)\s+about\s+now\b|\btry\s+(?:it\s+|that\s+)?again\b", re.IGNORECASE)
+RETRY_WINDOW_S = 600
+_last: dict = {}   # session_id -> (target, when)
+
+
+def note_request(session_id: str, target: str, clock: Callable = time.time) -> None:
+    _last[session_id] = (target, clock())
+
+
+def retry_target(text: str, session_id: str, clock: Callable = time.time) -> Optional[str]:
+    """The gear asked for last in this conversation, when this message only
+    asks to try it again (and is short: a sentence about something else isn't)."""
+    t = (text or "").strip()
+    if not t or len(t) > 80 or not _RETRY_RE.search(t):
+        return None
+    last = _last.get(session_id)
+    if not last or clock() - last[1] > RETRY_WINDOW_S:
+        return None
+    return last[0]
+
+
 # ── Who asked ───────────────────────────────────────────────────────────
 
 def operator_verified(session_id: str) -> bool:

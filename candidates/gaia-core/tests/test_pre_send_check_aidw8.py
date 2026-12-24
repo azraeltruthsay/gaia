@@ -20,6 +20,9 @@ def _steps(*answers):
 def examples(tmp_path, monkeypatch):
     monkeypatch.setenv("SELECTOR_EXAMPLES", str(tmp_path / "e.jsonl"))
     monkeypatch.setenv("OUTCOME_LEDGER_ENABLED", "0")
+    # The behavior with fhp1's switches off (production turns them on).
+    for flag in ("PRESEND_HEDGE_UNSUPPORTED", "CLAIM_SCOPE_CONVERSATION", "PUSHBACK_CONVERSATION_FIRST"):
+        monkeypatch.setenv(flag, "0")
     # The scripted answers follow the blind check's questions; the vote mode
     # (the live default) has its own tests in test_direct_verdict_v5qc.py.
     monkeypatch.setenv("GROUNDING_VERDICT", "blind")

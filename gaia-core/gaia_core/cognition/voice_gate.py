@@ -156,7 +156,7 @@ def _matches_tell(sent: str) -> bool:
 
 _PROMPT_LINE_MIN = 40
 _RECENT_PROMPTS = 8
-_prompt_lines: "deque" = None
+_prompt_lines = None  # a collections.deque, made on first use
 
 
 def _line_key(line: str) -> str:
