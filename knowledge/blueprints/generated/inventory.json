@@ -3765,7 +3765,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3181"
+     "gaia-core/gaia_core/cognition/agent_core.py:3187"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -3795,7 +3795,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3184"
+     "gaia-core/gaia_core/cognition/agent_core.py:3190"
     ],
     "resources": {
      "hardware": "fewer prompt tokens",
@@ -3879,7 +3879,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3550"
+     "gaia-core/gaia_core/cognition/agent_core.py:3556"
     ],
     "resources": {
      "hardware": "GPU",
@@ -4106,7 +4106,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:4868",
+     "gaia-core/gaia_core/cognition/agent_core.py:4874",
      "gaia-mcp/gaia_mcp/main.py:49",
      "gaia-mcp/gaia_mcp/server.py:43"
     ],
@@ -4292,7 +4292,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3784"
+     "gaia-core/gaia_core/cognition/agent_core.py:3790"
     ],
     "resources": {
      "hardware": "Prime GPU or CPU",
@@ -5977,7 +5977,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:7063"
+     "gaia-core/gaia_core/cognition/agent_core.py:7069"
     ],
     "resources": {
      "hardware": "GPU",
@@ -13984,7 +13984,9 @@
      "where": "gaia-engine/gaia_engine/core.py"
     }
    ],
-   "secrets": [],
+   "secrets": [
+    "gaia_service_key"
+   ],
    "volumes": [
     {
      "mode": "ro",

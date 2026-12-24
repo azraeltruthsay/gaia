@@ -148,6 +148,8 @@ services:
     container_name: gaia-prime
     hostname: gaia-prime
     restart: unless-stopped
+    secrets:
+      - gaia_service_key   # cj36: the engine guard checks signed calls with it (ENGINE_AUTH_MODE, log by default)
     command: python3 -m gaia_engine --managed --port 7777
 
     volumes:
