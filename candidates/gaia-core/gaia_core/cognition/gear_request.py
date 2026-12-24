@@ -78,7 +78,9 @@ _REQUEST_RE = re.compile(rf"\b{_VERB}\b[\s\w',]{{0,40}}?(?:{_TARGET})", re.IGNOR
 _RELEASE_RE = re.compile(
     r"\b(?:stop|quit|done|finish(?:ed)?)\s+focusing\b|\bunfocus\b"
     r"|\b(?:relax|ease|come|drop|shift|step|settle)\s+(?:back\s+)?down\b"
-    r"|\brelease\s+(?:the\s+|your\s+)?focus\b", re.IGNORECASE)
+    r"|\brelease\s+(?:the\s+|your\s+)?focus\b"
+    # Azrael 2026-12-24: "at ease" brings her from gear 2 to gear 1
+    r"|\bat\s+ease\b|\bstand\s+down\b", re.IGNORECASE)
 _QUESTION_RE = re.compile(r"^\W*(?:what|which|why|how|when|are|is|was|were|do|does|did|have|has)\b",
                           re.IGNORECASE)
 _NEGATED_RE = re.compile(r"\b(?:don'?t|do\s+not|never|no\s+need\s+to|shouldn'?t|not)\b", re.IGNORECASE)

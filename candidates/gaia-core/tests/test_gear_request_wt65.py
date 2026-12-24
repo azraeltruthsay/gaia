@@ -183,3 +183,13 @@ def test_flag_default_off(monkeypatch):
     assert not gr.enabled()
     monkeypatch.setenv("GEAR_REQUEST_ENABLED", "1")
     assert gr.enabled()
+
+
+@pytest.mark.parametrize("text", ["At ease.", "at ease, GAIA", "Stand down"])
+def test_at_ease_is_the_release_to_gear_1(text):
+    assert gr.parse(text) == gr.AWAKE
+
+
+@pytest.mark.parametrize("text", ["Are you at ease?", "I feel at ease today with how things are going"])
+def test_at_ease_in_other_senses_is_left_alone(text):
+    assert gr.parse(text) is None
