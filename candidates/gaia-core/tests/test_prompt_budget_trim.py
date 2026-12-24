@@ -82,7 +82,10 @@ def test_built_prompt_over_budget_trims_timeline_keeps_protected(_offline, monke
         return kept, removed
     monkeypatch.setattr(prompt_builder, "trim_to_budget", spy)
     system = prompt_builder.build_from_packet(_over_budget_packet())[0]["content"]
-    assert calls == [(2000, [TrimSection.CONVERSATION_TIMELINE])]
+    # The timeline goes first; what else is trimmed depends on the cheatsheets
+    # and code index on disk (the candidate container has real ones).
+    assert len(calls) == 1 and calls[0][0] == 2000
+    assert calls[0][1][0] == TrimSection.CONVERSATION_TIMELINE
     assert "CONVERSATION TIMELINE" not in system
     # Protected: identity, the Here & Now block, the task instruction.
     assert "GAIA" in system
