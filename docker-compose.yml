@@ -93,6 +93,9 @@ services:
       # env). Rollback: CORE_GPU_MODEL_PATH=/models/core (torch, NF4).
       - CORE_GPU_MODEL_PATH=${CORE_GPU_MODEL_PATH:-/models/core-gpu.gguf}
       - CORE_VOICE_GPU_PATH=${CORE_VOICE_GPU_PATH:-/models/core-gpu.gguf}
+      # yj81.1: no Neural Handoff replay into a tier's CPU copy as it leaves the GPU:
+      # it carried nothing and held the gear back (23 s). 1 = the old replay.
+      - NEURAL_HANDOFF_REPLAY_OUTGOING=${NEURAL_HANDOFF_REPLAY_OUTGOING:-0}
       - WARM_POOL_DIR=/warm_pool
       - ORCHESTRATOR_DEPLOY_STATE_DIR=/deploy_state
       # /candidate/test: throwaway container, models read-only (host path)

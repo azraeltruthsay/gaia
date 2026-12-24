@@ -226,26 +226,79 @@ def told_plain(text: str, session_id: str, history=None) -> bool:
     return told_here(session_id, stripped, history)
 
 
-def _rows(session_id: str, question: str, top_k: int = 3) -> List[Dict[str, Any]]:
-    from gaia_common.utils.conversation_memory import ConversationMemory, local_day
-    memory = ConversationMemory()
+def _visible_exchanges(history) -> List[Dict[str, Any]]:
+    """The exchanges still in the session's history, oldest first, shaped like
+    the record's: each user message with the reply that followed it."""
+    out: List[Dict[str, Any]] = []
+    pending = None
+    for h in history or []:
+        if not isinstance(h, dict):
+            continue
+        role, text = h.get("role"), str(h.get("content") or "").strip()
+        if role == "user" and text:
+            pending = {"user": text, "reply": "", "ts": h.get("timestamp") or ""}
+        elif role == "assistant" and pending is not None and text:
+            pending["reply"] = text
+            out.append(pending)
+            pending = None
+    return out
+
+
+def _search_visible(exchanges: List[Dict[str, Any]], t: str, top_k: int) -> List[Dict[str, Any]]:
+    """ConversationMemory.recall's scoring, over the visible exchanges."""
+    from gaia_common.utils.conversation_memory import MIN_SCORE
+    want = content_terms(t)
+    if not want:
+        return []
+    scored = []
+    for i, rec in enumerate(exchanges):
+        have = content_terms(f"{rec.get('user', '')} {rec.get('reply', '')}")
+        score = len(want & have) / len(want)
+        if score >= MIN_SCORE:
+            scored.append((score, i, rec))
+    scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+    return [rec for _, _, rec in scored[:top_k]]
+
+
+def exchanges_source(session_id: str, history=None):
+    """Where this session's exchanges come from: (latest(n), search(topic, top_k)).
+
+    latest is newest first, like ConversationMemory.latest; search scores like
+    ConversationMemory.recall. A recorded session reads its record. yj81.1: a
+    session with no record (a drill, a service caller) is read from the turns
+    still on screen, since an empty record isn't "nothing was said".
+    """
+    from gaia_common.utils.conversation_memory import ConversationMemory, recorded
+    if recorded(session_id):
+        memory = ConversationMemory()
+        return (lambda n: memory.latest(session_id, n),
+                lambda t, k: memory.recall(session_id, t, top_k=k))
+    shown = _visible_exchanges(history)
+    return (lambda n: list(reversed(shown))[:n],
+            lambda t, k: _search_visible(shown, t, k))
+
+
+def _rows(session_id: str, question: str, top_k: int = 3, history=None) -> List[Dict[str, Any]]:
+    from gaia_common.utils.conversation_memory import local_day
     t = topic(question)
+    latest, search = exchanges_source(session_id, history)
     if asks_what_was_said(question):
         # What they said last, in order: no topic to search for.
-        hits = list(reversed(memory.latest(session_id, _how_many(question))))   # oldest first
+        hits = list(reversed(latest(_how_many(question))))   # oldest first
     else:
-        hits = memory.recall(session_id, t, top_k=top_k) if t else []
+        hits = search(t, top_k) if t else []
     if not hits and (not t or strong_reference(question)):
-        hits = memory.latest(session_id, top_k)
+        hits = latest(top_k)
     return [{"title": "earlier in this conversation",
              "snippet": (f"On {local_day(h.get('ts') or '')}, they said: \"{h.get('user', '')}\""
                          f" and you replied: \"{(h.get('reply') or '')[:300]}\"")}
             for h in hits]
 
 
-def record_result(session_id: str, question: str, top_k: int = 3) -> Dict[str, Any]:
-    """This conversation's record for `question`, in a palace recall's shape."""
-    rows = _rows(session_id, question, top_k)
+def record_result(session_id: str, question: str, top_k: int = 3, history=None) -> Dict[str, Any]:
+    """This conversation's record for `question`, in a palace recall's shape.
+    A session with no record is read from `history` (the turns on screen)."""
+    rows = _rows(session_id, question, top_k, history)
     t = topic(question)
     if rows:
         return {"ok": True, "query": t or question, "source": "this conversation", "note": RECORD_NOTE,
@@ -297,9 +350,9 @@ def palace_result(tool_name: str, action: Optional[str], params: Optional[dict],
                   or (asked_topic and told_here(session_id, asked_topic, history)))
     if not about_here:
         return output
-    rec = record_result(session_id, f"{asked_topic} {question}".strip() if asked_topic else question)
+    rec = record_result(session_id, f"{asked_topic} {question}".strip() if asked_topic else question, history=history)
     if not rec.get("results"):
-        rec = record_result(session_id, asked_topic or question)
+        rec = record_result(session_id, asked_topic or question, history=history)
     dropped = len(output.get("lookups") or [])
     logger.info("ThisConversation: palace recall about this conversation; record (%d) replaces %d lookup(s)",
                 len(rec.get("results") or []), dropped)
