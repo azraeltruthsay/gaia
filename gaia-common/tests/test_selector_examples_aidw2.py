@@ -32,21 +32,21 @@ def store(tmp_path, monkeypatch):
 
 def test_nearest_by_meaning(store):
     e = FakeEmbed()
-    got = X.nearest("Azrael: which rooms are in the operational wing?", e)
+    got = X.nearest("Azrael: which rooms are in the operational wing?", e, operator=True)
     assert got and got[0]["call"].startswith("palace(") and got[0]["similarity"] >= X.MIN_SIMILARITY
-    assert X.nearest("Write a poem about rain", e) == []
+    assert X.nearest("Write a poem about rain", e, operator=True) == []
 
 
 def test_cache_reused_until_file_changes(store):
     e = FakeEmbed()
-    X.nearest("operational wing rooms", e)
+    X.nearest("operational wing rooms", e, operator=True)
     n = e.calls
-    X.nearest("operational wing rooms", e)
+    X.nearest("operational wing rooms", e, operator=True)
     assert e.calls == n + 1          # only the question is encoded again
     import time
     time.sleep(0.01)
     X.add("What's in your technical wing?", "palace(action=navigate, wing=technical)", "turn")
-    X.nearest("operational wing rooms", e)
+    X.nearest("operational wing rooms", e, operator=True)
     assert e.calls == n + 3          # rows re-encoded once, plus the question
 
 

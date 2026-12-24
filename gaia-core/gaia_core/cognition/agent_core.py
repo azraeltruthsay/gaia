@@ -119,6 +119,19 @@ _GCP_SECTIONS = ['HEADER', 'ROUTING', 'MODEL', 'CONTEXT', 'INTENT', 'CONTENT',
 # (7n3) instead of the full analytical scaffolding — keeps the no-confabulation
 # guard but drops the observe/quote/critique frame that diluted the felt line.
 # Mirrors the casual set used in prompt_builder for the lean social anchor.
+def _asker(session_id: str):
+    """(speaker id, is the operator) for this turn's asker; ("", False) unknown.
+    The operator is one asker on every channel (Discord, the CLI, the web)."""
+    try:
+        from gaia_core.models.turn_context import speaker_for
+        sp = speaker_for(session_id) or {}
+        if sp.get("operator") is True:
+            return "operator", True
+        return str(sp.get("id") or ""), False
+    except Exception:
+        return "", False
+
+
 _CASUAL_DELIB_INTENTS = frozenset({
     "chat", "greeting", "farewell", "gratitude", "smalltalk",
     "social", "chitchat", "acknowledgment", "affirmation",
@@ -6229,7 +6242,7 @@ Start your response with the first line of the file."""
                     model=selection_model,
                     temperature=selection_temp,
                     decide=decide,
-                    examples=self._selector_examples(user_input),
+                    examples=self._selector_examples(user_input, session_id),
                 )
         finally:
             if selection_model_name:
@@ -6990,14 +7003,17 @@ Start your response with the first line of the file."""
             logger.debug("Pre-send check failed; sending the draft", exc_info=True)
             return reply, "error"
 
-    def _selector_examples(self, user_input: str) -> str:
+    def _selector_examples(self, user_input: str, session_id: str = "") -> str:
         """aidw.2: the nearest of her earlier questions (by meaning) with the
         call that answered them, for the selector. Empty if the embedding
-        model isn't loaded yet; never waits for it."""
+        model isn't loaded yet; never waits for it. Only the asker's own
+        questions (ihjw): an example holds someone's question word for word."""
         try:
             from gaia_common.utils import selector_examples
             embed = self.model_pool.get_embed_model(timeout=0, lazy_load=False)
-            found = selector_examples.nearest(asking_text(user_input or ""), embed)
+            who, operator = _asker(session_id)
+            found = selector_examples.nearest(asking_text(user_input or ""), embed,
+                                              who=who, operator=operator)
             if found:
                 logger.info("Selector examples: %s", "; ".join(
                     f"{e['call']} ({e['similarity']})" for e in found))
@@ -7019,7 +7035,8 @@ Start your response with the first line of the file."""
             params = {k: v for k, v in (tool.params or {}).items() if not str(k).startswith("_")}
             if _read_only(tool.tool_name, params):
                 selector_examples.add(asking_text(user_input or ""),
-                                      selector_examples.call_label(tool.tool_name, params), source="turn")
+                                      selector_examples.call_label(tool.tool_name, params), source="turn",
+                                      who=_asker(session_id)[0])
         except Exception:
             logger.debug("Selector example not recorded", exc_info=True)
 

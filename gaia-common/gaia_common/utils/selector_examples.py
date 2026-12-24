@@ -47,8 +47,10 @@ def read(limit: int = 0) -> List[dict]:
     return rows[-limit:] if limit else rows
 
 
-def add(question: str, call: str, source: str, ref: str = "") -> bool:
-    """Record an example; False if it is a duplicate or unusable."""
+def add(question: str, call: str, source: str, ref: str = "", who: str = "") -> bool:
+    """Record an example; False if it is a duplicate or unusable. `who`: the
+    asker's speaker id (told_facts.speaker), so the question is only ever
+    shown back to them; "" for her own work and old rows (the operator's)."""
     question = re.sub(r"^[^:\n]{1,64}:\s", "", (question or "").strip(), count=1)  # "Azrael: …"
     parsed = parse_call(call)
     if not question or not parsed:
@@ -60,7 +62,7 @@ def add(question: str, call: str, source: str, ref: str = "") -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"ts": time.time(), "question": question, "call": call.strip(), **parsed,
-                            "source": source, "ref": ref}, ensure_ascii=False) + "\n")
+                            "source": source, "ref": ref, "who": who or ""}, ensure_ascii=False) + "\n")
     return True
 
 
@@ -81,9 +83,21 @@ def _vectors(embed, texts):
     return np.asarray(v, dtype="float32")
 
 
-def nearest(question: str, embed, k: int = 3, min_sim: float = MIN_SIMILARITY) -> List[dict]:
+def shown_to(row: dict, who: str = "", operator: bool = False) -> bool:
+    """An example carries someone's own question, word for word: it is shown
+    to the person who asked it; rows with no asker (her own work, rows from
+    before askers were recorded, mostly the operator's) only to the operator."""
+    asker = row.get("who") or ""
+    if asker:
+        return bool(who) and asker == who
+    return operator
+
+
+def nearest(question: str, embed, k: int = 3, min_sim: float = MIN_SIMILARITY,
+            who: str = "", operator: bool = False) -> List[dict]:
     """The k examples whose questions mean most nearly the same as `question`
-    (cosine similarity of sentence embeddings), above `min_sim`. One per call."""
+    (cosine similarity of sentence embeddings), above `min_sim`. One per call.
+    Only examples shown_to() this asker."""
     question = re.sub(r"^[^:\n]{1,64}:\s", "", (question or "").strip(), count=1)
     if not question or embed is None:
         return []
@@ -102,6 +116,8 @@ def nearest(question: str, embed, k: int = 3, min_sim: float = MIN_SIMILARITY) -
         q = _vectors(embed, [question])[0]
         scored = []
         for r, s in zip(rows, (vecs @ q).tolist()):
+            if not shown_to(r, who, operator):
+                continue
             s += SAMVEGA_BONUS if r.get("source") == "samvega" else 0.0
             if s >= min_sim:
                 scored.append((s, r))

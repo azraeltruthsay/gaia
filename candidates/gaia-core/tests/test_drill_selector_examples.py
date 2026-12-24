@@ -12,7 +12,7 @@ from gaia_core.cognition.agent_core import AgentCore
 
 def _spy(monkeypatch):
     seen = []
-    monkeypatch.setattr(selector_examples, "add", lambda q, call, source, ref="": seen.append((q, call, source)) or True)
+    monkeypatch.setattr(selector_examples, "add", lambda q, call, source, ref="", who="": seen.append((q, call, source)) or True)
     return seen
 
 

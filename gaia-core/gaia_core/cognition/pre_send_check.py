@@ -209,7 +209,8 @@ def _remember(question: str, call: str, session_id: str = "") -> None:
         return
     try:
         from gaia_common.utils import selector_examples
-        selector_examples.add(question, call, source="presend")
+        from gaia_core.cognition.agent_core import _asker
+        selector_examples.add(question, call, source="presend", who=_asker(session_id)[0])
     except Exception:
         logger.debug("Pre-send check: example not recorded", exc_info=True)
 
