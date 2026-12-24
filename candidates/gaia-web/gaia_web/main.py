@@ -124,17 +124,32 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, title="GAIA Web Gateway")
 
-# Inter-service HMAC authentication
-# NOTE: gaia-web is special — it serves users directly, so we need to
-# allow unauthenticated access to user-facing routes (/, /static, /dashboard)
-# while requiring auth on API routes called by other services.
+# Operator auth at the edge (edge_auth.py): /login, /logout and GET /health are
+# open; everything else, websockets included, needs the operator session, the
+# operator token as a bearer, or a service signature. WEB_AUTH_MODE=log|enforce.
+# The service HMAC middleware isn't added here: edge_auth accepts a valid
+# signature itself, and gaia-web's open paths are its own exact set.
+from gaia_web.edge_auth import EdgeAuthMiddleware, build_router as _build_login_router
+from gaia_common.utils.trusted_host import TrustedHostMiddleware
+
+app.add_middleware(EdgeAuthMiddleware)
+# Added last, so it runs first: a request for another Host never reaches auth.
+app.add_middleware(TrustedHostMiddleware, service="gaia-web")
+app.include_router(_build_login_router())
+
+
+class _NoDotStaticFiles(StaticFiles):
+    """StaticFiles that never serves a file or directory whose name starts with '.'."""
+
+    def lookup_path(self, path):
+        if any(part.startswith(".") for part in path.replace("\\", "/").split("/")):
+            return "", None
+        return super().lookup_path(path)
+
+
+
+# Every call from this process to a gaia-* host carries a signature.
 try:
-    from gaia_common.utils.service_auth import AuthMiddleware, _PUBLIC_PATHS
-    if AuthMiddleware:
-        # Add user-facing paths to the public list
-        _PUBLIC_PATHS.update({"/", "/dashboard", "/static", "/api/activations"})
-        app.add_middleware(AuthMiddleware, service="gaia-web")
-    # Every call from this process to a gaia-* host carries a signature.
     from gaia_common.utils.service_auth import install_outbound_signing
     install_outbound_signing()
 except ImportError:
@@ -159,7 +174,7 @@ async def dashboard_redirect():
 
 # Mount static assets at /static
 if static_dir.exists():
-    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    app.mount("/static", _NoDotStaticFiles(directory=str(static_dir)), name="static")
 
 # Include routers
 # NOTE: Most routers define their own /api/<name> prefix internally,

@@ -1590,6 +1590,19 @@
     "sleep"
    ]
   },
+  "TERMINAL_ENABLED": {
+   "does": "gaia-web's container terminal websocket; off by default, and when on it needs the operator session and a same-origin request.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "edge"
+   ]
+  },
   "THOUGHT_SEED_MAX_PENDING": {
    "does": "Cap on the thought-seed backlog; planters back off, heartbeat prunes.",
    "kind": "tuning",
@@ -1636,6 +1649,19 @@
     "gear"
    ]
   },
+  "TRUSTED_HOST_MODE": {
+   "does": "Host header allowlist on every HTTP service: log (default) logs foreign Host headers; enforce answers them 400.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "edge"
+   ]
+  },
   "TRUSTED_SITES_MODE": {
    "does": "gaia-mcp: enforce reads only sites whose web_trust_domain approval is signed with the pin key; log (default) still reads unsigned ones and logs each.",
    "kind": "safety",
@@ -1675,6 +1701,22 @@
    "measured_cost": null,
    "touches": [
     "observer"
+   ]
+  },
+  "WEB_AUTH_MODE": {
+   "does": "gaia-web operator login and dashboard-header check: log (default) logs what enforce would refuse; enforce requires the session, bearer token or service signature.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "TRUSTED_HOST_MODE",
+    "TERMINAL_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "edge"
    ]
   }
  }

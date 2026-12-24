@@ -19,6 +19,8 @@
 # Both containers expose OpenAI-compatible API on their respective ports.
 # Use --quantization fp8 for on-the-fly quantization (no pre-quantized weights needed).
 
+# Published ports bind to 127.0.0.1. For remote access over WireGuard, set
+# WG_BIND in .env to the wg0 address and use "${WG_BIND}:<host>:<container>".
 services:
   # ─────────────────────────────────────────────────────────────────────
   # Qwen3.5-4B-Abliterated (BASE — not identity-baked)
@@ -36,7 +38,7 @@ services:
       - VLLM_WORKER_MULTIPROC_METHOD=spawn
 
     ports:
-      - "7778:7778"
+      - "127.0.0.1:7778:7778"
 
     command: >
       /models/Qwen3.5-4B-Abliterated
@@ -87,7 +89,7 @@ services:
       - VLLM_WORKER_MULTIPROC_METHOD=spawn
 
     ports:
-      - "7779:7779"
+      - "127.0.0.1:7779:7779"
 
     command: >
       /models/Huihui-Qwen3-8B-abliterated-v2
@@ -138,7 +140,7 @@ services:
       - VLLM_WORKER_MULTIPROC_METHOD=spawn
 
     ports:
-      - "7780:7780"
+      - "127.0.0.1:7780:7780"
 
     command: >
       /models/Huihui-Qwen3-8B-abliterated-v2-merged

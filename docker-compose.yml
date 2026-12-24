@@ -546,6 +546,11 @@ services:
       - GAIA_ENV=${GAIA_ENV:-development}
       - GAIA_BLUEPRINTS_ROOT=/knowledge/blueprints
       - FILE_ROOTS=project:/app,knowledge:/knowledge
+      # Operator login and edge checks: log first, then enforce (harden-log: lines).
+      - WEB_AUTH_MODE=${WEB_AUTH_MODE:-log}
+      - TRUSTED_HOST_MODE=${TRUSTED_HOST_MODE:-log}
+      - TERMINAL_ENABLED=${TERMINAL_ENABLED:-0}
+      - WG_BIND=${WG_BIND:-}
       - SHARED_DIR=/shared
       # Service endpoints (configurable for candidate injection)
       - CORE_ENDPOINT=${CORE_ENDPOINT:-http://gaia-core:6415}
@@ -581,7 +586,10 @@ services:
       - TRANSLATE_ENDPOINT=${TRANSLATE_ENDPOINT:-http://gaia-translate:5000}
 
     ports:
-      - "0.0.0.0:6414:6414"
+      # Loopback only. Remote access over WireGuard: set WG_BIND in .env to the
+      # wg0 address (and keep WEB_AUTH_MODE=enforce), then uncomment:
+      # - "${WG_BIND}:6414:6414"
+      - "127.0.0.1:6414:6414"
 
     networks:
       - gaia-net
@@ -607,6 +615,7 @@ services:
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
       - discord_bot_token
+      - gaia_web_operator_token   # operator login (edge_auth.py)
 
   # ═══════════════════════════════════════════════════════════════════════════
   # gaia-study: The Subconscious - Background processing
@@ -1324,6 +1333,9 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/kanka_api_key
   discord_bot_token:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/discord_bot_token
+  gaia_web_operator_token:
+    # gaia-web's operator login: a long random token (32+ characters).
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_web_operator_token
   gaia_service_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
   gaia_cli_key:

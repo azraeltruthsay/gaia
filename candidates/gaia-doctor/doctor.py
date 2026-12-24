@@ -4792,8 +4792,63 @@ def _close_old_log_indexes(today=None) -> dict:
             "open_days": LOG_OPEN_DAYS, "at": datetime.now(timezone.utc).isoformat()}
 
 
+# Host header allowlist (TRUSTED_HOST_MODE=log|enforce, default log): the
+# shared check from gaia-common when it's importable, else the same rule here.
+try:
+    from gaia_common.utils.trusted_host import check_host as _check_host
+except ImportError:
+    _TH_LOG_EVERY_S = 300.0
+    _th_last_logged = {}
+
+    def _check_host(service, header, method, path, client="?"):
+        if path == "/health" and method in ("GET", "HEAD"):
+            return True
+        raw = os.environ.get("TRUSTED_HOSTS", "")
+        hosts = {h.strip().lower() for h in raw.split(",") if h.strip()}
+        if not hosts:
+            hosts = {"localhost", "127.0.0.1", "::1", service, service + "-candidate"}
+            try:
+                import socket
+                hosts.add(socket.gethostname().lower())
+            except OSError:
+                pass
+        for extra in (os.environ.get("TRUSTED_HOSTS_EXTRA", ""), os.environ.get("WG_BIND", "")):
+            hosts |= {h.strip().lower() for h in extra.split(",") if h.strip()}
+        name = (header or "").strip().lower()
+        if name.startswith("["):
+            name = name[1:name.find("]")] if "]" in name else ""
+        elif name.count(":") == 1:
+            name = name.split(":", 1)[0]
+        if name and (name in hosts or any(h.startswith("*.") and name.endswith(h[1:]) for h in hosts)):
+            return True
+        mode = os.environ.get("TRUSTED_HOST_MODE", "log").strip().lower()
+        enforce = mode == "enforce"
+        key = (name, client)
+        now = time.monotonic()
+        if enforce or now - _th_last_logged.get(key, -_TH_LOG_EVERY_S) >= _TH_LOG_EVERY_S:
+            _th_last_logged[key] = now
+            log.warning("harden-log: trusted-host %s Host=%r %s %s from %s (%s)",
+                        "refused" if enforce else "would refuse", header, method, path, client, service)
+        return not enforce
+
+
 class DoctorHandler(BaseHTTPRequestHandler):
+    def _host_ok(self):
+        client = self.client_address[0] if self.client_address else "?"
+        if _check_host("gaia-doctor", self.headers.get("Host"), self.command,
+                       self.path.split("?", 1)[0], client):
+            return True
+        body = b"Invalid host header"
+        self.send_response(400)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def do_GET(self):
+        if not self._host_ok():
+            return
         if self.path == "/health":
             self._json_response(200, {"status": "healthy", "service": "gaia-doctor"})
         elif self.path == "/status":
@@ -4864,6 +4919,8 @@ class DoctorHandler(BaseHTTPRequestHandler):
             self._json_response(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._host_ok():
+            return
         content_length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(content_length) if content_length > 0 else b""
         if not _svc_check_post(self, raw):

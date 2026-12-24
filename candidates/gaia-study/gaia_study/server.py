@@ -172,6 +172,13 @@ def create_app() -> FastAPI:
         version="0.1.0",
     )
 
+    # Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+    try:
+        from gaia_common.utils.trusted_host import install as _install_trusted_host
+        _install_trusted_host(app, "gaia-study")
+    except ImportError:
+        pass
+
     # Indexer instances (lazy loaded per knowledge base)
     indexers: Dict[str, VectorIndexer] = {}
 

@@ -142,3 +142,31 @@ def read_file_scope_mode() -> str:
     """READ_FILE_SCOPE_MODE: "log" or "enforce"; anything else reads as log."""
     raw = os.getenv("READ_FILE_SCOPE_MODE", "log").strip().lower()
     return "enforce" if raw == "enforce" else READ_FILE_SCOPE_MODE_DEFAULT
+
+# Edge hardening switches. "log" lets a request through and logs, at WARNING
+# with the prefix "harden-log:", what enforce would refuse; "enforce" refuses.
+_MODES = ("log", "enforce")
+
+
+def _mode(name: str, raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if value in _MODES:
+        return value
+    if value:
+        logger.warning("%s=%r is not one of %s; using log", name, raw, "/".join(_MODES))
+    return "log"
+
+
+def web_auth_mode() -> str:
+    """WEB_AUTH_MODE: gaia-web's operator login and dashboard-header check."""
+    return _mode("WEB_AUTH_MODE", os.getenv("WEB_AUTH_MODE", "log"))
+
+
+def trusted_host_mode() -> str:
+    """TRUSTED_HOST_MODE: the Host header allowlist on every HTTP service."""
+    return _mode("TRUSTED_HOST_MODE", os.getenv("TRUSTED_HOST_MODE", "log"))
+
+
+def terminal_enabled() -> bool:
+    """TERMINAL_ENABLED: gaia-web's container terminal websocket. Off unless set."""
+    return truthy(os.getenv("TERMINAL_ENABLED", "0"))

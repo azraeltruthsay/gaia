@@ -173,6 +173,13 @@ try:
 except ImportError:
     pass
 
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-audio")
+except ImportError:
+    pass
+
 
 # ── Health & Status ───────────────────────────────────────────────────
 

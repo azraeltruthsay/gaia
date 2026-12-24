@@ -714,6 +714,13 @@ try:
 except ImportError:
     pass
 
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-core")
+except ImportError:
+    pass
+
 # Register GPU management endpoints (used by orchestrator for sleep/wake handoff)
 from gaia_core.api.gpu_endpoints import router as gpu_router
 app.include_router(gpu_router)

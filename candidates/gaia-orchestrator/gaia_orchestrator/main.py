@@ -229,6 +229,13 @@ try:
 except ImportError:
     logger.warning("service auth unavailable; orchestrator routes are unchecked")
 
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-orchestrator")
+except ImportError:
+    pass
+
 
 # =============================================================================
 # Health & Status Endpoints

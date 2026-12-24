@@ -74,6 +74,13 @@ try:
 except ImportError:
     pass  # gaia_common not available — skip auth
 
+# Host header allowlist, outermost (TRUSTED_HOST_MODE=log|enforce).
+try:
+    from gaia_common.utils.trusted_host import install as _install_trusted_host
+    _install_trusted_host(app, "gaia-mcp")
+except ImportError:
+    pass
+
 
 @app.on_event("shutdown")
 async def _shutdown():
