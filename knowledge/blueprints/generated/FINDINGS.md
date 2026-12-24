@@ -9,7 +9,6 @@ None.
 ## Env: candidate differs from production
 
 - gaia-core `CORE_ENDPOINT`: prod `None`, candidate `http://gaia-core-candidate:6415`
-- gaia-core `GAIA_BACKEND`: prod `auto`, candidate `gpu_prime`
 - gaia-core `GAIA_FORCE_CPU`: prod `0`, candidate `1`
 - gaia-core `GAIA_IS_CANDIDATE`: prod `None`, candidate `1`
 - gaia-core `MCP_LITE_ENDPOINT`: prod `None`, candidate `http://gaia-mcp:8765/jsonrpc`
@@ -28,13 +27,11 @@ None.
 - gaia-core `AFFECT_APPRAISAL_ENABLED`: `'0'` / `(required)`
 - gaia-core `CORE_CPU_ENDPOINT`: `'http://localhost:8092'` / `(required)` / `None` / `os.environ.get('NANO_INFERENCE_ENDPOINT', 'http://`
 - gaia-core `CORE_ENDPOINT`: `'http://gaia-core:6415'` / `'http://localhost:6416'`
-- gaia-core `GAIA_BACKEND`: `''` / `None`
 - gaia-core `GAIA_REPO_ROOT`: `'/gaia/GAIA_Project'` / `str(codemind_tests.REPO_ROOT)`
 - gaia-core `GAIA_USER_TZ`: `'America/Los_Angeles'` / `None`
 - gaia-core `KNOWLEDGE_DIR`: `''` / `'/knowledge'`
 - gaia-core `MCP_ENDPOINT`: `'http://gaia-mcp:8765/jsonrpc'` / `None`
 - gaia-core `NANO_ENDPOINT`: `'http://localhost:8092'` / `None`
-- gaia-core `OBSERVER_USE_LLM`: `False` / `None`
 - gaia-core `PRIME_ENDPOINT`: `'http://gaia-prime:7777'` / `None`
 - gaia-orchestrator `CORE_INFERENCE_ENDPOINT`: `'http://gaia-core:8092'` / `cfg.get_inference_endpoint('core') or 'http://gaia` / `cfg['inference_endpoints'].get('core', 'http://gai`
 - gaia-orchestrator `CORE_MODEL_PATH`: `'/models/core'` / `cfg.model_path('core', 'merged') or '/models/core'`
