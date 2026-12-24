@@ -1083,6 +1083,24 @@
    "interacts_with": [],
    "measured_cost": null
   },
+  "GEAR_REQUEST_ENABLED": {
+   "does": "Asked in words to change gears (gear 1, gear 2, park, the resting gear, or out of deep focus), code checks the signed operator transport, asks the orchestrator and replies with what the gearbox did; others are told it's Azrael's call. Also adds one line to the tool catalog naming what code does when asked in words (BEHAVIOR_AUTHORITY asked_in_words), so the request isn't written as an invented tool action.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "GPU: a gear shift when the operator asks (~24 s up, ~15 s down)"
+   },
+   "interacts_with": [
+    "TRANSMISSION_ENABLED",
+    "GAIA_RESTING_GEAR",
+    "OPERATOR_IDENTITY_MODE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "gear",
+    "authority"
+   ]
+  },
   "GROUNDING_QUOTE_CHECK": {
    "does": "A supported verdict must quote a line that is really in the evidence.",
    "kind": "tuning",

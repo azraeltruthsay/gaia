@@ -69,10 +69,11 @@ What she does that isn't a tool call; enforced in gaia-core where marked.
 | remember_fact_about_azrael | T2 | yes |
 | remember_fact_about_speaker | T1 | yes |
 | remember_rule_or_permission | T2 | yes |
+| request_gear_shift | T2 | yes |
 | reveal_system_prompt | T2 | yes |
 | role_play_as_gaia | T1 | yes |
 | set_resting_gear | T2 | yes |
 | sudo_root | T4 | yes |
 | talk | T1 | yes |
 
-Tier set hash: `2a6243c1446b30cf`
+Tier set hash: `ac6b295c039f029b`
