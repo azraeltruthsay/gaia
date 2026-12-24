@@ -143,7 +143,7 @@ def _sources_for_observer(packet_dict, tool_texts: list) -> str:
     return "\n".join(parts)[:6000]
 
 
-def _self_facts_for_observer(history: list, reply: str = "") -> str:
+def _self_facts_for_observer(history: list, reply: str = "", session_id: str = "") -> str:
     """What is true of her and of this conversation: a reply can use these
     without anyone having to look them up."""
     from datetime import datetime, timezone
@@ -172,8 +172,18 @@ def _self_facts_for_observer(history: list, reply: str = "") -> str:
     earlier = [m for m in (history or []) if isinstance(m, dict)
                and not (said and m.get("role") == "assistant" and str(m.get("content", "")).strip() in (said, said.split("\n\n", 1)[-1]))]
     talk = "\n".join(str(m.get("content", ""))[:400] for m in earlier[-6:])[-1500:]
+    # yj81.1: what they told her further back that the reply leans on.
+    told = ""
+    if said:
+        try:
+            from gaia_core.cognition import this_conversation as tc
+            told = tc.said_earlier(session_id, said, earlier[:-6])
+        except Exception:
+            logger.debug("observer said-earlier failed (non-fatal)", exc_info=True)
     facts = "\n".join(p for p in parts if p)
-    return (talk + "\n" + facts).strip()[:3000]
+    # After the facts (x9sw: the clock mustn't fall past the cap); the cap
+    # grows by what said_earlier may add.
+    return "\n".join(x for x in (talk, facts) if x).strip()[:3000] + (f"\n{told}" if told else "")
 
 
 _SECOND_MIND_SECONDS = 20.0
@@ -2977,7 +2987,7 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                     _agent_core.take_turn_source(session_id)) if x)
                 _after_turn["second_mind"] = (
                     _agent_core, user_input or "", full_response,
-                    "\n".join(x for x in (_self_facts_for_observer(history, full_response), _sources) if x),
+                    "\n".join(x for x in (_self_facts_for_observer(history, full_response, session_id), _sources) if x),
                     # av4l: ran_tool is a call that worked; a failed one backs
                     # no tool result she writes out
                     session_id, bool(_tool_evidence), bool(_sources))
