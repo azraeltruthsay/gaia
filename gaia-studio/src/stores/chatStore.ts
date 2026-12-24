@@ -132,6 +132,8 @@ export interface ChatStoreState {
     opts?: { images?: Array<{ file: File; name: string; preview: string }>; audio?: { file: File; name: string; durationLabel: string } | null },
   ) => Promise<void>;
   loadRestingGear: () => Promise<void>;
+  /** Stop the reply she's writing in the active conversation (yj81.1). */
+  stopReply: () => Promise<boolean>;
   setRestingGear: (gear: '1' | '2') => Promise<void>;
 }
 
@@ -406,6 +408,17 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       updateStreamMsg(streamMsgId, { type: 'system', text: `Connection error: ${(err as Error).message}` });
     } finally {
       set({ sending: false });
+    }
+  },
+
+  stopReply: async () => {
+    const conv = get().conversations[get().activeId];
+    if (!conv) return false;
+    try {
+      const r = await api.stopReply(conv.sessionId);
+      return Boolean(r?.stopped);
+    } catch {
+      return false;
     }
   },
 

@@ -59,6 +59,11 @@ export const api = {
       '/api/system/lifecycle/resting_gear',
       { gear, shift_now: true, set_by: 'gaia-studio' },
     ),
+  // yj81.1: stop her reply on this web chat session (the stop button)
+  stopReply: (sessionId: string) =>
+    postJson<{ ok?: boolean; stopped?: boolean; error?: string }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/abort`,
+    ),
   getConsciousness: () => reqJson<Record<string, unknown>>('/api/system/consciousness'),
   shiftConsciousness: (target: string) => postJson<Record<string, unknown>>(`/api/system/consciousness/${encodeURIComponent(target)}`),
   cancelInference: (tier: string) => postJson<Record<string, unknown>>(`/api/system/inference/${encodeURIComponent(tier)}/cancel`),

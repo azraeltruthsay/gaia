@@ -54,6 +54,11 @@ export const ChatPane: React.FC = () => {
   const addToPool = useChatStore((s) => s.addToPool);
   const clearHistory = useChatStore((s) => s.clearHistory);
   const sendMessage = useChatStore((s) => s.sendMessage);
+  const stopReply = useChatStore((s) => s.stopReply);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    if (!sending) setStopping(false);
+  }, [sending]);
   const loadRestingGear = useChatStore((s) => s.loadRestingGear);
   const setRestingGear = useChatStore((s) => s.setRestingGear);
 
@@ -561,19 +566,36 @@ export const ChatPane: React.FC = () => {
               style={{ color: 'var(--text-primary)' }}
             />
 
-            <button
-              type="button"
-              disabled={sending || (!input.trim() && attachedImages.length === 0 && !attachedAudio)}
-              onClick={() => void handleSend()}
-              className="p-2 rounded-xl font-medium transition-all cursor-pointer disabled:opacity-35"
-              style={{
-                background: 'linear-gradient(135deg, var(--accent-core), var(--accent-prime))',
-                color: '#060811',
-              }}
-              title="Send message"
-            >
-              <Send className="w-4 h-4" />
-            </button>
+            {sending ? (
+              <button
+                type="button"
+                disabled={stopping}
+                onClick={() => {
+                  setStopping(true);
+                  void stopReply();
+                }}
+                className="p-2 rounded-xl font-medium transition-all cursor-pointer disabled:opacity-35"
+                style={{ background: 'var(--accent-danger)', color: '#ffffff' }}
+                title="Stop her reply"
+                aria-label="Stop her reply"
+              >
+                <Square className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={sending || (!input.trim() && attachedImages.length === 0 && !attachedAudio)}
+                onClick={() => void handleSend()}
+                className="p-2 rounded-xl font-medium transition-all cursor-pointer disabled:opacity-35"
+                style={{
+                  background: 'linear-gradient(135deg, var(--accent-core), var(--accent-prime))',
+                  color: '#060811',
+                }}
+                title="Send message"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
           </div>
           <div className="flex items-center justify-between px-2 pt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
             <span>Enter to send · Shift+Enter newline · Drop image or click mic</span>
