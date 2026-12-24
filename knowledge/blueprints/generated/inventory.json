@@ -1871,7 +1871,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2880"
+     "candidates/gaia-doctor/doctor.py:2900"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2033,7 +2033,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2939"
+     "candidates/gaia-doctor/doctor.py:2959"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2337,6 +2337,34 @@
     ],
     "touches": [],
     "type": "toggle"
+   },
+   "EGRESS_BLOCKED_NETS": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "172.28.0.0/16"
+    ],
+    "does": "gaia-mcp web tools: extra CIDRs (default the Docker network 172.28.0.0/16) never opened, beside loopback, private and link-local.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-mcp/gaia_mcp/egress_guard.py:32"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-mcp"
+    ],
+    "touches": [
+     "web"
+    ],
+    "type": "value"
    },
    "ENABLE_DISCORD": {
     "candidate": {
@@ -4381,7 +4409,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:2831"
+     "candidates/gaia-doctor/doctor.py:2851"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -4452,6 +4480,35 @@
      "judge"
     ],
     "type": "toggle"
+   },
+   "MCP_SPEAKER_MODE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "log|enforce (default log): refuse T2 tool calls with no speaker, T3 requests from non-operators, and approval codes not sent by Azrael; log mode only logs (harden-log:).",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:109"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "authority",
+     "approval"
+    ],
+    "type": "mode"
    },
    "OBSERVER_FORCE_LLM": {
     "candidate": {},
@@ -4553,6 +4610,34 @@
     ],
     "type": "toggle"
    },
+   "OPERATOR_IDENTITY_MODE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "log (default): the packet's source label still decides who the operator is, and turns enforce would not treat as the operator are logged (harden-log:); enforce: operator only from a signed request (X-GAIA-Auth) or the signed CLI, never for a packet with no source.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:126"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "authority"
+    ],
+    "type": "mode"
+   },
    "ORCHESTRATOR_DEBUG": {
     "candidate": {},
     "candidate_only": false,
@@ -4595,7 +4680,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-common/gaia_common/utils/outbound_privacy.py:58"
+     "candidates/gaia-common/gaia_common/utils/outbound_privacy.py:64"
     ],
     "resources": null,
     "services": [
@@ -4857,6 +4942,34 @@
      "affect"
     ],
     "type": "toggle"
+   },
+   "QUOTED_TOOL_CALL_MODE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "log (default): a tool call inside a fenced code block of a reply still runs and is logged (harden-log:); enforce: it is shown as text. Calls in quotes, blockquotes and inline code are always shown, never run.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/flag_defaults.py:132"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common"
+    ],
+    "touches": [
+     "tools"
+    ],
+    "type": "mode"
    },
    "READING_ENABLED": {
     "candidate": {},
@@ -5212,7 +5325,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4313"
+     "candidates/gaia-doctor/doctor.py:4333"
     ],
     "resources": {
      "hardware": "GPU",
@@ -5354,6 +5467,34 @@
      "gear"
     ],
     "type": "toggle"
+   },
+   "TRUSTED_SITES_MODE": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "log"
+    ],
+    "does": "gaia-mcp: enforce reads only sites whose web_trust_domain approval is signed with the pin key; log (default) still reads unsigned ones and logs each.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "safety",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-mcp/gaia_mcp/web_tools.py:234"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-mcp"
+    ],
+    "touches": [
+     "web"
+    ],
+    "type": "mode"
    },
    "USE_REAL_TRAINING": {
     "candidate": {},
