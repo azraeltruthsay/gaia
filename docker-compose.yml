@@ -423,6 +423,11 @@ services:
       - GAIA_CPP_MMPROJ=/models/core-mmproj.gguf
       - GAIA_CPP_IMAGE_TOKENS=280
       - GAIA_CPP_KV_TYPE_GPU=q8_0
+      # idr0.7.2: audio in the stock Gemma 4 format (the ear was evaluated in it), and a
+      # speech ear (LoRA, per request) attached only when the detector hears speech
+      # (held-out WER 0.160 -> 0.080). GAIA_AUDIO_DETECT=0 puts the ear on every audio turn.
+      - GAIA_AUDIO_STOCK_FORMAT=1
+      - GAIA_AUDIO_EARS=speech=core12b_ear_v1_ckpt500
       # ojwf: a turn makes ~6 different Core calls; 2 LRU slots thrashed
       # (1.5% reuse). ~180 KB/token on the 12B, so 6 slots stay well under 2 GB of RAM.
       - GAIA_CPP_KV_SNAPSHOTS=6
