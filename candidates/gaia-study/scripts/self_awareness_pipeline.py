@@ -116,6 +116,7 @@ STAGES = [
 GGUF_STAGES = ["GGUF_CORE", "GGUF_NANO"]
 
 DOCTOR_ENDPOINT = os.environ.get("DOCTOR_ENDPOINT", "http://gaia-doctor:6419")
+SMOKE_TARGET = os.environ.get("PIPELINE_SMOKE_TARGET", "prime")
 
 NANO_STAGES = {"TRAIN_NANO", "MERGE_NANO", "DEPLOY_NANO"}
 NANO_GGUF_STAGES = {"GGUF_NANO"}
@@ -1296,7 +1297,9 @@ def stage_cognitive_smoke(ctx: PipelineContext) -> StageResult:
 
     try:
         # Trigger battery run via doctor
-        result = http_post(f"{DOCTOR_ENDPOINT}/cognitive/run", timeout=10)
+        # The pipeline trains and deploys Prime, so Prime is asked (i8cd.2:
+        # the target is always named, never left to a default).
+        result = http_post(f"{DOCTOR_ENDPOINT}/cognitive/run", {"target": SMOKE_TARGET}, timeout=10)
         logger.info("Battery triggered: %s", result)
 
         # Poll for completion (max 10 minutes)

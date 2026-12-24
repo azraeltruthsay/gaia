@@ -2207,6 +2207,7 @@ function systemPanel() {
     gpuOwner: '--',
     alignment: '--',
     alignmentClass: '',
+    alignmentDetail: '',
     cogMonitorText: '--',
     cogMonitorClass: '',
     registryText: '--',
@@ -2303,6 +2304,14 @@ function systemPanel() {
           this.alignment = data.alignment || 'UNKNOWN';
           const cls = { 'SELF_ALIGNED': 'ok', 'ALIGNED': 'ok', 'PARTIAL': 'warn', 'UNTRAINED': 'error', 'UNKNOWN': '' };
           this.alignmentClass = cls[this.alignment] || '';
+          // i8cd.10: which tier and model the tag measured, how old; stale
+          // once the weights, a flag or the week moved on.
+          const badge = alignmentBadge(data);
+          if (badge) {
+            this.alignment = badge.alignment || this.alignment;
+            this.alignmentClass = badge.stale ? 'warn' : (cls[this.alignment] || '');
+            this.alignmentDetail = badge.text + (badge.stale && badge.stale_reasons ? ' (' + badge.stale_reasons.join('; ') + ')' : '');
+          }
         }
       } catch { this.alignment = '--'; }
     },
@@ -3688,6 +3697,28 @@ function chaosPanel() {
 
 // ── Cognitive Battery Panel ────────────────────────────────────────────────
 
+// The badge to show: the two-tier alignment run when it is newer than the
+// last whole battery (one line per tier), else the battery's own (i8cd.10).
+function alignmentBadge(data) {
+  if (!data) return null;
+  const run = data.alignment_run;
+  if (data.badge_source === 'alignment_run' && run && run.badges) {
+    const tiers = Object.values(run.badges);
+    if (tiers.length) {
+      const stale = tiers.some(b => b.stale);
+      const worst = ['UNTRAINED', 'PARTIAL', 'UNKNOWN', 'ALIGNED', 'SELF_ALIGNED']
+        .find(l => tiers.some(b => (b.alignment || 'UNKNOWN') === l)) || 'UNKNOWN';
+      return {
+        alignment: worst,
+        stale: stale,
+        stale_reasons: tiers.flatMap(b => b.stale_reasons || []),
+        text: tiers.map(b => b.text).join(' | ') + (run.verdict ? ' · ' + run.verdict : ''),
+      };
+    }
+  }
+  return data.badge || null;
+}
+
 function cognitivePanel() {
   return {
     running: false,
@@ -3696,6 +3727,9 @@ function cognitivePanel() {
     failures: [],
     bySection: {},
     selectedSection: '',
+    selectedTarget: '',
+    badgeText: '',
+    badgeStale: false,
     showResults: false,
     _timer: null,
 
@@ -3716,6 +3750,9 @@ function cognitivePanel() {
           this.running = data.running || false;
           this.alignment = data.alignment || 'UNKNOWN';
           if (data.last_run) this.lastRun = data.last_run;
+          const badge = alignmentBadge(data);
+          this.badgeText = badge ? badge.text : '';
+          this.badgeStale = !!(badge && badge.stale);
         }
       } catch {}
       // If we have results, fetch full details for failures/sections
@@ -3744,6 +3781,8 @@ function cognitivePanel() {
       try {
         const body = {};
         if (this.selectedSection) body.section = this.selectedSection;
+        // Empty: the doctor asks the voice of the current gear (i8cd.2).
+        if (this.selectedTarget) body.target = this.selectedTarget;
         await fetch('/api/system/cognitive/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

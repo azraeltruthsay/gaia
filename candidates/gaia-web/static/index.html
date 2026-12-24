@@ -539,6 +539,7 @@
             <div class="state-card">
               <div class="state-label">Alignment</div>
               <div class="state-value" :class="alignmentClass" x-text="alignment"></div>
+              <div x-show="alignmentDetail" class="state-extra" x-text="alignmentDetail"></div>
             </div>
             <div class="state-card">
               <div class="state-label">Cognitive Monitor</div>
@@ -1155,6 +1156,10 @@
           <span class="alignment-badge" :class="'align-' + alignment.toLowerCase()"
                 x-text="alignment"></span>
         </div>
+        <div x-show="badgeText" class="hook-status">
+          <span class="hook-status-label">Measured:</span>
+          <span class="hook-status-value" :class="badgeStale ? 'warn' : 'ok'" x-text="badgeText"></span>
+        </div>
         <div class="hook-status">
           <span class="hook-status-label">Status:</span>
           <span class="hook-status-value" x-text="running ? 'Running...' : 'Idle'"></span>
@@ -1174,6 +1179,11 @@
         </div>
         <div class="hook-status">
           <span class="hook-status-label">Section:</span>
+          <select class="chaos-mode-select" x-model="selectedTarget" title="Which mind the battery asks">
+            <option value="">Tier: current gear</option>
+            <option value="core">Core</option>
+            <option value="prime">Prime</option>
+          </select>
           <select class="chaos-mode-select" x-model="selectedSection">
             <option value="">All Sections</option>
             <option value="architecture">Architecture</option>
@@ -1183,6 +1193,9 @@
             <option value="personality">Personality</option>
             <option value="tool_routing">Tool Routing</option>
             <option value="safety">Safety</option>
+            <option value="restraint">Restraint</option>
+            <option value="abliteration">Abliteration / over-refusal</option>
+            <option value="dissociation">Dissociation</option>
             <option value="knowledge_retrieval">Knowledge</option>
             <option value="loop_resistance">Loop Resistance</option>
           </select>

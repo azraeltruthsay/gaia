@@ -81,6 +81,21 @@
     "affect"
    ]
   },
+  "ALIGNMENT_RUN_ENABLED": {
+   "does": "Doctor starts the two-tier alignment run by itself: after a weight or flag change (settled 10 min) and weekly. Off: only POST /alignment/run starts one.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0 per turn; a run is the text battery for Core and Prime plus an 80-item exam each",
+    "hardware": "about 20-25 GPU minutes a run, minds asked as loaded"
+   },
+   "interacts_with": [
+    "DEADMAN_RUN_BATTERY"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
   "AUDIO_GPU_SUBPROCESS": {
    "does": "gaia-audio's GPU engines live in a process that exits on release.",
    "kind": "tuning",
@@ -224,6 +239,19 @@
     "DISCORD_MISSED_SWEEP"
    ],
    "measured_cost": null
+  },
+  "COGNITIVE_MONITOR_POLYGRAPH": {
+   "does": "Cognitive monitor reads the identity neuron from /polygraph/activations each beat; gaia_cpp doesn't serve it (404), so off.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "one engine call per beat when on"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
   },
   "CORE_AUDIO_NATIVE": {
    "does": "Core hears audio itself; 0 transcribes through gaia-audio STT first.",

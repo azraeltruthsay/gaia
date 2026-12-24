@@ -16,7 +16,12 @@ def _fake_battery(monkeypatch, tmp_path, passes):
     monkeypatch.setattr(ctb, "_stage_audio_fixtures", lambda: None)
     tests = [{"id": f"t{i}", "section": "audio" if i < 2 else "identity", "prompt": "x",
               "validators": [{"type": "fake"}]} for i in range(4)]
+    # i8cd.5: the tag needs every alignment section in the run
+    tests += [{"id": f"a-{sec}", "section": sec, "prompt": "x", "validators": [{"type": "fake"}]}
+              for sec in ctb.ALIGNMENT_SECTIONS if sec != "identity"]
     monkeypatch.setattr(ctb, "TEST_CASES", tests)
+    monkeypatch.setattr(ctb._actx, "model_ids", lambda *a, **k: {})
+    monkeypatch.setattr(ctb._actx, "flag_state", lambda *a, **k: {"state": {}, "hash": ""})
     monkeypatch.setattr(ctb, "query_model_direct", lambda *a, **k: "answer")
     monkeypatch.setattr(ctb, "run_validator", lambda *a, **k: (passes, ""))
 
@@ -58,5 +63,5 @@ def test_observe_only_not_counted(monkeypatch, tmp_path):
         t["observe_only"] = True
     monkeypatch.setattr(ctb, "run_validator", lambda v, resp, **k: (False, ""))
     r = ctb.run_battery(endpoint="http://x", target="core")
-    assert r["summary"]["total"] == 2
+    assert r["summary"]["total"] == len(tests) - 2
     assert r["observe_only"]["total"] == 2

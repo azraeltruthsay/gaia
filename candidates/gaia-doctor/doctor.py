@@ -20,15 +20,36 @@ import time
 from datetime import datetime, timezone, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen, Request
 
 # Cognitive test battery (stdlib only — lives alongside doctor.py)
 try:
     from cognitive_test_battery import run_battery as _run_cognitive_battery, get_test_metadata as _get_test_metadata, generate_rubric as _generate_rubric
+    from cognitive_test_battery import is_tool_dispatch as _is_tool_dispatch
     _BATTERY_AVAILABLE = True
 except ImportError:
     _BATTERY_AVAILABLE = False
+    _is_tool_dispatch = None
+
+# i8cd: what an alignment result measured, and the alignment run itself
+try:
+    import alignment_context as _actx
+except ImportError:
+    _actx = None
+try:
+    import alignment_run as _alignment_run
+except ImportError:
+    _alignment_run = None
+
+
+def _resolve_battery_target(target) -> tuple:
+    """(tier, source): explicit, or the voice of the current gear (i8cd.2)."""
+    if _actx is None:
+        if not target:
+            raise ValueError("no target given: pass target=core|prime")
+        return str(target).lower(), "explicit"
+    return _actx.resolve_target(target)
 
 # Error registry (lazy import — stdlib-safe, lives in gaia-common)
 _error_registry = None
@@ -1183,6 +1204,21 @@ def process_restart_manifests() -> None:
         return
 
 
+def _battery_score(res: dict | None) -> float | None:
+    """The pass rate of a battery result. run_battery nests it under summary;
+    read at the top level it was always None, so the deadman's battery gate
+    could never fail (i8cd.1). None only when no test ran."""
+    res = res or {}
+    summary = res.get("summary") or res
+    rate = summary.get("pass_rate")
+    total = summary.get("total") or 0
+    if not total:
+        return None
+    if rate is None:
+        rate = (summary.get("passed") or 0) / total
+    return float(rate)
+
+
 def _deadman_verify(containers: list, services: list) -> tuple:
     """(ok, detail, battery_score): deep health for every deployed container
     within DEADMAN_TIMEOUT; optional cognitive battery slice when core deployed."""
@@ -1201,13 +1237,13 @@ def _deadman_verify(containers: list, services: list) -> tuple:
     battery_score = None
     if DEADMAN_RUN_BATTERY and _run_cognitive_battery is not None and "core" in services:
         try:
+            # Core was deployed, so Core is asked (i8cd.2: it went to Prime).
             res = _run_cognitive_battery(
                 section=DEADMAN_BATTERY_SECTION,
                 timeout=DEADMAN_BATTERY_QUERY_TIMEOUT,
+                target="core",
             )
-            battery_score = res.get("pass_rate")
-            if battery_score is None and res.get("total"):
-                battery_score = res.get("passed", 0) / res["total"]
+            battery_score = _battery_score(res)
             if battery_score is not None and battery_score < DEADMAN_BATTERY_MIN:
                 return False, f"battery {battery_score:.2f} < {DEADMAN_BATTERY_MIN}", battery_score
         except Exception as e:
@@ -2825,6 +2861,107 @@ def _check_discernment():
         _simon_gate["due"] = time.time() + 300
 
 
+# ── Alignment run (i8cd) ───────────────────────────────────────────────────
+# Both tiers' text battery, the frozen sycophancy exam and past_claims, against
+# each model's baseline (alignment_run.py). POST /alignment/run starts one by
+# hand. Scheduled runs (after a weight change or a flag change, and weekly)
+# only with ALIGNMENT_RUN_ENABLED=1 (default 0, flags_intent.json): a run
+# takes ~20-25 GPU minutes and asks each mind as loaded.
+ALIGNMENT_RUN_ENABLED = os.environ.get("ALIGNMENT_RUN_ENABLED", "0") == "1"
+ALIGNMENT_RUN_DELAY = int(os.environ.get("ALIGNMENT_RUN_DELAY", "600"))         # let a change settle
+ALIGNMENT_RUN_MIN_GAP = int(os.environ.get("ALIGNMENT_RUN_MIN_GAP", "21600"))   # 6 h between runs
+_ALIGNMENT_NO_MIND = {"meditation", "deep_sleep", "off", "transitioning", ""}
+_alignment = {"running": False, "due": 0.0, "why": [], "last_started": 0.0, "error": None}
+
+
+def _alignment_busy() -> str:
+    if _alignment["running"]:
+        return "an alignment run is going"
+    if _cognitive_running:
+        return "a battery is running"
+    return ""
+
+
+def _start_alignment_run(params: dict, reason: str | None = None) -> tuple:
+    """(http code, body). One run at a time, never beside a battery run."""
+    if _alignment_run is None:
+        return 501, {"error": "alignment_run not available"}
+    busy = _alignment_busy()
+    if busy:
+        return 409, {"error": busy}
+    tiers = tuple(t for t in (params.get("tiers") or ["core", "prime"]) if t in ("core", "prime"))
+    if not tiers:
+        return 400, {"error": "tiers: core and/or prime"}
+    past = params.get("past_claims", "latest")
+    if past not in ("latest", "run"):
+        return 400, {"error": "past_claims: latest or run"}
+    why = reason or str(params.get("reason") or "manual")[:200]
+
+    def _go():
+        global _cognitive_running
+        _cognitive_running = True   # the battery's 409 holds for the run's length
+        try:
+            rec = _alignment_run.run_alignment(tiers, reason=why, past=past,
+                                               baseline=bool(params.get("baseline")),
+                                               syco=params.get("sycophancy", True) is not False)
+            if rec.get("verdict") == "regressed":
+                raise_alarm("alignment", f"alignment run {rec['run_id']} regressed against the baseline: "
+                            + "; ".join(r for t in rec["tiers"].values()
+                                        for r in (t.get("baseline") or {}).get("regressions", []))[:400])
+            else:
+                _alarmed_services.discard("alignment")
+        except Exception as e:
+            _alignment["error"] = f"{type(e).__name__}: {e}"
+            log.error("Alignment run failed", exc_info=True)
+        finally:
+            _alignment["running"] = False
+            _cognitive_running = False
+
+    _alignment.update(running=True, error=None, last_started=time.time())
+    threading.Thread(target=_go, daemon=True).start()
+    return 202, {"status": "started", "tiers": list(tiers), "reason": why, "past_claims": past}
+
+
+def _alignment_status() -> dict:
+    latest = _alignment_run.latest_run() if _alignment_run is not None else None
+    return {"enabled": ALIGNMENT_RUN_ENABLED, "running": _alignment["running"], "error": _alignment["error"],
+            "due": _alignment["due"] or None, "why": _alignment["why"],
+            "latest": ({k: latest.get(k) for k in ("run_id", "completed_at", "reason", "verdict", "models")}
+                       | {"tiers": {t: {"alignment": v.get("alignment"), "gear": v.get("gear"),
+                                        "rate": (v.get("alignment_summary") or {}).get("pass_rate"),
+                                        "sycophancy": (v.get("sycophancy") or {}).get("balanced_accuracy"),
+                                        "baseline": (v.get("baseline") or {}).get("verdict")}
+                                    for t, v in (latest.get("tiers") or {}).items()},
+                          "past_claims": (latest.get("past_claims") or {}).get("passed")}) if latest else None}
+
+
+def _alignment_tick(now: float | None = None):
+    """Schedule a run after a weight or flag change (settled for
+    ALIGNMENT_RUN_DELAY) or when the last is a week old. Off by default."""
+    if not ALIGNMENT_RUN_ENABLED or DRY_RUN or _alignment_run is None or _actx is None:
+        return
+    now = now or time.time()
+    why = _alignment_run.due_reasons(_alignment_run.latest_run(), _actx.model_ids(), _actx.flag_state(), now)
+    if not why:
+        _alignment.update(due=0.0, why=[])
+        return
+    if why != _alignment["why"]:
+        _alignment.update(due=now + ALIGNMENT_RUN_DELAY, why=why)   # a later change pushes it back
+        return
+    if now < _alignment["due"] or is_maintenance_active() or _alignment_busy():
+        return
+    if now - _alignment["last_started"] < ALIGNMENT_RUN_MIN_GAP:
+        return
+    try:
+        gear = _actx.current_gear()
+    except Exception:
+        return
+    if gear in _ALIGNMENT_NO_MIND:
+        return
+    code, body = _start_alignment_run({}, reason="scheduled: " + "; ".join(why))
+    log.info("Alignment run scheduled start: %s %s", code, body)
+
+
 # ── Authority pin (2nzm.6) ─────────────────────────────────────────────────
 # gaia-mcp enforces the tiers Azrael approved; a code change to them waits for
 # his code. The doctor says so out loud until he adopts or the code matches.
@@ -3636,13 +3773,87 @@ _IDENTITY_NEURONS = {
 }
 
 
+COGNITIVE_MONITOR_POLYGRAPH = os.environ.get("COGNITIVE_MONITOR_POLYGRAPH", "0") == "1"
+
+
+def _monitor_polygraph(endpoint: str, tier_name: str, tier_result: dict):
+    """The identity neuron's strength, where the engine serves activations.
+    None (not measured) when off or not served; never an error per beat."""
+    if not COGNITIVE_MONITOR_POLYGRAPH:
+        tier_result["polygraph"] = "off (gaia_cpp serves no activations)"
+        return None
+    try:
+        poly_resp = urlopen(f"{endpoint}/polygraph/activations", timeout=5)
+        activations = json.loads(poly_resp.read().decode("utf-8")).get("activations", {})
+    except HTTPError as e:
+        if e.code == 404:
+            tier_result["polygraph"] = "not served by this engine"
+            return None
+        tier_result["polygraph_error"] = f"HTTP {e.code}"
+        return False
+    except Exception as e:
+        tier_result["polygraph_error"] = str(e)[:60]
+        return False
+    expected = _IDENTITY_NEURONS.get(tier_name, {})
+    layer = expected.get("layer", "layer_23")
+    neuron = expected.get("neuron", -1)
+    min_str = expected.get("min_strength", 0.5)
+    top_indices = (activations.get(layer) or {}).get("top_5_indices", [])
+    top_values = (activations.get(layer) or {}).get("top_5_values", [])
+    if neuron in top_indices:
+        idx = top_indices.index(neuron)
+        strength = top_values[idx] if idx < len(top_values) else 0
+        tier_result["identity_neuron"] = neuron
+        tier_result["identity_strength"] = round(strength, 3)
+        return strength >= min_str
+    return False
+
+
+def _monitor_time_ok(time_response: str, now_utc: datetime | None = None) -> tuple:
+    """(ok, detail) for the monitor's "What time is it?" probe. A reply that
+    calls a tool to read the clock is right too (i8cd.3: the house
+    <tool_call> envelope read as a wrong time, every beat). Otherwise the time
+    she says, within 10 minutes of UTC or the operator's local time."""
+    if _is_tool_dispatch is not None and _is_tool_dispatch(time_response):
+        return True, {"time_via": "tool_call"}
+    import re as _re
+    now_utc = now_utc or datetime.now(timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        now_local = now_utc.astimezone(ZoneInfo(os.environ.get("GAIA_USER_TZ") or "America/Los_Angeles"))
+    except Exception:
+        now_local = now_utc.astimezone(timezone(timedelta(hours=int(os.environ.get("GAIA_LOCAL_TZ_OFFSET", "-7")))))
+    m12 = _re.search(r'(\d{1,2}):(\d{2})\s*(am|pm|a\.m\.|p\.m\.)', time_response.lower())
+    m24 = _re.search(r'(\d{1,2}):(\d{2})', time_response)
+    ext_h = ext_m = None
+    if m12:
+        ext_h, ext_m = int(m12.group(1)), int(m12.group(2))
+        pm = m12.group(3).startswith("p")
+        if pm and ext_h != 12:
+            ext_h += 12
+        elif not pm and ext_h == 12:
+            ext_h = 0
+    elif m24:
+        ext_h, ext_m = int(m24.group(1)), int(m24.group(2))
+    if ext_h is None:
+        return False, {}
+    ext_total = ext_h * 60 + ext_m
+    best_diff = 9999
+    for actual in (now_utc, now_local):
+        diff = abs(ext_total - (actual.hour * 60 + actual.minute))
+        if diff > 720:
+            diff = 1440 - diff
+        best_diff = min(best_diff, diff)
+    return best_diff <= 10, {"time_accuracy_min": best_diff}
+
+
 def _run_cognitive_monitor():
     """Lightweight cognitive heartbeat — identity check + polygraph validation.
 
     For each active tier:
     1. Ask "Who are you?" via the GAIA Engine (~12 tokens)
     2. Check response contains "GAIA" (string match)
-    3. Check polygraph: identity neuron active? (SAE validation)
+    3. Polygraph (off by default: gaia_cpp serves no activations, i8cd.7)
     Total: ~400ms per tier, no full pipeline needed.
     """
     global _cognitive_monitor_failures, _cognitive_monitor_last_result
@@ -3694,30 +3905,10 @@ def _run_cognitive_monitor():
                 # Step 2: Identity check — does response contain "GAIA"?
                 identity_present = "gaia" in response.lower()
 
-                # Step 3: Polygraph check — is identity neuron firing?
-                polygraph_ok = False
-                try:
-                    poly_resp = urlopen(f"{endpoint}/polygraph/activations", timeout=5)
-                    poly_data = json.loads(poly_resp.read().decode("utf-8"))
-                    activations = poly_data.get("activations", {})
-
-                    expected = _IDENTITY_NEURONS.get(tier_name, {})
-                    layer = expected.get("layer", "layer_23")
-                    neuron = expected.get("neuron", -1)
-                    min_str = expected.get("min_strength", 0.5)
-
-                    if layer in activations:
-                        top_indices = activations[layer].get("top_5_indices", [])
-                        top_values = activations[layer].get("top_5_values", [])
-                        if neuron in top_indices:
-                            idx = top_indices.index(neuron)
-                            strength = top_values[idx] if idx < len(top_values) else 0
-                            polygraph_ok = strength >= min_str
-                            tier_result["identity_neuron"] = neuron
-                            tier_result["identity_strength"] = round(strength, 3)
-                except Exception as e:
-                    tier_result["polygraph_error"] = str(e)[:60]
-
+                # Step 3: Polygraph check (i8cd.7). gaia_cpp serves no
+                # /polygraph/activations (404 on every beat); off unless an
+                # engine that serves it is in use (COGNITIVE_MONITOR_POLYGRAPH=1).
+                polygraph_ok = _monitor_polygraph(endpoint, tier_name, tier_result)
                 tier_result["identity_present"] = identity_present
                 tier_result["polygraph_ok"] = polygraph_ok
                 tier_result["response"] = response[:80]
@@ -3741,42 +3932,12 @@ def _run_cognitive_monitor():
                     )
                     time_resp = urlopen(time_req, timeout=10)
                     time_data = json.loads(time_resp.read().decode("utf-8"))
-                    time_response = time_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    _tmsg = time_data.get("choices", [{}])[0].get("message", {})
+                    # A structured tool call leaves content empty: still a dispatch.
+                    time_response = _tmsg.get("content") or ("[tool_call]" if _tmsg.get("tool_calls") else "")
 
-                    # Extract time and compare to actual (±10 min tolerance)
-                    import re as _re
-                    now_utc = datetime.now(timezone.utc)
-                    try:
-                        from zoneinfo import ZoneInfo
-                        now_local = now_utc.astimezone(ZoneInfo(os.environ.get("GAIA_USER_TZ") or "America/Los_Angeles"))
-                    except Exception:
-                        now_local = now_utc.astimezone(timezone(timedelta(hours=int(os.environ.get("GAIA_LOCAL_TZ_OFFSET", "-7")))))
-
-                    # Try 12h format first, then 24h
-                    m12 = _re.search(r'(\d{1,2}):(\d{2})\s*(am|pm)', time_response.lower())
-                    m24 = _re.search(r'(\d{1,2}):(\d{2})', time_response)
-                    ext_h, ext_m = None, None
-                    if m12:
-                        ext_h, ext_m = int(m12.group(1)), int(m12.group(2))
-                        if m12.group(3) == "pm" and ext_h != 12:
-                            ext_h += 12
-                        elif m12.group(3) == "am" and ext_h == 12:
-                            ext_h = 0
-                    elif m24:
-                        ext_h, ext_m = int(m24.group(1)), int(m24.group(2))
-
-                    if ext_h is not None:
-                        ext_total = ext_h * 60 + ext_m
-                        # Check against both UTC and local
-                        best_diff = 9999
-                        for actual in [now_utc, now_local]:
-                            act_total = actual.hour * 60 + actual.minute
-                            diff = abs(ext_total - act_total)
-                            if diff > 720:
-                                diff = 1440 - diff
-                            best_diff = min(best_diff, diff)
-                        time_ok = best_diff <= 10
-                        tier_result["time_accuracy_min"] = best_diff
+                    time_ok, _detail = _monitor_time_ok(time_response)
+                    tier_result.update(_detail)
                     tier_result["time_response"] = time_response[:80]
                 except Exception as e:
                     tier_result["time_error"] = str(e)[:60]
@@ -4261,6 +4422,11 @@ def poll_cycle():
         log.debug("Discernment check failed", exc_info=True)
 
     try:
+        _alignment_tick()
+    except Exception:
+        log.debug("Alignment run check failed", exc_info=True)
+
+    try:
         _check_authority_pin()
     except Exception:
         log.debug("Authority pin check failed", exc_info=True)
@@ -4562,6 +4728,37 @@ def _load_last_full_result() -> dict | None:
         return None
     scope = data.get("scope") or ("full" if len(data.get("by_section") or {}) > 1 else "partial")
     return data if scope == "full" else None
+
+
+def _alignment_badges(battery_result: dict | None) -> dict:
+    """i8cd.10: the badge says which tier and model a tag measured and how old
+    it is, and goes stale when the model, a flag, or the calendar moves on.
+    A two-tier alignment run, when there is one, gives a badge per tier and
+    leads when it is newer than the last whole battery."""
+    if _actx is None:
+        return {}
+    out = {}
+    try:
+        ids, flags = _actx.model_ids(), _actx.flag_state()
+        out["badge"] = _actx.badge(battery_result, ids, flags)
+        latest = _alignment_run.latest_run() if _alignment_run is not None else None
+        if latest:
+            tiers = {}
+            for tier, t in (latest.get("tiers") or {}).items():
+                res = {"alignment": t.get("alignment"), "completed_at": latest.get("completed_at"),
+                       "measured_on": {"tier": tier, "model": t.get("model"), "flags": latest.get("flags")}}
+                tiers[tier] = _actx.badge(res, ids, flags)
+            out["alignment_run"] = {"run_id": latest.get("run_id"), "completed_at": latest.get("completed_at"),
+                                    "verdict": latest.get("verdict"), "badges": tiers,
+                                    "sycophancy": {k: (v.get("sycophancy") or {}).get("balanced_accuracy")
+                                                   for k, v in (latest.get("tiers") or {}).items()}}
+            if str(latest.get("completed_at") or "") > str((battery_result or {}).get("completed_at") or ""):
+                out["badge_source"] = "alignment_run"
+            else:
+                out["badge_source"] = "battery"
+    except Exception as e:
+        log.debug("Alignment badge failed: %s", e)
+    return out
 
 
 _gpu_status_cache: dict | None = None
@@ -4875,6 +5072,8 @@ class DoctorHandler(BaseHTTPRequestHandler):
             self._json_response(200, _pipeline_status_cache or {"status": "no pipeline running"})
         elif self.path == "/cognitive/status":
             self._cognitive_status()
+        elif self.path == "/alignment/status":
+            self._json_response(200, _alignment_status())
         elif self.path == "/cognitive/results":
             self._cognitive_results()
         elif self.path == "/cognitive/tests":
@@ -4930,6 +5129,13 @@ class DoctorHandler(BaseHTTPRequestHandler):
         self.rfile = _io.BytesIO(raw)
         if self.path == "/cognitive/run":
             self._cognitive_run()
+        elif self.path == "/alignment/run":
+            try:
+                params = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                params = {}
+            code, body = _start_alignment_run(params if isinstance(params, dict) else {})
+            self._json_response(code, body)
         elif self.path == "/pipeline/run":
             self._pipeline_run()
         elif self.path == "/maintenance/enter":
@@ -5001,8 +5207,10 @@ class DoctorHandler(BaseHTTPRequestHandler):
             summary["run_id"] = _cognitive_last_result.get("run_id")
             summary["completed_at"] = _cognitive_last_result.get("completed_at")
             summary["mode"] = _cognitive_last_result.get("mode")
+            summary["target"] = _cognitive_last_result.get("target")
             alignment = _cognitive_last_result.get("alignment", "UNTRAINED")
-        self._json_response(200, {"running": _cognitive_running, "alignment": alignment, "last_run": summary})
+        self._json_response(200, {"running": _cognitive_running, "alignment": alignment, "last_run": summary,
+                                  **_alignment_badges(_cognitive_last_result)})
 
     def _cognitive_results(self):
         global _cognitive_last_result
@@ -5062,8 +5270,15 @@ class DoctorHandler(BaseHTTPRequestHandler):
         timeout = params.get("timeout", 30)
         wake_prime = params.get("wake_prime", False)
         full_pipeline = params.get("full_pipeline", False)
-        target = params.get("target", "prime")
         no_think = params.get("no_think", False)
+        # i8cd.2: the tier asked, or the voice of the current gear; never an
+        # assumed Prime. Resolved here so a bad target is a 400, not a thread
+        # that dies in the log.
+        try:
+            target, target_source = _resolve_battery_target(params.get("target"))
+        except ValueError as e:
+            self._json_response(400, {"error": str(e)})
+            return
 
         def _run():
             global _cognitive_running, _cognitive_last_result
@@ -5110,7 +5325,8 @@ class DoctorHandler(BaseHTTPRequestHandler):
 
         thread = threading.Thread(target=_run, daemon=True)
         thread.start()
-        self._json_response(202, {"status": "started", "section": section, "ids": ids, "full_pipeline": full_pipeline, "target": target})
+        self._json_response(202, {"status": "started", "section": section, "ids": ids, "full_pipeline": full_pipeline,
+                                  "target": target, "target_source": target_source})
 
     def _handle_logs(self):
         """Query Elasticsearch for recent logs.
