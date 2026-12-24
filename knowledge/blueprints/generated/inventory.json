@@ -1754,7 +1754,11 @@
      "JUDGE_ORGAN",
      "PRE_SEND_CHECK",
      "GROUNDING_VERDICT",
-     "GROUNDING_QUOTE_CHECK"
+     "GROUNDING_QUOTE_CHECK",
+     "PRESEND_HEDGE_UNSUPPORTED",
+     "CLAIM_SCOPE_CONVERSATION",
+     "PUSHBACK_CONVERSATION_FIRST",
+     "SAMVEGA_REPLAY_CONVERSATION"
     ],
     "name": "judging",
     "why": "one claim passes through all of them; each adds latency before a reply goes out"
@@ -2155,6 +2159,39 @@
      "gaia-core"
     ],
     "touches": [],
+    "type": "toggle"
+   },
+   "CLAIM_SCOPE_CONVERSATION": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "(unset)"
+    ],
+    "does": "A claim about this conversation (our story, what you told me, a pushback on a name said here) is checked only against this session's turns and archive, never the web or a palace lookup (fhp1).",
+    "drift": [],
+    "interacts_with": [
+     "PRE_SEND_CHECK",
+     "PRESEND_HEDGE_UNSUPPORTED",
+     "PUSHBACK_CONVERSATION_FIRST",
+     "JUDGE_ORGAN"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/conversation_grounding.py:51"
+    ],
+    "resources": {
+     "hardware": "as PRE_SEND_CHECK (GPU only)",
+     "model_calls_per_turn": "as PRE_SEND_CHECK; the conversation search is code (no lookup call)"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "judge"
+    ],
     "type": "toggle"
    },
    "COGNITIVE_MONITOR_POLYGRAPH": {
@@ -4311,6 +4348,42 @@
     "touches": [],
     "type": "toggle"
    },
+   "GEAR_REQUEST_ENABLED": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "(unset)",
+     "0"
+    ],
+    "does": "Asked in words to change gears (gear 1, gear 2, park, the resting gear, or out of deep focus), code checks the signed operator transport, asks the orchestrator and replies with what the gearbox did; others are told it's Azrael's call. Also adds one line to the tool catalog naming what code does when asked in words (BEHAVIOR_AUTHORITY asked_in_words), so the request isn't written as an invented tool action.",
+    "drift": [],
+    "interacts_with": [
+     "TRANSMISSION_ENABLED",
+     "GAIA_RESTING_GEAR",
+     "OPERATOR_IDENTITY_MODE"
+    ],
+    "kind": "organ",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-common/gaia_common/utils/domain_tools.py:1019",
+     "candidates/gaia-core/gaia_core/cognition/gear_request.py:64"
+    ],
+    "resources": {
+     "hardware": "GPU: a gear shift when the operator asks (~24 s up, ~15 s down)",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-common",
+     "gaia-core"
+    ],
+    "touches": [
+     "gear",
+     "authority"
+    ],
+    "type": "toggle"
+   },
    "GROUNDING_QUOTE_CHECK": {
     "candidate": {},
     "candidate_only": false,
@@ -4950,6 +5023,38 @@
     ],
     "type": "toggle"
    },
+   "PRESEND_HEDGE_UNSUPPORTED": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "(unset)"
+    ],
+    "does": "When the pre-send check finds a claim that doesn't hold and no rewrite does, an honest hedge goes out in place of the claim (fhp1); off, the draft goes out.",
+    "drift": [],
+    "interacts_with": [
+     "PRE_SEND_CHECK",
+     "CLAIM_SCOPE_CONVERSATION",
+     "VOICE_GATE_ENABLED"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/conversation_grounding.py:47"
+    ],
+    "resources": {
+     "hardware": "as PRE_SEND_CHECK (GPU only)",
+     "model_calls_per_turn": "none beyond PRE_SEND_CHECK (the hedge is built in code)"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "judge"
+    ],
+    "type": "toggle"
+   },
    "PRE_SEND_CHECK": {
     "candidate": {},
     "candidate_only": false,
@@ -5080,6 +5185,37 @@
     ],
     "type": "toggle"
    },
+   "PUSHBACK_CONVERSATION_FIRST": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "(unset)"
+    ],
+    "does": "A pushback whose subject the conversation owns ('Wasn't it Chief X?' in their story) is grounded on what was said here, with no web search; a pushback on a world fact is grounded as before (fhp1).",
+    "drift": [],
+    "interacts_with": [
+     "CLAIM_SCOPE_CONVERSATION",
+     "PRESEND_HEDGE_UNSUPPORTED"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/conversation_grounding.py:55"
+    ],
+    "resources": {
+     "hardware": "CPU",
+     "model_calls_per_turn": "none (code search of the turns and archive); saves a web search when it applies"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "judge"
+    ],
+    "type": "toggle"
+   },
    "QUOTED_TOOL_CALL_MODE": {
     "candidate": {},
     "candidate_only": false,
@@ -5177,6 +5313,37 @@
      "tools"
     ],
     "type": "mode"
+   },
+   "SAMVEGA_REPLAY_CONVERSATION": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "(unset)"
+    ],
+    "does": "The samvega replay doesn't re-ask a finding about the conversation in a fresh session; it checks it against that conversation's archived record (fhp1).",
+    "drift": [],
+    "interacts_with": [
+     "SAMVEGA_REVIEW_ENABLED",
+     "CLAIM_SCOPE_CONVERSATION"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/conversation_grounding.py:59"
+    ],
+    "resources": {
+     "hardware": "as SAMVEGA_REVIEW_ENABLED",
+     "model_calls_per_turn": "sleep only: one verdict per such finding instead of a replayed turn"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "judge"
+    ],
+    "type": "toggle"
    },
    "SAMVEGA_REVIEW_ENABLED": {
     "candidate": {},
