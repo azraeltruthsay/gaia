@@ -370,17 +370,26 @@ def _without(draft: str, claim: str) -> str:
     return " ".join(kept).strip()
 
 
+_NOT_A_NAME = frozenset("what who whom whose which where when why how is was were do did does can could "
+                        "the a an i you we they he she it two three yes no".split())
+
+
 def hedge(draft: str, claim: str, question: str, conversation: bool = False) -> str:
     """What she says when the claim doesn't hold and no rewrite does. The
     rest of the draft stays when there is enough of it that doesn't lean on
     the claim; the claim itself is replaced by what she can say honestly.
     Plain speech: no report of lookups, no talk about the reply."""
     low_q = (question or "").lower()
-    name = " ".join(n for n in names_in(claim) if n.lower() in low_q)
+    # A name they offered, quoted back; never a question's first word ("What").
+    name = " ".join(n for n in names_in(claim)
+                    if n.lower() in low_q and n.lower() not in _NOT_A_NAME)
     thing = f"\"{name}\"" if name else "that"
-    if conversation or is_pushback(question):
+    if is_pushback(question):
         line = (f"I can't find {thing} in what we've said so far, so I don't want to just agree. "
                 f"If you set it earlier, tell me again and I'll hold onto it.")
+    elif conversation:
+        line = ("I can't find that in what we've said here, so I won't guess at it. "
+                "If you tell me again, I'll hold onto it.")
     else:
         line = f"I can't back {thing} up from what I can find, so I'd rather not state it as fact."
     rest = _without(draft, claim)

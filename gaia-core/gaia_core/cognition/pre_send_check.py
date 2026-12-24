@@ -169,6 +169,13 @@ def _unsupported(reply: str, claim: str, question: str, conversation: bool, t0: 
     from gaia_core.cognition import conversation_grounding as cg
     if not cg.hedge_enabled():
         return reply, "kept"
+    if not conversation:
+        # A claim about the world, judged against a search page: a page that
+        # doesn't say it isn't evidence against it ("The Berlin Wall fell in
+        # 1989.", checked against the article on the word "year", was hedged
+        # live, 2026-12-24). The chat is a record of what was said; a page isn't.
+        logger.info("Pre-send check: \"%s\" isn't about this conversation; draft kept", claim[:80])
+        return reply, "kept"
     text = cg.hedge(reply, claim, question, conversation=conversation)
     logger.info("Pre-send check: hedged in place of \"%s\", %.1fs", claim[:80], time.time() - t0)
     return text, "hedged"

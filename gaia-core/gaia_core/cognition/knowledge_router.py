@@ -1314,7 +1314,14 @@ def recall_conversation(session_id: str, question: str,
     try:
         memory = ConversationMemory()
         if this_conversation:
-            hits = memory.recall(session_id, topic, top_k=top_k) if topic else []
+            from gaia_core.cognition import this_conversation as tc
+            if tc.asks_what_was_said(question):
+                # "What were the two questions I asked you?": what they said
+                # last, in order; there's no topic to search for.
+                hits = list(reversed(memory.latest(session_id, tc._how_many(question))))
+                topic = ""
+            else:
+                hits = memory.recall(session_id, topic, top_k=top_k) if topic else []
             if not hits and not topic:
                 hits = memory.latest(session_id, top_k)
             for h in hits:

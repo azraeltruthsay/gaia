@@ -185,8 +185,11 @@ def test_scope_without_hedge_keeps_the_draft(monkeypatch):
     assert (text, outcome) == (draft, "kept")
 
 
-def test_hedge_flag_alone_replaces_a_kept_draft(monkeypatch):
-    """The live shape without the scope flag: contradicted, rewrite contradicted too."""
+def test_hedge_flag_alone_keeps_a_world_claim(monkeypatch):
+    """A claim about the world, judged against a page, is kept even when the
+    page seems to contradict it: a page that misses the point looks the same
+    ("The Berlin Wall fell in 1989." against the article on "year", 2026-12-24).
+    Hedging those waits for a judge that tells the two apart (ufm6)."""
     _on(monkeypatch, "PRESEND_HEDGE_UNSUPPORTED")
     q = "How many rooms does the Tidewater wing have?"
     draft = "The Tidewater wing has 12 rooms, which I keep tidy."
@@ -204,7 +207,7 @@ def test_hedge_flag_alone_replaces_a_kept_draft(monkeypatch):
     text, outcome = P.check_before_sending(q, draft, "", None, generate=gen,
                                            look_up_fn=lambda r, pool: ("palace(navigate)", page),
                                            rewrite=lambda m: "The Tidewater wing has 9 rooms.")
-    assert outcome == "hedged" and "12" not in text and "can't back" in text
+    assert outcome == "kept" and text == draft
     monkeypatch.delenv("PRESEND_HEDGE_UNSUPPORTED")
     text, outcome = P.check_before_sending(q, draft, "", None, generate=gen,
                                            look_up_fn=lambda r, pool: ("palace(navigate)", page),
@@ -335,3 +338,21 @@ def test_operator_bypass_checks_before_sending():
     events = list(gen)
     assert seen["text"] == "I called him Silas." and seen["source"] == "discord" and seen["intent"] == "chat"
     assert events[0]["value"] == "checked reply" and seen["stored"] == "checked reply"
+
+
+def test_a_recall_hedge_never_quotes_a_question_word():
+    from gaia_core.cognition import conversation_grounding as cg
+    out = cg.hedge("Two questions ago you asked 'What police chief names have you suggested before?'",
+                   "Two questions ago you asked 'What police chief names have you suggested before?'",
+                   "What were the two questions I asked you just a moment ago?", conversation=True)
+    assert '"What"' not in out and "just agree" not in out and "won't guess" in out
+
+
+def test_a_world_claim_against_a_page_is_never_hedged(monkeypatch, caplog):
+    # "The Berlin Wall fell in 1989." was hedged after a search returned the article on "year" (2026-12-24)
+    import time
+    from gaia_core.cognition import pre_send_check as psc
+    monkeypatch.setenv("PRESEND_HEDGE_UNSUPPORTED", "1")
+    out = psc._unsupported("The Berlin Wall fell in 1989.", "The Berlin Wall fell in 1989.",
+                           "What year did the Berlin Wall fall?", False, time.time())
+    assert out == ("The Berlin Wall fell in 1989.", "kept")

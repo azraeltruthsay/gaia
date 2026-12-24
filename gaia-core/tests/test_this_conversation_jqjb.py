@@ -214,3 +214,27 @@ def test_record_joins_the_usual_grounding():
     finally:
         kr.recall_conversation = orig
     assert out.results == ["record", "world"] and out.sources_queried[0] == "conversation"
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("text", ["What were the two questions I asked you just a moment ago?",
+                                   "What did I ask you a minute ago?", "Did I ask you about the ship?"])
+def test_asking_what_was_asked_points_back(text):
+    from gaia_core.cognition.this_conversation import weak_reference
+    assert weak_reference(text)
+
+
+@_pytest.mark.parametrize("text,n", [("What were the two questions I asked you just a moment ago?", 2),
+                                     ("What did I just say?", 3), ("Read back my last three messages", 3)])
+def test_what_they_asked_reads_the_latest_exchanges(text, n, monkeypatch):
+    from gaia_core.cognition import this_conversation as tc
+    assert tc.asks_what_was_said(text) and tc.refers_back(text, "s-none")
+    assert tc._how_many(text) == n
+
+
+def test_a_question_about_a_topic_is_not_what_was_said():
+    from gaia_core.cognition import this_conversation as tc
+    assert not tc.asks_what_was_said("What year did the Berlin Wall fall?")
+    assert not tc.asks_what_was_said("What do you think I should cook tonight?")

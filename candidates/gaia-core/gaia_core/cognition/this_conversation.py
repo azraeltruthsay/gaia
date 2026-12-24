@@ -55,9 +55,6 @@ _STRONG_RE = re.compile(
     r"|\bwe\s+(?:were\s+)?(?:making|made)\s+up\b",
     re.I)
 # Points back only if the record holds it: "what was the code again?"
-_WEAK_RE = re.compile(
-    r"\b(?:again|earlier|before|previously|a\s+(?:while|bit|moment|minute)\s+ago|remember|recall|remind)\b",
-    re.I)
 _ASKED_RE = re.compile(
     r"\?\s*$|^\s*(?:what|who|whom|whose|which|where|when|why|how|do|did|does|is|was|were|can|could|"
     r"remind|tell|read|recall|remember|say|repeat|give)\b", re.I)
@@ -146,15 +143,40 @@ def _stems(terms) -> set:
 
 # Words that point back at something said before, short of naming the chat
 # ("what was the code again?", "do you remember…", "what did I say…").
+# Words that point back at this conversation. One pattern (2026-12-24: a
+# second copy had replaced the first, and "a moment ago" stopped counting).
 _WEAK_RE = re.compile(
     r"\b(?:again|remember|recall|remind|earlier|before|previously|mentioned|"
-    r"(?:i|we|you)\s+(?:said|say|told|tell|called|named|picked|chose|decided))\b"
-    r"|\bdid\s+(?:i|we|you)\s+(?:say|tell|call|name|pick|choose|decide|mention)\b",
+    r"a\s+(?:while|bit|moment|minute|second)\s+ago|just\s+now|"
+    r"(?:i|we|you)\s+(?:said|say|told|tell|called|named|picked|chose|decided|asked|ask))\b"
+    r"|\bdid\s+(?:i|we|you)\s+(?:say|tell|call|name|pick|choose|decide|mention|ask)\b",
     re.I)
 
 
 def weak_reference(text: str) -> bool:
     return bool(_WEAK_RE.search(text or ""))
+
+
+# "What were the two questions I asked you?", "what did I just say?",
+# "my last message": about what they said, not about a topic in it.
+_ASKS_WHAT_SAID_RE = re.compile(
+    r"\bwhat\b[\w\s',]{0,40}?\b(?:i|we)\s+(?:just\s+)?(?:asked|said|told|wrote|typed|sent)\b"
+    r"|\bwhat\s+did\s+(?:i|we)\s+(?:just\s+)?(?:ask|say|tell|write|type|send)\b"
+    r"|\bmy\s+(?:last|previous|earlier|first)\s+(?:\w+\s+)?(?:questions?|messages?)\b", re.I)
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "both": 2}
+
+
+def asks_what_was_said(text: str) -> bool:
+    return bool(_ASKS_WHAT_SAID_RE.search(text or ""))
+
+
+def _how_many(text: str, default: int = 3) -> int:
+    for w in re.findall(r"[a-z]+|\d+", (text or "").lower()):
+        if w.isdigit():
+            return max(1, min(int(w), 8))
+        if w in _COUNT_WORDS:
+            return _COUNT_WORDS[w]
+    return default
 
 
 def strong_reference(text: str) -> bool:
@@ -169,7 +191,7 @@ def refers_back(text: str, session_id: str, history=None) -> bool:
     low = stripped.lower()
     if "http://" in low or "https://" in low:
         return False
-    if strong_reference(stripped):
+    if strong_reference(stripped) or asks_what_was_said(stripped):
         return True
     try:
         from gaia_core.cognition.nlu.intent_detection import asks_to_look_up, is_current_question
@@ -208,7 +230,11 @@ def _rows(session_id: str, question: str, top_k: int = 3) -> List[Dict[str, Any]
     from gaia_common.utils.conversation_memory import ConversationMemory, local_day
     memory = ConversationMemory()
     t = topic(question)
-    hits = memory.recall(session_id, t, top_k=top_k) if t else []
+    if asks_what_was_said(question):
+        # What they said last, in order: no topic to search for.
+        hits = list(reversed(memory.latest(session_id, _how_many(question))))   # oldest first
+    else:
+        hits = memory.recall(session_id, t, top_k=top_k) if t else []
     if not hits and (not t or strong_reference(question)):
         hits = memory.latest(session_id, top_k)
     return [{"title": "earlier in this conversation",
