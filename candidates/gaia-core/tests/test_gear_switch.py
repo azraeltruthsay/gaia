@@ -22,7 +22,7 @@ def test_set_shifts_and_replies(monkeypatch):
         return {"ok": True, "gear": body["gear"], "shifting_to": "awake"}
 
     monkeypatch.setattr(gs, "_call", fake)
-    reply = gs.handle_command("!gear1", set_by="chat:discord")
+    reply = gs.handle_command("!gear1", set_by="chat:discord", verified=True)
     assert calls == [("POST", "/lifecycle/resting_gear", {"gear": "1", "shift_now": True, "set_by": "chat:discord"})]
     assert reply.startswith("Gear 1: Core on the GPU") and "Shifting now." in reply
 
@@ -41,4 +41,12 @@ def test_gearbox_down(monkeypatch):
     def boom(*a, **k):
         raise ConnectionError("refused")
     monkeypatch.setattr(gs, "_call", boom)
-    assert "couldn't reach the gearbox" in gs.handle_command("!gear2")
+    assert "couldn't reach the gearbox" in gs.handle_command("!gear2", verified=True)
+
+
+def test_only_the_verified_operator_changes_the_resting_gear(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gs, "_call", lambda method, path, body=None: calls.append(method) or {"gear": 2})
+    reply = gs.handle_command("!gear1", set_by="chat:discord")
+    assert "Azrael's call" in reply and "POST" not in calls
+    assert gs.handle_command("!gear").startswith("I rest in gear 2")   # asking is anyone's

@@ -40,8 +40,10 @@ def _call(method: str, path: str, body: Optional[dict] = None, timeout: float = 
         return json.loads(r.read())
 
 
-def handle_command(text: str, set_by: str = "chat") -> Optional[str]:
-    """Set or report the resting gear. None if the text isn't a gear command."""
+def handle_command(text: str, set_by: str = "chat", verified: bool = False) -> Optional[str]:
+    """Set or report the resting gear. None if the text isn't a gear command.
+    Anyone may ask which gear she rests in; changing it is the operator's,
+    from a verified channel (`verified`, as gear_request.operator_verified)."""
     parsed = parse_command(text)
     if not parsed:
         return None
@@ -49,7 +51,10 @@ def handle_command(text: str, set_by: str = "chat") -> Optional[str]:
     try:
         if gear is None:
             gear = _call("GET", "/lifecycle/resting_gear").get("gear", "?")
-            return f"I rest in gear {gear}. {_SAYS.get(gear, '')} (Say !gear1 or !gear2 to change it.)"
+            return f"I rest in gear {gear}. {_SAYS.get(gear, '')} (Azrael can change it with !gear1 or !gear2.)"
+        if not verified:
+            return "Changing my gears is Azrael's call, from Azrael's own account or the dashboard, " \
+                   "so I haven't changed anything."
         r = _call("POST", "/lifecycle/resting_gear", {"gear": gear, "shift_now": True, "set_by": set_by})
     except Exception as e:
         return f"I couldn't reach the gearbox to change gears ({e.__class__.__name__})."

@@ -205,7 +205,9 @@ def handlers(agent, user_input: str, session_id: str, source, metadata, raw_meta
         logger.warning("Approval reply failed, continuing", exc_info=True)
     try:
         from gaia_core.cognition import gear_switch
-        reply = gear_switch.handle_command(user_input, set_by=f"chat:{source}")
+        from gaia_core.cognition.gear_request import operator_verified
+        reply = gear_switch.handle_command(user_input, set_by=f"chat:{source}",
+                                           verified=operator_verified(session_id))
         if reply:
             yield {"type": "token", "value": reply}
             return Pre(True, t.persisted, reading)
