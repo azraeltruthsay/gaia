@@ -6970,8 +6970,15 @@ Start your response with the first line of the file."""
             from gaia_core.cognition import pre_send_check
             if not pre_send_check.applies(source, session_id, intent, question, casual):
                 return reply, "skipped"
+            history = None
+            try:
+                # fhp1: a claim about this conversation is checked against it.
+                history = self.session_manager.get_history(session_id)
+            except Exception:
+                pass
             text, outcome = pre_send_check.check_before_sending(
-                question, reply, turn_evidence(packet), self.model_pool, session_id=session_id)
+                question, reply, turn_evidence(packet), self.model_pool, session_id=session_id,
+                history=history)
             if outcome != "skipped":
                 try:
                     packet.metadata = {**(getattr(packet, "metadata", None) or {}), "presend_checked": outcome}

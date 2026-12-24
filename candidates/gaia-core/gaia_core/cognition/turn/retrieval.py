@@ -501,7 +501,16 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
         elif k.recent_recall:
             logger.info("KnowledgeRouter: skipped — asks about this conversation; the visible turns answer it")
         elif k.pushback:
-            ctx, disputed = _ground_pushback(history, user_input)
+            ctx = None
+            from gaia_core.cognition import conversation_grounding as cg
+            if cg.pushback_first_enabled():
+                # fhp1: "Wasn't it Chief Maddox?" in their story: what was said here answers it.
+                ctx, _ = cg.ground_pushback(session_id, history, user_input)
+            if ctx is None:
+                ctx, disputed = _ground_pushback(history, user_input)
+            else:
+                from gaia_core.cognition.knowledge_router import disputed_exchange
+                disputed = disputed_exchange(history, user_input)[1]
         elif k.conv_recall:
             from gaia_core.cognition.knowledge_router import recall_conversation
             ctx = (recall_conversation(session_id, user_input, history, topic=k.topic, this_conversation=True)

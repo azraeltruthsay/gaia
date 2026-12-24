@@ -22,7 +22,9 @@ For each active finding (open, amended, investigating), oldest first:
      the bridge closes the bead.
 
 A finding without the question it answered (written before C4) is reviewed
-but can't be replayed; it says so.
+but can't be replayed; it says so. A finding about the conversation itself
+(fhp1, SAMVEGA_REPLAY_CONVERSATION) is checked against that conversation's
+record instead of being re-asked where nothing was said.
 """
 from __future__ import annotations
 
@@ -226,6 +228,8 @@ def verify(f: dict, replay: Callable[[str], str] = replay_answer,
     q, call = f.get("question") or "", f.get("checked_with") or ""
     if not q or not call:
         return "no question or checking call to replay"
+    if _conversation_scoped(f):
+        return _verify_from_conversation(f, confirm_generate)
     try:
         answer = replay(q)
     except Exception as e:
@@ -244,6 +248,56 @@ def verify(f: dict, replay: Callable[[str], str] = replay_answer,
 
 
 REPLAY_SOURCE = "samvega_replay"
+
+
+def _conversation_scoped(f: dict) -> bool:
+    """fhp1 (SAMVEGA_REPLAY_CONVERSATION): a finding about the conversation
+    ("Wasn't it Chief Maddox?" in their story) isn't re-asked in a fresh
+    session: with nothing said there, the replay answered from elsewhere and
+    named a TV show as the source."""
+    try:
+        from gaia_core.cognition import conversation_grounding as cg
+    except Exception:
+        return False
+    if not cg.replay_scope_enabled():
+        return False
+    if (f.get("checked_with") or "") == cg.CALL_LABEL:
+        return True
+    sid = (f.get("message_ref") or {}).get("session_id") or f.get("session_id") or ""
+    q = _asked(f.get("question") or "")
+    hist = [h for h in cg.archive_history(sid) if (h.get("content") or "").strip() != q] if sid else []
+    return cg.conversation_scoped(q, f.get("claim") or "", hist)
+
+
+def _asked(question: str) -> str:
+    """The question without the speaker's name in front ("Azrael: ...")."""
+    return re.sub(r"^[A-Z][\w .'-]{0,30}:\s+", "", (question or "").strip())
+
+
+def _verify_from_conversation(f: dict, confirm_generate=None) -> str:
+    """Checked against the record of the conversation it came from (its
+    session's archived exchanges), not by a replay."""
+    from gaia_common.utils import samvega_ledger as ledger
+    from gaia_core.cognition import conversation_grounding as cg
+    from gaia_core.cognition import finding_grounding as fg
+    q = _asked(f.get("question") or "")
+    claim = f.get("claim") or (f.get("message_ref") or {}).get("said") or f.get("you_said") or ""
+    sid = (f.get("message_ref") or {}).get("session_id") or f.get("session_id") or ""
+    if not sid or not claim:
+        return "not replayed: about the conversation, and its session isn't on record"
+    ev = cg.conversation_evidence(sid, f"{claim} {q}", None, exclude=(q,))
+    if not ev:
+        return "not replayed: about the conversation, and its record says nothing on it"
+    status = fg.confirm(claim, claim, ev, q, confirm_generate)
+    if status == fg.REJECTED:
+        ledger.set_status(f["id"], "dismissed", by="replay", as_code=True,
+                          reason=f"About the conversation: its record holds \"{claim[:160]}\"; "
+                                 f"the source it was checked with ({f.get('checked_with')}) couldn't speak to it.")
+        return "dismissed (the conversation holds it)"
+    if status == fg.CONFIRMED:
+        ledger.note(f["id"], f"Checked against the conversation: it doesn't hold \"{claim[:200]}\"", by="replay")
+        return "still wrong (the conversation)"
+    return "not replayed: about the conversation, and its record doesn't settle it"
 
 
 def _report_to_issue(f: dict, answer: str, call: str) -> None:

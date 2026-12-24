@@ -323,7 +323,7 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
         if final:
             final, presend = agent._check_before_sending(
                 packet, user_input, final, source, session_id, choice.intent, choice.casual)
-            if presend == "regrounded" and result:
+            if presend in ("regrounded", "hedged") and result:
                 result.final_response = final
         if final:
             keep_promise(agent, packet, user_input, session_id, source, final, same_mind, ans_role)

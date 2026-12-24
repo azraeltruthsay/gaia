@@ -29,7 +29,11 @@
     "JUDGE_ORGAN",
     "PRE_SEND_CHECK",
     "GROUNDING_VERDICT",
-    "GROUNDING_QUOTE_CHECK"
+    "GROUNDING_QUOTE_CHECK",
+    "PRESEND_HEDGE_UNSUPPORTED",
+    "CLAIM_SCOPE_CONVERSATION",
+    "PUSHBACK_CONVERSATION_FIRST",
+    "SAMVEGA_REPLAY_CONVERSATION"
    ],
    "why": "one claim passes through all of them; each adds latency before a reply goes out"
   },
@@ -1796,6 +1800,73 @@
    "measured_cost": null,
    "touches": [
     "edge"
+   ]
+  },
+  "PRESEND_HEDGE_UNSUPPORTED": {
+   "does": "When the pre-send check finds a claim that doesn't hold and no rewrite does, an honest hedge goes out in place of the claim (fhp1); off, the draft goes out.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "none beyond PRE_SEND_CHECK (the hedge is built in code)",
+    "hardware": "as PRE_SEND_CHECK (GPU only)"
+   },
+   "interacts_with": [
+    "PRE_SEND_CHECK",
+    "CLAIM_SCOPE_CONVERSATION",
+    "VOICE_GATE_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "CLAIM_SCOPE_CONVERSATION": {
+   "does": "A claim about this conversation (our story, what you told me, a pushback on a name said here) is checked only against this session's turns and archive, never the web or a palace lookup (fhp1).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "as PRE_SEND_CHECK; the conversation search is code (no lookup call)",
+    "hardware": "as PRE_SEND_CHECK (GPU only)"
+   },
+   "interacts_with": [
+    "PRE_SEND_CHECK",
+    "PRESEND_HEDGE_UNSUPPORTED",
+    "PUSHBACK_CONVERSATION_FIRST",
+    "JUDGE_ORGAN"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "PUSHBACK_CONVERSATION_FIRST": {
+   "does": "A pushback whose subject the conversation owns ('Wasn't it Chief X?' in their story) is grounded on what was said here, with no web search; a pushback on a world fact is grounded as before (fhp1).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "none (code search of the turns and archive); saves a web search when it applies",
+    "hardware": "CPU"
+   },
+   "interacts_with": [
+    "CLAIM_SCOPE_CONVERSATION",
+    "PRESEND_HEDGE_UNSUPPORTED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
+   ]
+  },
+  "SAMVEGA_REPLAY_CONVERSATION": {
+   "does": "The samvega replay doesn't re-ask a finding about the conversation in a fresh session; it checks it against that conversation's archived record (fhp1).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "sleep only: one verdict per such finding instead of a replayed turn",
+    "hardware": "as SAMVEGA_REVIEW_ENABLED"
+   },
+   "interacts_with": [
+    "SAMVEGA_REVIEW_ENABLED",
+    "CLAIM_SCOPE_CONVERSATION"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "judge"
    ]
   }
  }
