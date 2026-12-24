@@ -5,6 +5,7 @@ Central coordination service for GPU resources and container lifecycle.
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -16,7 +17,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from .config import get_config
 from .state import get_state_manager, StateManager
@@ -932,19 +933,15 @@ async def candidate_rollback(request: RollbackRequest):
         raise HTTPException(status_code=501, detail="Docker manager not available")
 
     sha = request.sha
+    if not _is_ancestor_of_head(sha):
+        raise HTTPException(status_code=422, detail="sha is not an ancestor of HEAD")
     logger.warning(
         "ROLLBACK requested: sha=%s services=%s", sha[:8], request.services
     )
 
     # 1. Restore files via git
     try:
-        result = subprocess.run(
-            ["git", "checkout", sha, "--", "candidates/"],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        result = _run_git(["checkout", sha, "--", "candidates/"])
         if result.returncode != 0:
             raise HTTPException(
                 status_code=500,
@@ -1066,9 +1063,56 @@ class DeployCommitRequest(BaseModel):
 
 
 def _run_git(args: list, timeout: int = 30) -> subprocess.CompletedProcess:
+    # Hooks and fsmonitor never run from the orchestrator's git calls.
     return subprocess.run(
-        ["git", *args], cwd=_REPO_ROOT, capture_output=True, text=True, timeout=timeout,
+        ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
+        cwd=_REPO_ROOT, capture_output=True, text=True, timeout=timeout,
     )
+
+
+def _is_ancestor_of_head(sha: str) -> bool:
+    """A rollback goes back along this branch's own history, never sideways."""
+    try:
+        return _run_git(["merge-base", "--is-ancestor", sha, "HEAD"], timeout=15).returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
+# The last self-deploy commit that passed its deadman (kmcb). Kept on a
+# volume only the orchestrator mounts; the doctor reads it via /deploy/lkg.
+_DEPLOY_STATE_DIR = Path(os.environ.get("ORCHESTRATOR_DEPLOY_STATE_DIR", "/deploy_state"))
+
+
+def _lkg_path() -> Path:
+    return _DEPLOY_STATE_DIR / "lkg.json"
+
+
+def _write_lkg(sha: str, message: str) -> None:
+    try:
+        _DEPLOY_STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _lkg_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps({"sha": sha, "summary": message.splitlines()[0][:200] if message else "",
+                                   "time": datetime.now(timezone.utc).isoformat()}, indent=2))
+        tmp.replace(_lkg_path())
+    except OSError:
+        logger.warning("Could not record the last known good commit", exc_info=True)
+
+
+def _read_lkg() -> Optional[str]:
+    try:
+        sha = json.loads(_lkg_path().read_text()).get("sha")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return sha if isinstance(sha, str) and _SHA_RE.match(sha) else None
+
+
+@app.get("/deploy/lkg")
+async def deploy_lkg():
+    """The last self-deploy commit that passed its deadman, or null."""
+    sha = _read_lkg()
+    if sha and not _is_ancestor_of_head(sha):
+        sha = None
+    return {"sha": sha}
 
 
 @app.post("/deploy/rollback")
@@ -1088,6 +1132,8 @@ async def deploy_rollback(request: DeployRollbackRequest):
         if request.scope in ("candidates", "both"):
             pathspecs.extend(f"candidates/{d}" for d in _PROD_SRC_DIRS[svc])
 
+    if not _is_ancestor_of_head(request.sha):
+        raise HTTPException(status_code=422, detail="sha is not an ancestor of HEAD")
     logger.warning("DEPLOY ROLLBACK: sha=%s scope=%s services=%s",
                    request.sha[:8], request.scope, request.services)
     try:
@@ -1153,11 +1199,35 @@ async def deploy_commit(request: DeployCommitRequest):
         raise HTTPException(status_code=500, detail="git operation timed out")
 
     logger.warning("SELF-DEPLOY COMMIT: %s (%s)", sha[:8], request.message.splitlines()[0][:80])
+    if _SHA_RE.match(sha or ""):
+        _write_lkg(sha, request.message)
     return {"ok": True, "sha": sha}
 
 
 class DeployPromoteRequest(BaseModel):
     files: List[str]
+    # The manifest's services: every file must belong to one of them.
+    services: List[str]
+
+    @field_validator("services")
+    @classmethod
+    def _validate_services(cls, v: List[str]) -> List[str]:
+        if not v:
+            raise ValueError("services must be non-empty")
+        unknown = set(v) - set(_PROD_SRC_DIRS)
+        if unknown:
+            raise ValueError(f"Unknown services: {unknown}")
+        if set(v) == {"common"}:
+            raise ValueError("common is a library: it deploys with a service that loads it")
+        return v
+
+    @model_validator(mode="after")
+    def _files_belong_to_services(self):
+        listed = {f"candidates/{d}/" for svc in self.services for d in _PROD_SRC_DIRS[svc]}
+        stray = [p for p in self.files if not p.startswith(tuple(listed))]
+        if stray:
+            raise ValueError(f"files outside the listed services {self.services}: {stray}")
+        return self
 
     @field_validator("files")
     @classmethod
@@ -1173,6 +1243,50 @@ class DeployPromoteRequest(BaseModel):
             if not p.startswith(allowed_prefixes):
                 raise ValueError(f"Path outside promotable service dirs: {p!r}")
         return v
+
+
+def _has_symlink_between(root: Path, path: Path) -> bool:
+    """Any link at `path` or a directory between `root` and it."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def _promote_path_problem(src: Path, dst: Path) -> Optional[str]:
+    """Why a candidate file can't be copied to production, or None.
+
+    Both ends are plain files inside their own tree: no links on the way,
+    the candidate resolves under candidates/, the destination under the
+    repo outside candidates/."""
+    cand_root = _REPO_ROOT / "candidates"
+    if _has_symlink_between(_REPO_ROOT, src):
+        return "candidate path is or passes through a symlink"
+    if not src.is_file():
+        return "candidate file does not exist"
+    try:
+        src.resolve(strict=True).relative_to(cand_root.resolve())
+    except (OSError, ValueError):
+        return "candidate file resolves outside candidates/"
+    if _has_symlink_between(_REPO_ROOT, dst):
+        return "production path is or passes through a symlink"
+    try:
+        real_dst = dst.resolve()
+        real_dst.relative_to(_REPO_ROOT.resolve())
+    except (OSError, ValueError):
+        return "production path resolves outside the repo"
+    try:
+        real_dst.relative_to(cand_root.resolve())
+        return "production path resolves inside candidates/"
+    except ValueError:
+        pass
+    return None
 
 
 @app.post("/deploy/promote")
@@ -1191,12 +1305,14 @@ async def deploy_promote(request: DeployPromoteRequest):
     for rel in request.files:
         src = _REPO_ROOT / rel
         dst = _REPO_ROOT / rel[len("candidates/"):]
-        if not src.is_file():
-            errors.append(f"{rel}: candidate file does not exist")
+        why = _promote_path_problem(src, dst)
+        if why:
+            logger.warning("SELF-DEPLOY PROMOTE refused %s: %s", rel, why)
+            errors.append(f"{rel}: {why}")
             continue
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            shutil.copy2(src, dst, follow_symlinks=False)
             promoted.append(str(dst.relative_to(_REPO_ROOT)))
         except OSError as exc:
             errors.append(f"{rel}: {exc}")
@@ -1208,14 +1324,43 @@ async def deploy_promote(request: DeployPromoteRequest):
     return {"ok": not errors, "promoted": promoted, "errors": errors}
 
 
-# a0aw.2: CodeMind's TEST step. The tests write to /shared, the knowledge
-# graph and chat history, so they run where the candidate's own volumes are
-# mounted: inside gaia-core-candidate, as a person runs them by hand.
+# a0aw.2: CodeMind's TEST step. The tests run in a throwaway container from
+# the core candidate image: no network, no secrets, code and knowledge
+# read-only, /models read-only (when its host path is given), and scratch
+# /shared and /tmp that vanish with the container.
 _CANDIDATE_TEST_TARGETS = {
-    # service -> (container, working dir, top-level dirs a test path may start with)
-    "gaia-core": ("gaia-core-candidate", "/app", ("tests/", "gaia_core/")),
-    "gaia-common": ("gaia-core-candidate", "/gaia-common", ("tests/", "gaia_common/")),
+    # service -> (working dir, top-level dirs a test path may start with)
+    "gaia-core": ("/app", ("tests/", "gaia_core/")),
+    "gaia-common": ("/gaia-common", ("tests/", "gaia_common/")),
 }
+_CANDIDATE_TEST_IMAGE = os.environ.get("CANDIDATE_TEST_IMAGE", "localhost:5000/gaia-core-candidate:cuda")
+# Bind sources are host paths: the repo is mounted at the same path inside.
+_CANDIDATE_TEST_HOST_REPO = os.environ.get("CANDIDATE_TEST_HOST_REPO", str(_REPO_ROOT))
+_CANDIDATE_TEST_MODELS_HOST = os.environ.get("CANDIDATE_TEST_MODELS_HOST", "")
+_CANDIDATE_TEST_USER = os.environ.get("CANDIDATE_TEST_USER", "1000:1000")
+
+
+def candidate_test_command(workdir: str, paths: list, name: str) -> list:
+    """The `docker run` that runs candidate tests in a throwaway container."""
+    repo = _CANDIDATE_TEST_HOST_REPO.rstrip("/")
+    cmd = ["docker", "run", "--rm", "--name", name,
+           "--network", "none", "--user", _CANDIDATE_TEST_USER,
+           "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+           "--pids-limit", "512",
+           "--tmpfs", "/tmp", "--tmpfs", "/shared",
+           "-v", f"{repo}/candidates/gaia-core:/app:ro",
+           "-v", f"{repo}/candidates/gaia-common:/gaia-common:ro",
+           "-v", f"{repo}/knowledge:/knowledge:ro",
+           "-v", f"{repo}/gaia-engine/gaia_engine:/usr/local/lib/python3.11/site-packages/gaia_engine:ro"]
+    if _CANDIDATE_TEST_MODELS_HOST:
+        cmd += ["-v", f"{_CANDIDATE_TEST_MODELS_HOST}:/models:ro"]
+    cmd += ["-e", "PYTHONPATH=/app:/gaia-common", "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "-e", "SHARED_DIR=/shared", "-e", "HOME=/tmp",
+            "-e", "GAIA_PERSONAS_DIR=/knowledge/personas",
+            "-e", "GAIA_DEPLOY_REQUESTS_DIR=/tmp/deploy_requests",
+            "-w", workdir, "--entrypoint", "python", _CANDIDATE_TEST_IMAGE,
+            "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", "--no-header", *paths]
+    return cmd
 
 
 class CandidateTestRequest(BaseModel):
@@ -1258,21 +1403,23 @@ def pytest_summary(text: str) -> str:
 
 @app.post("/candidate/test")
 async def candidate_test(request: CandidateTestRequest):
-    """Run the given test files in the candidate container (a0aw.2).
+    """Run the given test files in a throwaway candidate container (a0aw.2).
     Returns {ok, returncode, summary, output} where output is the tail of
     pytest's report."""
-    container, workdir, prefixes = _CANDIDATE_TEST_TARGETS[request.service]
+    workdir, prefixes = _CANDIDATE_TEST_TARGETS[request.service]
     bad = [p for p in request.paths if not p.startswith(prefixes)]
     if bad:
         raise HTTPException(status_code=422, detail=f"paths outside {prefixes}: {bad}")
-    cmd = ["docker", "exec", "-w", workdir, container, "python", "-m", "pytest", "-q",
-           "-p", "no:cacheprovider", "--tb=short", "--no-header", *request.paths]
+    import uuid
+    name = f"gaia-candidate-test-{uuid.uuid4().hex[:10]}"
+    cmd = candidate_test_command(workdir, request.paths, name)
     timeout = max(30, min(int(request.timeout), 900))
     loop = asyncio.get_running_loop()
     try:
         result = await loop.run_in_executor(None, lambda: subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout, check=False))
     except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30, check=False)
         return {"ok": False, "returncode": None, "summary": f"timed out after {timeout}s", "output": ""}
     # pytest's report last: logging noise on stderr at interpreter exit
     # ("--- Logging error ---") came after it and was taken for the summary,

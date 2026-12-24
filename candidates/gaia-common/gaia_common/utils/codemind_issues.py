@@ -197,7 +197,8 @@ def detections(base: Optional[Path] = None, repo_root: Optional[Path] = None, li
             "description": describe(issue, symbol), "severity": "warn",
             "metadata": {"issue_id": issue["id"], "symbol": symbol, "fingerprint": _fingerprint(issue),
                          "playbook": issue.get("playbook", ""),
-                         "original_prompt": issue.get("original_prompt", "")},
+                         "original_prompt": issue.get("original_prompt", ""),
+                         "reported_by_user": str(issue.get("source") or "").lower().startswith("user")},
         })
         if len(out) >= limit:
             break

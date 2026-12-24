@@ -380,11 +380,12 @@ check_ha_status() {
     core_fb=$(docker exec gaia-web printenv CORE_FALLBACK_ENDPOINT 2>/dev/null || echo "")
     mcp_fb=$(docker exec gaia-core printenv MCP_FALLBACK_ENDPOINT 2>/dev/null || echo "")
 
-    if [[ -n "$core_fb" ]]; then
-        pass_ "CORE_FALLBACK_ENDPOINT" "$core_fb"
+    # A candidate never takes production traffic: empty is the default.
+    if [[ -z "$core_fb" ]]; then
+        pass_ "CORE_FALLBACK_ENDPOINT" "unset (no candidate failover)"
     else
-        warn_ "CORE_FALLBACK_ENDPOINT" "not configured" \
-              "CORE_FALLBACK_ENDPOINT empty — set in docker-compose.yml and recreate gaia-web"
+        warn_ "CORE_FALLBACK_ENDPOINT" "$core_fb" \
+              "gaia-web fails over to $core_fb; unset it unless that is intended"
     fi
 
     if [[ -n "$mcp_fb" ]]; then

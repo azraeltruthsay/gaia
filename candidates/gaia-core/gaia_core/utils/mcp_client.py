@@ -51,13 +51,21 @@ def _rpc_outcome(body: Any) -> Dict:
     return {"ok": True, "response": body}
 
 
+class TurnParamsError(RuntimeError):
+    """The turn's drill mark or speaker could not be worked out; the call
+    is not sent without them."""
+
+
 def turn_params(params: Dict, session_id: str = "") -> Dict:
     """The call's params with what this turn adds: the drill mark (2nzm.2: a
     drill's calls are checked but write nothing) and who asked (2nzm.7).
 
     The session is the caller's if given, else this thread's turn, else the
     request's (a turn's work on other threads: 8wom, the semantic probe's
-    direct calls carried neither, so drills refreshed lookup memory)."""
+    direct calls carried neither, so drills refreshed lookup memory).
+
+    Raises TurnParamsError when either can't be worked out: a call never
+    goes out without who asked."""
     try:
         from gaia_common.utils.drill import is_drill_session
         from gaia_core.models.turn_context import current_session
@@ -67,8 +75,9 @@ def turn_params(params: Dict, session_id: str = "") -> Dict:
         # 2nzm.7: who asked, for gaia-mcp's authority check. Set here, last, so
         # nothing the model wrote into the call can claim to be Azrael.
         params = {**(params or {}), "_speaker": speaker_of(_sid)}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("turn_params: could not mark the call (%s); not sending it", exc, exc_info=True)
+        raise TurnParamsError(str(exc)) from exc
     return params
 
 
@@ -88,7 +97,10 @@ def speaker_of(session_id: str) -> Dict:
 
 
 def call_jsonrpc(method: str, params: Dict, endpoint: str = None, timeout: int = None) -> Dict:
-    params = turn_params(params)
+    try:
+        params = turn_params(params)
+    except TurnParamsError as exc:
+        return {"ok": False, "error": f"call not sent: who asked could not be determined ({exc})"}
     result = _call_jsonrpc(method, params, endpoint, timeout)
     _note_for_turn(method, params, result)
     return result

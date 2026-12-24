@@ -1,7 +1,8 @@
 # Restart Manifest — GAIA autonomous supervised self-restart (kmcb)
 #
 # Design: knowledge/blueprints/GAIA_SELF_RESTART.md
-# Drop-box: /shared/doctor/restart_requests/<id>.json  (archive/ after terminal state)
+# Drop-box: /deploy_requests/restart_requests/<id>.json  (archive/ after terminal state)
+#           (a volume only gaia-core and gaia-doctor mount; GAIA_DEPLOY_REQUESTS_DIR)
 # Writer: gaia-core (CodeMind / sleep tasks / manual) creates the file with
 #         status=pending. gaia-doctor is the ONLY writer after that — it owns
 #         the lifecycle fields (status, pre_sha, result).
@@ -12,14 +13,17 @@
 #   - tier must be "source" (volume-mounted code only; image/compose changes
 #     are Architect-tier and are REJECTED)
 #   - services must not include "doctor" (the supervisor cannot supervise itself)
+#   - every promote_files path is under candidates/<dir of a listed service>/;
+#     services may not be ["common"] alone
+#   - a manifest touching a protected file goes to the architect queue
 #   - executed only in sleep/parked/deep_sleep gear, never in maintenance mode
 
 manifest_version: 1
 
 file:
-  location: /shared/doctor/restart_requests/
+  location: /deploy_requests/restart_requests/
   naming: "<id>.json"           # id: unique, e.g. "2026-07-16T02-11-00_study_q5ab"
-  archive: /shared/doctor/restart_requests/archive/
+  archive: /deploy_requests/restart_requests/archive/
 
 # ── Fields written by the requester (immutable after creation) ──────────────
 request_fields:
@@ -53,7 +57,7 @@ status_lifecycle:
   pending: "written by requester; awaiting doctor pickup (next poll cycle)"
   rejected: "a gate failed (kill switch, tier, target, gear, maintenance, schema)"
   executing: "doctor recorded pre_sha and initiated container restart"
-  deployed: "deadman passed; orchestrator auto-committed; lkg.json rotated"
+  deployed: "deadman passed; orchestrator auto-committed and recorded it as last-known-good"
   rolled_back: "deadman failed; source restored to LKG/pre_sha and service re-verified"
 
 example:

@@ -477,15 +477,16 @@ async def execute_limb(method: str, params: Dict, approval_store: ApprovalStore,
             p.get("title", ""), p.get("symptom") or p.get("description", ""),
             p.get("evidence") or p.get("quote") or p.get("lines") or [],
             suspected_cause=p.get("suspected_cause") or p.get("cause", ""), playbook=p.get("playbook", ""),
-            source=p.get("source", "self")),
+            source=p.get("source", "self"), speaker=_speaker),
         "issue_note": lambda p: _issue_ledger().note_issue(str(p.get("id", "")), p.get("text") or p.get("note", ""),
-                                                          file=str(p.get("file") or "")),
+                                                          file=str(p.get("file") or ""), speaker=_speaker),
         # wtfr (2026-11-23): asked for her open issues, she sent
         # issue(status, status=open) with no id; "no issue ''" came back and
         # she said she had none. A status with no issue named asks which
         # issues have it.
         "issue_status": lambda p: (_issue_ledger().set_status(
-            str(p.get("id", "")), p.get("status", ""), note=p.get("note", ""), file=str(p.get("file") or ""))
+            str(p.get("id", "")), p.get("status", ""), note=p.get("note", ""), file=str(p.get("file") or ""),
+            speaker=_speaker)
             if p.get("id") else _issue_ledger().list_issues(status=p.get("status", ""))),
         "issue_list": lambda p: (_issue_ledger().get_issue(str(p["id"])) if p.get("id")
                                  else _issue_ledger().list_issues(

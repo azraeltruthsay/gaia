@@ -1810,7 +1810,8 @@ class SleepTaskScheduler:
                     why = f"candidate tests: {tests.get('summary') or 'not run'}"
                     if replay:
                         why += f"; replay confirmed symptom gone on gaia-core-candidate ({replay.get('detail', '')})"
-                    if is_vital_organ(fp) or fp not in _cycle_replay_confirmed:
+                    _user_reported = bool((detection.get("metadata") or {}).get("reported_by_user"))
+                    if is_vital_organ(fp) or fp not in _cycle_replay_confirmed or _user_reported:
                         why += "; waiting for Azrael to review and promote" + (
                             f" ({os.path.basename(fp)} is a vital organ)" if is_vital_organ(fp) else "")
                     else:
@@ -1848,9 +1849,14 @@ class SleepTaskScheduler:
             # self-deploys once replay confirms the symptom is gone — a vital
             # organ (_vital, via `or`) always goes to Azrael regardless.
             _from_issues = {d.get("file_path") for d in detections if (d.get("metadata") or {}).get("issue_id")}
+            # An issue a person reported (source "user...") never self-deploys:
+            # its fix waits for Azrael even when the replay confirms it.
+            _from_user = {d.get("file_path") for d in detections
+                          if (d.get("metadata") or {}).get("reported_by_user")}
             _vital = [f for f in _cycle_applied_files if is_vital_organ(f)]
             _review = _vital or [f for f in _cycle_applied_files
-                                  if f in _from_issues and f not in _cycle_replay_confirmed]
+                                  if (f in _from_issues and f not in _cycle_replay_confirmed)
+                                  or f in _from_user]
             if _cycle_applied_files and bool(codemind_cfg.get("self_deploy", True)):
                 try:
                     from gaia_common.utils.codemind_manifest import build_manifest_for_files
@@ -1866,9 +1872,10 @@ class SleepTaskScheduler:
                     if merr:
                         logger.info("CodeMind: no self-deploy manifest (%s)", merr)
                     else:
-                        req_dir = os.path.join(
-                            os.environ.get("SHARED_DIR", "/shared"),
-                            "doctor", "architect_queue" if _review else "restart_requests")
+                        from gaia_common.utils.codemind_manifest import restart_requests_dir
+                        req_dir = (os.path.join(os.environ.get("SHARED_DIR", "/shared"),
+                                                "doctor", "architect_queue")
+                                   if _review else restart_requests_dir())
                         if _review:
                             manifest["status"] = "awaiting_architect"
                             manifest["vital_organs"] = [os.path.basename(f) for f in _vital]

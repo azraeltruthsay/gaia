@@ -58,7 +58,11 @@ services:
       # code dirs (_PROD_SRC_DIRS); the rest of the repo (compose files,
       # scripts, knowledge) is read-only to it (rdq1, 2026-12-01).
       - .:/gaia/GAIA_Project:ro   # rdq1: the repo is read-only; writable paths below
+      # git needs objects, refs and the index writable to commit; its hooks and
+      # config stay read-only, so nothing it writes runs on the host.
       - ./.git:/gaia/GAIA_Project/.git:rw
+      - ./.git/hooks:/gaia/GAIA_Project/.git/hooks:ro
+      - ./.git/config:/gaia/GAIA_Project/.git/config:ro
       - ./candidates:/gaia/GAIA_Project/candidates:rw
       - ./gaia-core:/gaia/GAIA_Project/gaia-core:rw
       - ./gaia-web:/gaia/GAIA_Project/gaia-web:rw
@@ -72,6 +76,8 @@ services:
       # Model store: source side of /warm-pool/sync (was never mounted, so
       # the endpoint 404'd on every call)
       - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:ro
+      # Deploy state (last-known-good commit): this service only
+      - ../gaia-instance/orchestrator-state:/deploy_state:rw
 
     # Grant access to the host Docker socket (GID 962 = docker group on host)
     group_add:
@@ -91,6 +97,9 @@ services:
       - CORE_GPU_MODEL_PATH=${CORE_GPU_MODEL_PATH:-/models/core-gpu.gguf}
       - CORE_VOICE_GPU_PATH=${CORE_VOICE_GPU_PATH:-/models/core-gpu.gguf}
       - WARM_POOL_DIR=/warm_pool
+      - ORCHESTRATOR_DEPLOY_STATE_DIR=/deploy_state
+      # /candidate/test: throwaway container, models read-only (host path)
+      - CANDIDATE_TEST_MODELS_HOST=${GAIA_MODELS_HOST:-/gaia/gaia-instance/gaia-models}
       - ORCHESTRATOR_COMPOSE_FILE_LIVE=/gaia/GAIA_Project/docker-compose.yml
       - ORCHESTRATOR_COMPOSE_FILE_CANDIDATE=/gaia/GAIA_Project/docker-compose.candidate.yml
       # Service endpoints (inside Docker network)
@@ -270,6 +279,9 @@ services:
       - ../gaia-instance/logs:/logs:rw
       # Shared state
       - gaia-shared:/shared:rw
+      # Self-deploy manifests (CodeMind writes, gaia-doctor reads): mounted in
+      # these two only, not on /shared (GAIA_SELF_RESTART.md)
+      - ../gaia-instance/deploy-requests:/deploy_requests:rw
 
     environment:
       - GAIA_MERGE_CANDIDATES_DIR=/shared/world_merges   # runtime data, not repo (rdq1)
@@ -556,8 +568,9 @@ services:
       # decides whether to interject. Empty by default; this changes nothing
       # anywhere until a channel ID is actually set.
       - DISCORD_AMBIENT_CHANNEL_IDS=${DISCORD_AMBIENT_CHANNEL_IDS:-}
-      # HA failover — candidate-core as fallback
-      - CORE_FALLBACK_ENDPOINT=${CORE_FALLBACK_ENDPOINT:-http://gaia-core-candidate:6415}
+      # No core failover to the candidate: a candidate never takes production
+      # traffic. Set CORE_FALLBACK_ENDPOINT explicitly to opt back in.
+      - CORE_FALLBACK_ENDPOINT=${CORE_FALLBACK_ENDPOINT:-}
       # Wiki proxy (internal, auto-resolves on gaia-net)
       - WIKI_ENDPOINT=${WIKI_ENDPOINT:-http://gaia-wiki:8080}
       # Logging
@@ -1006,6 +1019,8 @@ services:
       - ./knowledge/blueprints/generated:/gaia/GAIA_Project/knowledge/blueprints/generated:rw
       # Shared state for status persistence and maintenance mode flag
       - gaia-shared:/shared:rw
+      # Self-deploy manifests from CodeMind (gaia-core and the doctor only)
+      - ../gaia-instance/deploy-requests:/deploy_requests:rw
       # Compose files for HA-overlay restarts
       - ./docker-compose.candidate.yml:/compose/docker-compose.candidate.yml:ro
       - ./docker-compose.ha.yml:/compose/docker-compose.ha.yml:ro

@@ -24,11 +24,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def _non_operator(speaker) -> bool:
+    """A turn's speaker (gaia-mcp's _speaker) who isn't Azrael. No speaker
+    means her own background work."""
+    return isinstance(speaker, dict) and not speaker.get("operator")
+
+
+def _speaker_id(speaker) -> str:
+    return str(speaker.get("id") or speaker.get("who") or "someone")[:80] if isinstance(speaker, dict) else ""
 
 ISSUES_DIR = Path(os.environ.get("GAIA_ISSUES_DIR", "/shared/issues"))
 LEDGER = "ledger.jsonl"
@@ -271,7 +284,8 @@ def _is_closed(issue: dict) -> bool:
 
 def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
                playbook: str = "", source: str = "self", base: Optional[Path] = None,
-               original_prompt: str = "", evidence_checked: Optional[List[bool]] = None) -> dict:
+               original_prompt: str = "", evidence_checked: Optional[List[bool]] = None,
+               speaker: Optional[dict] = None) -> dict:
     """Record a bug she found. `evidence` is the log lines or reply text she
     actually saw (a string or a list of lines); at least one is required.
 
@@ -282,7 +296,13 @@ def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
     `original_prompt` (a0aw.3): the verbatim request that triggered this,
     when the caller can tie the finding to one specific turn — kept separate
     from `evidence` (which deliberately excludes bare "asked" text as fault
-    evidence) so a later replay step can resend exactly what was asked."""
+    evidence) so a later replay step can resend exactly what was asked.
+
+    `speaker`: who asked for this, when a person did. An issue filed in a
+    turn with someone other than Azrael is recorded as reported by a user
+    (source "user"), whatever source the call named."""
+    if _non_operator(speaker) and not str(source or "").lower().startswith("user"):
+        source = "user"
     title = _clip(title, 120)
     symptom = _clip(symptom)
     if isinstance(evidence, str):
@@ -336,17 +356,22 @@ def file_issue(title: str, symptom: str, evidence, suspected_cause: str = "",
     _append({"event": "file", "id": iid, "ts": ts, "title": title, "symptom": symptom,
              "evidence": evidence, "evidence_verified": verified, "suspected_cause": _clip(suspected_cause),
              "playbook": _clip(playbook, 80), "source": _clip(source, 40),
-             "original_prompt": _clip(original_prompt, 4000)}, base)
+             "original_prompt": _clip(original_prompt, 4000),
+             **({"speaker": _speaker_id(speaker)} if _non_operator(speaker) else {})}, base)
     unverified = len(verified) - sum(verified)
     note = f" {unverified} evidence line(s) did not match what you were shown and are marked unverified." if unverified else ""
     return {"ok": True, "id": iid, "evidence_verified": verified, "message": f"Filed {iid}.{note} It becomes a bead (label gaia-found) "
                                               "when the bridge next runs; `issues` shows its bead id."}
 
 
-def note_issue(issue_id: str, text: str, base: Optional[Path] = None, file: str = "") -> dict:
+def note_issue(issue_id: str, text: str, base: Optional[Path] = None, file: str = "",
+               speaker: Optional[dict] = None) -> dict:
     """Add what she learned. `file` names the file or function where she thinks
-    the bug is (a0aw.7): an open issue that names one goes to CodeMind."""
+    the bug is (a0aw.7): an open issue that names one goes to CodeMind. Only
+    she or Azrael can name it: in a turn with anyone else the note is kept
+    and `file` is not."""
     text = _clip(text)
+    file = _file_from(speaker, file, issue_id)
     if not text:
         return {"ok": False, "error": "text is required"}
     if issue_id not in issues(base):
@@ -354,12 +379,22 @@ def note_issue(issue_id: str, text: str, base: Optional[Path] = None, file: str 
     event = {"event": "note", "id": issue_id, "ts": time.time(), "text": text}
     if file:
         event["file"] = _clip(file, 300)
+    if _non_operator(speaker):
+        event["speaker"] = _speaker_id(speaker)
     _append(event, base)
     return {"ok": True, "id": issue_id}
 
 
+def _file_from(speaker, file: str, issue_id: str) -> str:
+    if file and _non_operator(speaker):
+        logger.info("issue %s: file %r not set (named in a turn with %s)",
+                    issue_id, str(file)[:120], _speaker_id(speaker))
+        return ""
+    return file
+
+
 def set_status(issue_id: str, status: str, note: str = "", base: Optional[Path] = None,
-               file: str = "", source: str = "") -> dict:
+               file: str = "", source: str = "", speaker: Optional[dict] = None) -> dict:
     """Move an issue along: investigating → proposed → fixed (or wontfix).
     'fixed' is her report; the bead stays open until the fix is promoted and
     someone who can promote closes it."""
@@ -368,9 +403,12 @@ def set_status(issue_id: str, status: str, note: str = "", base: Optional[Path] 
         return {"ok": False, "error": f"status must be one of {', '.join(STATUSES)}"}
     if issue_id not in issues(base):
         return {"ok": False, "error": f"no issue {issue_id}"}
+    file = _file_from(speaker, file, issue_id)
     event = {"event": "status", "id": issue_id, "ts": time.time(), "status": status, "note": _clip(note)}
     if file:
         event["file"] = _clip(file, 300)
+    if _non_operator(speaker):
+        event["speaker"] = _speaker_id(speaker)
     if source:
         event["source"] = _clip(source, 40)
     _append(event, base)

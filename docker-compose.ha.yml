@@ -5,7 +5,8 @@
 #
 # Key differences from normal candidate mode:
 #   - Candidates point at LIVE gaia-prime (shared GPU inference)
-#   - Candidates point at LIVE gaia-mcp/study (not candidate counterparts)
+#   - Candidate core uses candidate MCP (its tool calls never reach live
+#     gaia-mcp); candidates still use LIVE gaia-study
 #   - restart: unless-stopped (HA services must survive crashes)
 #   - "ha" profile for selective activation
 #
@@ -31,9 +32,10 @@ services:
       # --- Override candidate defaults to point at LIVE services ---
       # LIVE gaia-prime for GPU inference (same Docker network)
       - PRIME_ENDPOINT=http://gaia-prime:7777
-      # LIVE gaia-mcp for tool execution
-      - MCP_ENDPOINT=http://gaia-mcp:8765/jsonrpc
-      - MCP_LITE_ENDPOINT=http://gaia-mcp:8765/jsonrpc
+      # Candidate MCP for tool execution (unreviewed candidate code never
+      # calls production tools)
+      - MCP_ENDPOINT=http://gaia-mcp-candidate:8765/jsonrpc
+      - MCP_LITE_ENDPOINT=http://gaia-mcp-candidate:8765/jsonrpc
       # LIVE gaia-study for background operations
       - STUDY_ENDPOINT=http://gaia-study:8766
       # Disable sleep and background heartbeats in candidate to avoid waking GPU

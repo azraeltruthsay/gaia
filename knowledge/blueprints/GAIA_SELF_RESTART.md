@@ -14,10 +14,21 @@ rollback trigger). A process still never restarts itself; the supervisor never
 supervises its own restart (manifests targeting `doctor` are rejected).
 
 - Manifest schema: `contracts/schemas/restart_manifest.yaml`; drop-box
-  `/shared/doctor/restart_requests/`.
+  `/deploy_requests/restart_requests/` (`../gaia-instance/deploy-requests`,
+  mounted in gaia-core and gaia-doctor only; `GAIA_DEPLOY_REQUESTS_DIR`).
+- The doctor checks every `promote_files` entry: it must sit under the
+  candidates/ dir of a service the manifest lists (`common` never deploys
+  alone), and a manifest touching a protected file
+  (`gaia_common/utils/protected_paths.py`, mirrored as `PROTECTED_REPO_PATHS`
+  in doctor.py) goes to the architect queue instead of deploying. The
+  orchestrator's `/deploy/promote` takes the same `services` list and copies
+  only plain files that stay inside their trees (no symlinks).
 - **Auto-commit on success** (Azrael decision 2026-07-16): orchestrator
   `/deploy/commit` as `GAIA Self-Deploy <gaia@localhost>`, local only, never
-  pushed. Each success rotates `/shared/doctor/lkg.json` — the rollback anchor.
+  pushed. Each success records the commit as last-known-good in the
+  orchestrator's own state dir (`/deploy_state/lkg.json`, read via
+  `GET /deploy/lkg`) — the rollback anchor. A rollback sha must be an ancestor
+  of HEAD.
 - Rollback = `git checkout <LKG SHA> -- <service dirs>` in **both** trees
   (candidate parity preserved on rollback), then container restarts.
 - Deadman v1 = deep `/health` for every deployed service within
@@ -43,10 +54,10 @@ supervises its own restart (manifests targeting `doctor` are rejected).
   orchestrator `POST /deploy/promote` (candidates→prod copy) before restart,
   and a promote failure aborts pre-restart. Full autonomous chain:
   **detect → patch (s4r2) → validate → manifest → promote → deadman → commit/rollback.**
-- Web handoff during core restarts needs no new machinery: gaia-web already
-  falls back to `gaia-core-candidate` via `CORE_FALLBACK_ENDPOINT`
-  (docker-compose.yml). First autonomous *core* self-deploy should still be
-  Architect-supervised.
+- Web handoff during core restarts: gaia-web no longer falls back to
+  `gaia-core-candidate` by default (`CORE_FALLBACK_ENDPOINT` is empty in
+  docker-compose.yml; a candidate never takes production traffic). First
+  autonomous *core* self-deploy should still be Architect-supervised.
 - Image-tier manifests are rejected from the autonomous path but staged to
   `/shared/doctor/architect_queue/` — the Architect's review inbox.
 - Deadman battery is CPU-aware and ON (identity section,

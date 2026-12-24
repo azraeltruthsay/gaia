@@ -205,8 +205,14 @@ COMPOSE_SANITY_INTERVAL = int(os.environ.get("COMPOSE_SANITY_INTERVAL", "3600"))
 # Self-deploy supervision (kmcb) — manifest drop-box + deadman rollback.
 # Contract: contracts/schemas/restart_manifest.yaml
 # Design:   knowledge/blueprints/GAIA_SELF_RESTART.md
-RESTART_REQUESTS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "restart_requests"
-LKG_FILE = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "lkg.json"
+# The drop-box lives on a volume only gaia-core (writer) and the doctor mount
+# (gaia_common.utils.codemind_manifest.restart_requests_dir). The old /shared
+# drop-box is no longer read: a manifest found there is logged and left alone.
+RESTART_REQUESTS_DIR = Path(os.environ.get("GAIA_DEPLOY_REQUESTS_DIR")
+                            or "/deploy_requests/restart_requests")
+LEGACY_RESTART_REQUESTS_DIR = Path(os.environ.get("SHARED_DIR", "/shared")) / "doctor" / "restart_requests"
+# The last-known-good commit is the orchestrator's (GET /deploy/lkg), kept on
+# a volume only it mounts.
 SELF_DEPLOY_ENABLED = os.environ.get("SELF_DEPLOY_ENABLED", "0") == "1"
 DEADMAN_TIMEOUT = int(os.environ.get("DEADMAN_TIMEOUT", "300"))
 # Battery slice: CPU-aware since nfi3 — a small section with a per-query
@@ -303,6 +309,84 @@ _SELF_DEPLOY_SERVICES: dict = {
     "study": "gaia-study", "audio": "gaia-audio",
     "orchestrator": "gaia-orchestrator", "common": None,
 }
+# Logical service -> its source dir under candidates/
+_SELF_DEPLOY_SRC_DIRS: dict = {
+    "core": "gaia-core", "web": "gaia-web", "mcp": "gaia-mcp",
+    "study": "gaia-study", "audio": "gaia-audio",
+    "orchestrator": "gaia-orchestrator", "common": "gaia-common",
+}
+
+# Files that never self-deploy: a manifest touching one goes to the
+# architect queue. Repo paths, with or without the candidates/ prefix ("*"
+# also matches "/"). Kept in step with gaia_common/utils/protected_paths.py
+# (CodeMind's copy) by tests/test_self_deploy_gates.py.
+PROTECTED_REPO_PATHS: tuple = (
+    "gaia-common/gaia_common/utils/service_auth.py",
+    "gaia-common/gaia_common/utils/domain_tools.py",
+    "gaia-common/gaia_common/utils/totp.py",
+    "gaia-common/gaia_common/utils/outbound_privacy.py",
+    "gaia-common/gaia_common/utils/untrusted.py",
+    "gaia-common/gaia_common/utils/flag_defaults.py",
+    "gaia-common/gaia_common/utils/protected_paths.py",
+    "gaia-core/gaia_core/cognition/told_facts.py",
+    "gaia-core/gaia_core/utils/cli_auth.py",
+    "gaia-core/gaia_core/utils/mcp_client.py",
+    "gaia-common/gaia_common/utils/codemind_*.py",
+    "gaia-core/gaia_core/cognition/sleep_task_scheduler.py",
+    "gaia-mcp/gaia_mcp/approval.py",
+    "gaia-mcp/gaia_mcp/authority_pin.py",
+    "gaia-mcp/gaia_mcp/server.py",
+    "gaia-mcp/gaia_mcp/tools.py",
+    "gaia-mcp/gaia_mcp/main.py",
+    "gaia-doctor/*",
+    "gaia-orchestrator/gaia_orchestrator/main.py",
+)
+PROTECTED_NAMES: tuple = ("docker-compose*.yml", "docker-compose*.yaml", "Dockerfile*")
+
+
+def is_protected_path(path: str) -> bool:
+    """True when a change to this repo file must go to the architect."""
+    import fnmatch
+    from pathlib import PurePosixPath
+    if not isinstance(path, str) or not path:
+        return False
+    pp = PurePosixPath(path.replace("\\", "/"))
+    if any(fnmatch.fnmatchcase(pp.name, pat) for pat in PROTECTED_NAMES):
+        return True
+    parts = [x for x in pp.parts if x not in ("", "/", ".")]
+    if "candidates" in parts:
+        idx = len(parts) - 1 - parts[::-1].index("candidates")
+        parts = parts[idx + 1:]
+    else:
+        start = next((i for i, x in enumerate(parts) if x.startswith("gaia-")), None)
+        if start is None:
+            return False
+        parts = parts[start:]
+    rel = "/".join(parts)
+    return any(fnmatch.fnmatchcase(rel, pat) for pat in PROTECTED_REPO_PATHS)
+
+
+def manifest_file_problems(manifest: dict) -> tuple:
+    """(reason, protected): why a manifest's promote_files can't deploy as
+    written (None if they can), and the protected files among them.
+
+    Every file must be a plain candidates/<service dir>/... path belonging to
+    one of the manifest's services; common never deploys alone."""
+    services = manifest.get("services") or []
+    if not isinstance(services, list) or not all(isinstance(x, str) for x in services):
+        return "services must be a list of names", []
+    if set(services) == {"common"}:
+        return "common is a library: it deploys with a service that loads it", []
+    files = manifest.get("promote_files") or []
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+        return "promote_files must be a list of paths", []
+    allowed = {f"candidates/{_SELF_DEPLOY_SRC_DIRS[x]}/" for x in services if x in _SELF_DEPLOY_SRC_DIRS}
+    for f in files:
+        if f.startswith("/") or ".." in f.split("/") or "\\" in f:
+            return f"illegal path {f!r}", []
+        if not f.startswith(tuple(allowed)):
+            return f"{f!r} is not in the listed services {sorted(services)}", []
+    return None, [f for f in files if is_protected_path(f)]
 
 
 MONKEY_ENDPOINT = os.environ.get("MONKEY_ENDPOINT", "http://gaia-monkey:6420")
@@ -990,6 +1074,25 @@ def _manifest_archive(path: Path) -> None:
         log.warning("Failed to archive manifest %s", path, exc_info=True)
 
 
+_legacy_manifests_noted: set = set()
+
+
+def _note_legacy_manifests() -> None:
+    """Log (once each) manifests left in the old /shared drop-box; they are
+    never acted on."""
+    if LEGACY_RESTART_REQUESTS_DIR == RESTART_REQUESTS_DIR:
+        return
+    try:
+        pending = sorted(LEGACY_RESTART_REQUESTS_DIR.glob("*.json"))
+    except OSError:
+        return
+    for p in pending:
+        if p.name not in _legacy_manifests_noted:
+            _legacy_manifests_noted.add(p.name)
+            log.warning("Self-deploy manifest %s in %s ignored: the drop-box is %s",
+                        p.name, LEGACY_RESTART_REQUESTS_DIR, RESTART_REQUESTS_DIR)
+
+
 def process_restart_manifests() -> None:
     """Poll-cycle hook: pick up at most one pending restart manifest.
 
@@ -998,6 +1101,7 @@ def process_restart_manifests() -> None:
     the manifest stays pending for the next cycle.
     """
     global _self_deploy_running
+    _note_legacy_manifests()
     if _self_deploy_running or not RESTART_REQUESTS_DIR.exists():
         return
     for path in sorted(RESTART_REQUESTS_DIR.glob("*.json")):
@@ -1024,6 +1128,23 @@ def process_restart_manifests() -> None:
             reason = "the deadman supervisor cannot supervise its own restart"
         elif not set(manifest["services"]) <= set(_SELF_DEPLOY_SERVICES):
             reason = f"unknown services: {sorted(set(manifest['services']) - set(_SELF_DEPLOY_SERVICES))}"
+        protected: list = []
+        if not reason:
+            reason, protected = manifest_file_problems(manifest)
+        if not reason and protected:
+            # Never self-deployed: staged for the Architect, like image tier.
+            log.warning("Self-deploy %s staged to architect queue: protected file(s) %s", mid, protected)
+            record_drift_alert("self_deploy_architect", mid, f"protected files: {protected}")
+            _manifest_write(path, manifest, status="awaiting_architect", protected_files=protected,
+                            result={"reason": "protected files go to the Architect",
+                                    "completed_at": _utcnow_iso()})
+            try:
+                ARCHITECT_QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+                path.rename(ARCHITECT_QUEUE_DIR / path.name)
+            except OSError:
+                log.warning("Failed to stage %s to architect queue", mid, exc_info=True)
+                _manifest_archive(path)
+            continue
         if reason:
             log.warning("Self-deploy %s REJECTED: %s", mid, reason)
             record_drift_alert("self_deploy_rejected", mid, reason)
@@ -1113,7 +1234,8 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
         if promote_files:
             try:
                 pres = _orch_json("/deploy/promote",
-                                  payload={"files": promote_files}, timeout=60)
+                                  payload={"files": promote_files,
+                                           "services": manifest["services"]}, timeout=60)
                 if not pres.get("ok"):
                     raise RuntimeError(f"promote errors: {pres.get('errors')}")
                 log.warning("SELF-DEPLOY %s: promoted %d file(s) candidates->prod",
@@ -1185,12 +1307,6 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
             except Exception as e:
                 # 409 = nothing staged (change was committed already) — non-fatal
                 log.warning("Self-deploy %s: auto-commit skipped/failed: %s", mid, e)
-            if commit_sha:
-                try:
-                    LKG_FILE.write_text(json.dumps(
-                        {"sha": commit_sha, "manifest_id": mid, "time": _utcnow_iso()}, indent=2))
-                except OSError:
-                    log.warning("Failed to rotate lkg.json", exc_info=True)
             log.warning("SELF-DEPLOY %s: DEPLOYED (commit=%s)", mid, (commit_sha or "none")[:8])
             _manifest_write(path, manifest, status="deployed",
                             result={"health_ok": True, "battery_score": battery_score,
@@ -1198,9 +1314,12 @@ def _execute_self_deploy(path: Path, manifest: dict) -> None:
         else:
             rb_sha = pre_sha
             try:
-                rb_sha = json.loads(LKG_FILE.read_text()).get("sha") or pre_sha
-            except (OSError, json.JSONDecodeError):
-                pass
+                lkg = _orch_json("/deploy/lkg", timeout=10).get("sha")
+                if isinstance(lkg, str) and lkg:
+                    rb_sha = lkg
+            except Exception as e:
+                log.warning("Self-deploy %s: no last-known-good from the orchestrator (%s); "
+                            "rolling back to the pre-deploy commit", mid, e)
             log.error("SELF-DEPLOY %s: DEADMAN FAILED (%s) — rolling back to %s",
                       mid, detail, rb_sha[:8])
             captured = ""
@@ -1876,6 +1995,24 @@ def repair_candidate_file(service: str, file_path: str, max_retries: int = 3) ->
     }
 
 
+def chaos_target_problem(service, file_path) -> str | None:
+    """Why a chaos notification can't be acted on, or None. Drills are on
+    candidates only: the service is a known *-candidate container and the
+    file sits inside that candidate's own source tree."""
+    if not isinstance(service, str) or not service.endswith("-candidate") \
+            or service not in SERVICE_CODE_DIRS:
+        return f"not a candidate service: {service!r}"
+    if not isinstance(file_path, str) or not file_path or file_path.startswith("/") \
+            or ".." in file_path.replace("\\", "/").split("/"):
+        return f"not a repo-relative file: {file_path!r}"
+    code_dir = SERVICE_CODE_DIRS[service]
+    try:
+        (GAIA_PROJECT_ROOT / file_path).resolve().relative_to(code_dir.resolve())
+    except (OSError, ValueError):
+        return f"{file_path!r} is not in {service}'s source"
+    return None
+
+
 def _handle_chaos_notification(data: dict):
     """Handle notification from monkey about injected chaos fault.
 
@@ -1883,6 +2020,10 @@ def _handle_chaos_notification(data: dict):
     """
     service = data.get("service", "")
     file_path = data.get("file", "")
+    problem = chaos_target_problem(service, file_path)
+    if problem:
+        log.warning("Chaos notification ignored: %s", problem)
+        return
     fault = data.get("fault", "unknown")
     difficulty = data.get("difficulty", 1)
 
@@ -4771,6 +4912,13 @@ class DoctorHandler(BaseHTTPRequestHandler):
                 data = json.loads(body)
             except json.JSONDecodeError:
                 data = {}
+            if not isinstance(data, dict):
+                data = {}
+            problem = chaos_target_problem(data.get("service", ""), data.get("file", ""))
+            if problem:
+                log.warning("Chaos notification refused: %s", problem)
+                self._json_response(400, {"status": "refused", "reason": problem})
+                return
             # Spawn background thread to handle repair — return immediately
             thread = threading.Thread(target=_handle_chaos_notification, args=(data,), daemon=True)
             thread.start()

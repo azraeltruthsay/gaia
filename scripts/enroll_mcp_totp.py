@@ -9,10 +9,13 @@ read the approval channel could also reverse a 5-letter string).
 
 Run once, on the host, before (re)starting gaia-mcp with the
 TOTP-gated ApprovalStore. Writes the secret to the Docker-secret source
-file docker-compose.yml's and docker-compose.candidate.yml's
-`gaia_mcp_totp_secret` entries both point at
+file docker-compose.yml's `gaia_mcp_totp_secret` entry points at
 (`${GAIA_SECRETS_DIR:-$HOME/.gaia/secrets}/gaia_mcp_totp_secret`) and
 prints the provisioning URI to scan into an authenticator app.
+
+`--candidate` enrolls gaia-mcp-candidate's own secret instead
+(`gaia_mcp_candidate_totp_secret`, docker-compose.candidate.yml), so the
+candidate never holds production's.
 
 This is a SEPARATE, independent secret from gaia-ops-broker's own TOTP
 enrollment -- that one gates Claude Code's host privilege, a different
@@ -35,6 +38,7 @@ from urllib.parse import quote
 NAME = "gaia-mcp"
 ISSUER = "GAIA MCP Approval"
 SECRET_FILENAME = "gaia_mcp_totp_secret"
+CANDIDATE_SECRET_FILENAME = "gaia_mcp_candidate_totp_secret"
 
 _BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
@@ -51,8 +55,10 @@ def provisioning_uri(secret: str, name: str, issuer: str) -> str:
 
 
 def main() -> int:
+    candidate = "--candidate" in sys.argv[1:]
     secrets_dir = Path(os.environ.get("GAIA_SECRETS_DIR", str(Path.home() / ".gaia" / "secrets")))
-    target = secrets_dir / SECRET_FILENAME
+    target = secrets_dir / (CANDIDATE_SECRET_FILENAME if candidate else SECRET_FILENAME)
+    name = f"{NAME}-candidate" if candidate else NAME
 
     if target.exists():
         reply = input(f"{target} already exists -- overwrite with a new secret? "
@@ -66,16 +72,19 @@ def main() -> int:
     target.write_text(secret + "\n")
     os.chmod(target, 0o600)
 
-    uri = provisioning_uri(secret, NAME, ISSUER)
+    uri = provisioning_uri(secret, name, ISSUER)
     print(f"Secret written to {target} (mode 600).")
     print()
     print("Scan this into your authenticator app (or add the manual key):")
     print(f"  {uri}")
     print(f"  Manual key: {secret}")
     print()
-    print("Restart gaia-mcp (and its -candidate container, if")
-    print("in use) to pick it up:")
-    print("  docker compose up -d --force-recreate gaia-mcp")
+    if candidate:
+        print("Recreate gaia-mcp-candidate to pick it up:")
+        print("  docker compose -f docker-compose.candidate.yml up -d --force-recreate gaia-mcp-candidate")
+    else:
+        print("Recreate gaia-mcp to pick it up:")
+        print("  docker compose up -d --force-recreate gaia-mcp")
     return 0
 
 

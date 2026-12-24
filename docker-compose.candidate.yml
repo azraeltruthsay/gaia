@@ -42,12 +42,15 @@ services:
       - ./knowledge/blueprints:/knowledge/blueprints:ro
       - ./knowledge/system_reference:/knowledge/system_reference:ro
       - ./knowledge/personas:/knowledge/personas:ro
-      - ./knowledge/penpal:/knowledge/penpal:rw
-      - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:rw
+      - ./knowledge/penpal:/knowledge/penpal:ro
+      - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:ro
       - gaia-candidate-shared:/shared:rw
       - ../gaia-instance/logs:/logs:rw
 
     environment:
+      # Candidate logs and chat history stay out of production's
+      - LOGS_DIR=/logs/candidate
+      - GAIA_CHAT_HISTORY_DIR=/logs/candidate/chat_history
       - GAIA_MERGE_CANDIDATES_DIR=/shared/world_merges
       # The engine's awareness injection and CogPacket compression shape prompts;
       # never installed here before the engine became one shared mount — keep off.
@@ -173,9 +176,8 @@ services:
       - ./knowledge/blueprints:/knowledge/blueprints:ro
       - ./knowledge/system_reference:/knowledge/system_reference:ro
       - ./knowledge/personas:/knowledge/personas:ro
-      - ./knowledge/penpal:/knowledge/penpal:rw
+      - ./knowledge/penpal:/knowledge/penpal:ro
       - ../gaia-instance/logs:/logs:rw
-      - /var/run/docker.sock:/var/run/docker.sock:ro
 
     environment:
       - PYTHONPATH=/app:/gaia-common
@@ -239,11 +241,11 @@ services:
       # and needed a full rebuild for any gaia-common change. Matches the
       # mount gaia-core-candidate and production gaia-mcp already have.
       - ./candidates/gaia-common:/gaia-common:ro
-      - ../gaia-instance/knowledge:/knowledge:rw
+      - ../gaia-instance/knowledge:/knowledge:ro
       - ./knowledge/blueprints:/knowledge/blueprints:ro
       - ./knowledge/system_reference:/knowledge/system_reference:ro
       - ./knowledge/personas:/knowledge/personas:ro
-      - ./knowledge/penpal:/knowledge/penpal:rw
+      - ./knowledge/penpal:/knowledge/penpal:ro
       - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:ro
       - gaia-candidate-sandbox:/sandbox:rw
       - gaia-candidate-shared:/shared:rw
@@ -265,8 +267,11 @@ services:
 
     secrets:
       - gaia_service_key   # rdq1: inter-service HMAC key (was a world-readable copy on /shared)
-      - gaia_mcp_totp_secret
-      - gaia_mcp_pin_key
+      # Its own approver secret and pin key, not production's
+      - source: gaia_mcp_candidate_totp_secret
+        target: gaia_mcp_totp_secret
+      - source: gaia_mcp_candidate_pin_key
+        target: gaia_mcp_pin_key
       # read by the Kanka tools before KANKA_API_KEY (the env line can go once this is live)
       - kanka_api_key
 
@@ -400,16 +405,20 @@ services:
 
     volumes:
       # rdq1.5: was ./gaia-study and ./gaia-common, so it ran production code.
-      - ./candidates/gaia-study:/app:rw
+      - ./candidates/gaia-study:/app:ro
+      - ./candidates/gaia-study/gptqmodel_offload:/app/gptqmodel_offload:rw
+      - ./candidates/gaia-study/unsloth_compiled_cache:/app/unsloth_compiled_cache:rw
       - ./scripts:/app/scripts:ro
       - ./knowledge/curricula:/gaia/GAIA_Project/knowledge/curricula:ro
       - ./candidates/gaia-common:/gaia-common:ro
-      - ../gaia-instance/knowledge:/knowledge:rw
+      - ../gaia-instance/knowledge:/knowledge:ro
       - ./knowledge/blueprints:/knowledge/blueprints:ro
       - ./knowledge/system_reference:/knowledge/system_reference:ro
       - ./knowledge/personas:/knowledge/personas:ro
-      - ./knowledge/penpal:/knowledge/penpal:rw
-      - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:rw
+      - ./knowledge/penpal:/knowledge/penpal:ro
+      - ${GAIA_MODELS_HOST:-../gaia-instance/gaia-models}:/models:ro
+      # Candidate training output, not production's adapters
+      - ../gaia-instance/candidate-scratch/lora_adapters:/models/lora_adapters:rw
       - gaia-candidate-shared:/shared:rw
       - ../gaia-instance/logs:/logs:rw
 
@@ -516,12 +525,12 @@ secrets:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_service_key
   gaia_cli_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_cli_key
-  # GAIA_Project-96xm: same enrolled secret as production's gaia_mcp_totp_secret
-  # (docker-compose.yml) -- one human approver either way, so one secret.
-  gaia_mcp_totp_secret:
-    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_totp_secret
-  gaia_mcp_pin_key:
-    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_pin_key
+  # The candidate's own approver secret and pin key (enrolled separately), so
+  # candidate code never holds production's.
+  gaia_mcp_candidate_totp_secret:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_candidate_totp_secret
+  gaia_mcp_candidate_pin_key:
+    file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/gaia_mcp_candidate_pin_key
   kanka_api_key:
     file: ${GAIA_SECRETS_DIR:-${HOME}/.gaia/secrets}/kanka_api_key
 

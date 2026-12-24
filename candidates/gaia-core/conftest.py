@@ -28,6 +28,7 @@ def _shared_is_scratch(tmp_path, monkeypatch):
     these sets it again itself."""
     shared = tmp_path / "_shared"
     monkeypatch.setenv("SHARED_DIR", str(shared))
+    monkeypatch.setenv("GAIA_DEPLOY_REQUESTS_DIR", str(shared / "doctor" / "restart_requests"))
     monkeypatch.setenv("GAIA_ISSUES_DIR", str(shared / "issues"))
     monkeypatch.setenv("CODEMIND_ATTEMPTS_DIR", str(shared / "codemind" / "attempts"))
     monkeypatch.setenv("CODEMIND_CHANGELOG_PATH", str(shared / "codemind" / "changelog.jsonl"))
