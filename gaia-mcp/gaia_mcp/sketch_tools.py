@@ -2,7 +2,7 @@
 
 Every picture is saved with the spec as she wrote it and as it was used, so she
 can see what she made, look again later, and revise from her own last version.
-Only /shared/sketches is written.
+Only /shared/sketches and her face file (/shared/face) are written.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 
 SKETCH_DIR = Path(os.environ.get("GAIA_SKETCH_DIR", "/shared/sketches"))
+# Her face (tl1p.3): the sketch she chose to be seen as. gaia-web serves it to Studio.
+FACE_FILE = Path(os.environ.get("GAIA_FACE_FILE", "/shared/face/face.json"))
 _ID = re.compile(r"^[0-9]{8}T[0-9]{6}_[0-9a-f]{6}$")
 
 
@@ -77,3 +79,40 @@ def sketch_show(p: dict) -> dict:
         return {"ok": False, "error": f"no sketch {sid}"}
     r = json.loads(f.read_text())
     return {"ok": True, **r, "image": str(SKETCH_DIR / f"{sid}.png")}
+
+
+def sketch_face(p: dict, chooser: str = "") -> dict:
+    """Make one of her sketches her face: Studio draws its spec, moved by her state.
+
+    With no id, says which sketch her face is now. ``chooser`` is the caller's
+    speaker kind: her own work and Azrael choose; anyone else is told so.
+    """
+    sid = str(p.get("id") or "").strip()
+    current = None
+    if FACE_FILE.exists():
+        try:
+            current = json.loads(FACE_FILE.read_text())
+        except ValueError:
+            current = None
+    if not sid:
+        if not current:
+            return {"ok": True, "face": None, "text": "I haven't chosen a face yet: a placeholder stands in."}
+        return {"ok": True, "face": {k: current.get(k) for k in ("sketch_id", "title", "set_at")}}
+    if chooser not in ("operator", "background"):
+        return {"ok": True, "changed": False,
+                "text": "My face is mine to choose, on my own or with Azrael, so I won't change it here. "
+                        "I'm glad to draw you something, though."}
+    if not _ID.match(sid):
+        return {"ok": False, "error": "unknown sketch id (sketch list shows them)"}
+    f = SKETCH_DIR / f"{sid}.json"
+    if not f.exists():
+        return {"ok": False, "error": f"no sketch {sid}"}
+    r = json.loads(f.read_text())
+    face = {"sketch_id": sid, "title": r.get("title", ""), "spec": r.get("spec"),
+            "set_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "previous": (current or {}).get("sketch_id")}
+    FACE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FACE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(face, indent=1))
+    tmp.replace(FACE_FILE)
+    return {"ok": True, "changed": True, "face": {k: face[k] for k in ("sketch_id", "title", "set_at", "previous")}}
