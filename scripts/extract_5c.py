@@ -18,12 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HISTORY_FILE = Path.home() / ".claude" / "history.jsonl"
-OUTPUT_DIR = Path("/gaia/GAIA_Project/knowledge/5c")
+OUTPUT_DIR = Path("/gaia/gaia-instance/private/5c")
 
 # All directories to scan for session files (current + backed-up old OS sessions)
 SESSIONS_DIRS = [
     Path.home() / ".claude" / "projects" / "-gaia-GAIA-Project",
-    Path("/gaia/GAIA_Project/knowledge/5c/raw_sessions"),  # Backed up from old OS
+    Path("/gaia/gaia-instance/private/5c/raw_sessions"),  # Backed up from old OS
 ]
 
 # Patterns that indicate non-conversational content

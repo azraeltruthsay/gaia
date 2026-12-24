@@ -11,8 +11,8 @@ Usage:
 import re
 from pathlib import Path
 
-CONVERSATIONS = Path("/gaia/GAIA_Project/knowledge/5c/conversations.md")
-OUTPUT = Path("/gaia/GAIA_Project/knowledge/5c/idea_backlog.md")
+CONVERSATIONS = Path("/gaia/gaia-instance/private/5c/conversations.md")
+OUTPUT = Path("/gaia/gaia-instance/private/5c/idea_backlog.md")
 
 IDEA_KEYWORDS = [
     r"at some point", r"eventually", r"I'd like", r"we should", r"we could",
