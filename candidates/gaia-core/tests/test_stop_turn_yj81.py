@@ -62,3 +62,22 @@ def test_a_stopped_turn_starts_no_generation():
     assert list(m._stream_chat({"session_id": DM})) == []
     tc.clear_abort(DM)
     assert not vm._stopped({"session_id": DM})
+
+
+def test_a_stopped_turn_doesnt_try_the_next_mind():
+    import logging
+    from gaia_core.cognition.agent_core import AgentCore
+    a = AgentCore.__new__(AgentCore)
+    a.logger = logging.getLogger("t")
+
+    class Pool:
+        @property
+        def models(self):
+            raise AssertionError("escalated a stopped turn")
+    a.model_pool = Pool()
+    tc.set_turn(DM, "t1")
+    tc.abort_session(DM)
+    try:
+        assert a._escalate_slim_response("core", [{"role": "user", "content": "hi"}], 64) == ""
+    finally:
+        tc.clear_turn()
