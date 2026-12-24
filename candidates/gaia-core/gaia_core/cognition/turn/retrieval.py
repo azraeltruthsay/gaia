@@ -61,6 +61,9 @@ class Kinds:
     own_history: bool = False
     followup: bool = False
     recent_recall: bool = False
+    # jqjb: points back at this conversation; its whole record is searched for `topic`.
+    this_conversation: bool = False
+    topic: str = ""
 
 
 @dataclass
@@ -189,7 +192,7 @@ def skip(user_input: str, plan, intent_reading, goal_inference) -> Tuple[bool, b
     return _is_personal(user_input, plan, intent_reading, goal_inference), False
 
 
-def kinds(user_input: str, history, lookup_recalled) -> Kinds:
+def kinds(user_input: str, history, lookup_recalled, session_id: str = "") -> Kinds:
     """What kind of question it is; each kind is grounded its own way, and the
     chitchat and intent gates don't apply to them."""
     from gaia_core.cognition.nlu.intent_detection import (
@@ -214,7 +217,31 @@ def kinds(user_input: str, history, lookup_recalled) -> Kinds:
     k.recent_recall = not lookup_recalled and is_recent_recall(user_input)
     if lookup_recalled or k.recent_recall:
         k.pushback = k.conv_recall = k.followup = k.own_history = False
+    _this_conversation(k, user_input, history, lookup_recalled, session_id)
     return k
+
+
+def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, session_id: str) -> None:
+    """jqjb (THIS_CONVERSATION_RECALL): a question about something said earlier
+    in this conversation searches this session's own record, whatever its intent.
+    "What was the locker code again?" was classed chat, skipped as chitchat, and
+    the trim had cut the turn that held it. A topic-less "where were we?" stays
+    with the turns on screen (vdaj)."""
+    try:
+        from gaia_core.cognition import this_conversation as tc
+        if not tc.enabled() or lookup_recalled or k.pushback or k.own_history or not session_id:
+            return
+        if k.recent_recall and not tc.topic(user_input):
+            return
+        if not tc.refers_back(user_input, session_id, history):
+            return
+        k.conv_recall = k.this_conversation = True
+        k.followup = k.recent_recall = False
+        k.topic = tc.topic(user_input)
+        logger.info("KnowledgeRouter: refers back to this conversation; searching its record for %r",
+                    k.topic or "(latest)")
+    except Exception:
+        logger.debug("this-conversation check failed", exc_info=True)
 
 
 def note_pushback(session_id: str, packet, user_input: str, history) -> None:
@@ -410,7 +437,7 @@ def attach(packet, ctx, user_input: str, k: Kinds, memory_answer: bool, disputed
             key="web_grounding",
             value={user_input[:50]: {
                 "results": [], "conversation": True,
-                "topic": conversation_topic(user_input),
+                "topic": k.topic or conversation_topic(user_input),
                 "day": q if re.fullmatch(r"\d\d-\d\d", q) else "",
                 # none at all: this is their first conversation
                 "on_record": _conversation_count(session_id),
@@ -437,7 +464,7 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
     except Exception:
         pass
     skipped, compose = skip(user_input, plan, intent_reading, goal_inference)
-    k = kinds(user_input, history, lookup_recalled)
+    k = kinds(user_input, history, lookup_recalled, session_id)
     if k.pushback:
         note_pushback(session_id, packet, user_input, history)
     out = Retrieved(kinds=k)
@@ -452,7 +479,8 @@ def run(user_input: str, session_id: str, packet, plan, history, knowledge_base_
             ctx, disputed = _ground_pushback(history, user_input)
         elif k.conv_recall:
             from gaia_core.cognition.knowledge_router import recall_conversation
-            ctx = recall_conversation(session_id, user_input, history)
+            ctx = (recall_conversation(session_id, user_input, history, topic=k.topic, this_conversation=True)
+                   if k.this_conversation else recall_conversation(session_id, user_input, history))
         elif k.own_history:
             from gaia_core.cognition.knowledge_router import recall_own_history
             ctx = recall_own_history(user_input)

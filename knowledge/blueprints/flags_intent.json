@@ -1597,6 +1597,22 @@
    ],
    "measured_cost": null
   },
+  "SESSION_KEEP_AFTER_ARCHIVE": {
+   "does": "Messages kept on screen after a session reaches its 20-message limit and is archived (default 8 = the last 4 exchanges; clamped to 2..18).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "prompt length"
+   },
+   "interacts_with": [
+    "THIS_CONVERSATION_RECALL",
+    "CFR_CONVERSATION_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
   "SLEEP_ENABLED": {
    "does": "Her sleep cycle runs (sleep tasks, consolidation).",
    "kind": "spine",
@@ -1646,6 +1662,24 @@
    "measured_cost": null,
    "touches": [
     "edge"
+   ]
+  },
+  "THIS_CONVERSATION_RECALL": {
+   "does": "A question about something said earlier in this conversation ('again', 'our story', 'read back', a follow-up on something only said here) searches this session's own record at any intent; her working-set file reads and palace recalls about this conversation are answered from that record, and a recall that doesn't answer the question says so (jqjb, 4xw7).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "CPU (one JSONL read of the session's record, ~1-10 ms)"
+   },
+   "interacts_with": [
+    "SESSION_HELD_RECALL",
+    "CFR_CONVERSATION_ENABLED",
+    "SESSION_KEEP_AFTER_ARCHIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory",
+    "routing"
    ]
   },
   "THOUGHT_SEED_MAX_PENDING": {

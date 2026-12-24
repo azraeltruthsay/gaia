@@ -199,6 +199,24 @@ def _recall_full_prompt_reason(packet, tool_name: str, action, output, text: str
     return ""
 
 
+def _unrelated_recall_text(packet, tool_name: str, action, text: str) -> str:
+    """4xw7 (THIS_CONVERSATION_RECALL): a recall whose result shares at most one
+    word with the question ("locker code" against a page about a locker room)
+    is put to her with a note that it found nothing about it."""
+    try:
+        from gaia_core.cognition import session_held as sh
+        from gaia_core.cognition import this_conversation as tc
+        if not tc.enabled() or not sh.is_recall(tool_name, action):
+            return text
+        note = tc.unrelated_note(getattr(packet.content, 'original_prompt', '') or '', text)
+        if note:
+            logger.info("PromptBuilder: routed %s found nothing about the question (4xw7)", tool_name)
+            return f"{note}\n\n{text}"
+    except Exception:
+        logger.debug("unrelated-recall check failed", exc_info=True)
+    return text
+
+
 def _empty_lookup_text(packet) -> str:
     """A routed search that came back empty, when the knowledge router found
     results for the same question this turn: those, as what she looked up.
@@ -1631,6 +1649,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                     if _why:
                         logger.info("PromptBuilder: routed %s %s; full prompt (nyaj)", tool_name, _why)
                         break
+                    _text = _unrelated_recall_text(packet, tool_name, _action, _text)
                     _routed_answer = (f"{tool_name}({_action})" if _action and _action not in tool_name
                                       else tool_name, _text)
                     # av4l: a result that says {"ok": false} is a failure too

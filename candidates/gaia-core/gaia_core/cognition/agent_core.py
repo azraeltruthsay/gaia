@@ -6738,6 +6738,40 @@ Start your response with the first line of the file."""
 
         return None
 
+    def _last_user_message(self, session_id: str) -> str:
+        try:
+            for h in reversed(self.session_manager.get_history(session_id) or []):
+                if isinstance(h, dict) and h.get("role") == "user":
+                    return h.get("content") or ""
+        except Exception:
+            pass
+        return ""
+
+    def _this_conversation_redirect(self, tool: SelectedTool, session_id: str):
+        """jqjb: this conversation's record for a read of her working-set file, or None."""
+        try:
+            from gaia_core.cognition import this_conversation as tc
+            if not (tc.enabled() and session_id):
+                return None
+            return tc.redirect(tool.tool_name, (tool.params or {}).get("action"), tool.params,
+                               session_id, self._last_user_message(session_id))
+        except Exception:
+            logger.debug("this-conversation redirect failed", exc_info=True)
+            return None
+
+    def _this_conversation_palace(self, tool: SelectedTool, output, session_id: str):
+        """4xw7: a palace recall about this conversation, answered from its record."""
+        try:
+            from gaia_core.cognition import this_conversation as tc
+            if not (tc.enabled() and session_id):
+                return output
+            return tc.palace_result(tool.tool_name, (tool.params or {}).get("action"), tool.params, output,
+                                    session_id, self._last_user_message(session_id),
+                                    self.session_manager.get_history(session_id))
+        except Exception:
+            logger.debug("this-conversation palace check failed", exc_info=True)
+            return output
+
     def _execute_mcp_tool(self, tool: SelectedTool, session_id: str = "") -> ToolExecutionResult:
         """
         Execute an MCP tool and return the result.
@@ -6754,6 +6788,13 @@ Start your response with the first line of the file."""
         try:
             # Normalize tool names for SOA schema alignment
             canonical_name = tool.tool_name
+
+            # jqjb (THIS_CONVERSATION_RECALL): a read of her own working-set
+            # file is answered from this conversation's record.
+            _redirected = self._this_conversation_redirect(tool, session_id)
+            if _redirected is not None:
+                return ToolExecutionResult(success=True, output=_redirected, error=None,
+                                           execution_time_ms=int((time.time() - start_time) * 1000))
 
             # diq7 (2026-11-16): file.write goes to gaia-mcp like every other
             # domain tool and waits for the human's authenticator code. It used
@@ -6793,6 +6834,9 @@ Start your response with the first line of the file."""
                     if rpc_result.get("ok"):
                         rpc_response = rpc_result.get("response", {})
                         actual_result = rpc_response.get("result", rpc_response)
+                        if canonical_name in ("palace", "memory"):
+                            # 4xw7: a recall about this conversation gets its record, not web lookups.
+                            actual_result = self._this_conversation_palace(tool, actual_result, session_id)
                         return ToolExecutionResult(
                             success=actual_result.get("ok", True) if isinstance(actual_result, dict) else True,
                             output=actual_result,

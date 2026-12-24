@@ -1,0 +1,253 @@
+"""A question about something said earlier in this conversation (jqjb, 4xw7).
+
+A session keeps its last few messages on screen; every finished exchange is
+also written to the conversation record (ConversationMemory) the moment she
+replies, so what the trim cut is already searchable. What failed was
+reaching it: a made-up story's locker code and chief's name were told, the
+session hit its message limit and was trimmed, and "what was the locker code
+again?" was classed chat. Only phrasings like "what did we talk about…"
+counted as a recall of the conversation, so nothing searched the record and
+she said she didn't have it (four misses, one hit, 2026-12-23). She also
+reached for read_file on her own working-set file, and her selector sent
+palace(recall, topic="locker code") to the lookup memory, which held a sports
+page about a locker room; she answered from that.
+
+Code decides, before any model sees the turn:
+
+- `refers_back`: the question points back at this conversation. A strong
+  reference ("our story", "earlier in this chat", "read back", "you told
+  me") always does. A weak one ("again", "remember", "earlier") or a plain
+  question does when this session's own record holds a statement of theirs
+  sharing the question's words. Only the session the transport names is
+  searched, never one a name in the message points at.
+- `redirect`: a tool call that reads her own working-set file is answered
+  from this conversation's record instead.
+- `palace_result`: a palace recall about this conversation gets this
+  conversation's record in place of stored web lookups.
+- `unrelated_note`: a recall whose result doesn't speak to the question says
+  so, ahead of the result, so it isn't answered from.
+
+All of it is off unless THIS_CONVERSATION_RECALL=1 (one change at a time;
+scripts/recall_replay.py measures it).
+"""
+import logging
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from gaia_common.utils.lookup_memory import content_terms
+
+logger = logging.getLogger("GAIA.ThisConversation")
+
+FLAG = "THIS_CONVERSATION_RECALL"
+
+# Points at this conversation whatever else it says.
+_STRONG_RE = re.compile(
+    r"\b(?:our|this|that)\s+(?:little\s+|made[- ]up\s+)?"
+    r"(?:story|tale|game|role-?play|adventure|scenario|plot|campaign|conversation|chat|thread)\b"
+    r"|\bthe\s+(?:story|tale|game|role-?play|scenario|plot)\s+(?:we|you|i)\b"
+    r"|\b(?:earlier|before|previously|above)\s+in\s+(?:this|our|the)\s+(?:conversation|chat|thread|story)\b"
+    r"|\b(?:read|scroll|look|go)\s+(?:it\s+|that\s+)?back\b"
+    r"|\bread\s+(?:me\s+)?back\b"
+    r"|\b(?:i|we)\s+(?:just\s+|already\s+)?(?:told|gave|showed)\s+you\b"
+    r"|\byou\s+(?:just\s+|already\s+)?(?:told|gave|showed)\s+me\b"
+    r"|\b(?:i|we)\s+(?:just\s+)?(?:said|mentioned|made\s+up|came\s+up\s+with)\b"
+    r"|\bwe\s+(?:were\s+)?(?:making|made)\s+up\b",
+    re.I)
+# Points back only if the record holds it: "what was the code again?"
+_WEAK_RE = re.compile(
+    r"\b(?:again|earlier|before|previously|a\s+(?:while|bit|moment|minute)\s+ago|remember|recall|remind)\b",
+    re.I)
+_ASKED_RE = re.compile(
+    r"\?\s*$|^\s*(?:what|who|whom|whose|which|where|when|why|how|do|did|does|is|was|were|can|could|"
+    r"remind|tell|read|recall|remember|say|repeat|give)\b", re.I)
+# The reference itself, removed to leave what is asked about.
+_REFERENCE_WORDS = frozenset("""
+story stories tale game roleplay role-play adventure scenario plot campaign conversation chat thread
+earlier before previously above again ago while bit moment minute remember recall remind read back scroll
+look told tell gave give showed show said say mentioned made make making came come up just already
+little made-up repeat what was were is are the our this that in of from about
+""".split())
+# Her own working-set file (conversation CFR); the record answers what it held.
+_WORKING_SET_RE = re.compile(r"gaia_state/cfr\b|(?:^|/)cfr/[^/\s]*\.json\b", re.I)
+_READ_TOOLS = {("file", "read"), ("read_file", ""), ("file", "")}
+_RECALL_TOOLS = {("palace", "recall"), ("palace", "search"), ("memory", "recall"),
+                 ("memory", "search"), ("palace", "")}
+UNRELATED_NOTE = ("Nothing it returned is about what they asked{shared}. Tell them you found nothing "
+                  "about it; don't answer from what it holds about something else.")
+RECORD_NOTE = ("From this conversation's record: what was said here earlier, word for word, including "
+               "what scrolled out of view. A record of what was said, not proof it is true.")
+
+
+def enabled() -> bool:
+    return os.getenv(FLAG, "0").strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def topic(text: str) -> str:
+    """What is asked about, with the pointing-back words removed:
+    "what was the locker code in our story again?" → "locker code"."""
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", text or "")
+    kept = [w for w in words if w.lower() not in _REFERENCE_WORDS
+            and re.sub(r"'s$", "", w.lower()) not in _REFERENCE_WORDS]
+    return " ".join(w for w in kept if content_terms(w))
+
+
+def _user_statements(records: List[Dict[str, Any]]) -> List[str]:
+    out = []
+    for rec in records:
+        text = str(rec.get("user") or rec.get("content") or "").strip()
+        sentences = [s for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+        # A question doesn't hold the answer; a message that asks and tells does.
+        if text and not all(s.rstrip().endswith("?") for s in sentences):
+            out.append(text)
+    return out
+
+
+def _record(session_id: str) -> List[Dict[str, Any]]:
+    try:
+        from gaia_common.utils.conversation_memory import ConversationMemory
+        memory = ConversationMemory()
+        return list(memory._read(memory._path(session_id)))
+    except Exception:
+        logger.debug("conversation record unreadable", exc_info=True)
+        return []
+
+
+def told_here(session_id: str, question: str, history=None) -> bool:
+    """Whether they said something in this session (on record or still on
+    screen) that shares the question's words: all of them for a one- or
+    two-word topic, two otherwise."""
+    want = content_terms(topic(question))
+    if not want:
+        return False
+    need = min(2, len(want))
+    visible = [h for h in history or [] if isinstance(h, dict) and h.get("role") == "user"]
+    asked = (question or "").strip().lower()
+    statements = [t for t in _user_statements(_record(session_id) + visible) if t.strip().lower() != asked]
+    if any(len(want & content_terms(text)) >= need for text in statements):
+        return True
+    # A name they made up here ("a village called Brindlewick") is theirs.
+    try:
+        from gaia_core.cognition.nlu.intent_detection import mentions_own_name, names_introduced
+        names = [n for text in statements for n in names_introduced(text)]
+        return mentions_own_name(question, names)
+    except Exception:
+        return False
+
+
+def strong_reference(text: str) -> bool:
+    return bool(_STRONG_RE.search(text or ""))
+
+
+def refers_back(text: str, session_id: str, history=None) -> bool:
+    """A question about something said earlier in this conversation."""
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > 300 or not _ASKED_RE.search(stripped):
+        return False
+    low = stripped.lower()
+    if "http://" in low or "https://" in low:
+        return False
+    if strong_reference(stripped):
+        return True
+    try:
+        from gaia_core.cognition.nlu.intent_detection import asks_to_look_up, is_current_question
+        if asks_to_look_up(stripped) or is_current_question(stripped):
+            return False  # "look up …", "what's the weather now?": the world, not the record
+    except Exception:
+        pass
+    # Weak or none: only when they told it here. A plain question qualifies
+    # too: a follow-up on something only said in this session.
+    return told_here(session_id, stripped, history)
+
+
+def _rows(session_id: str, question: str, top_k: int = 3) -> List[Dict[str, Any]]:
+    from gaia_common.utils.conversation_memory import ConversationMemory, local_day
+    memory = ConversationMemory()
+    t = topic(question)
+    hits = memory.recall(session_id, t, top_k=top_k) if t else []
+    if not hits and (not t or strong_reference(question)):
+        hits = memory.latest(session_id, top_k)
+    return [{"title": "earlier in this conversation",
+             "snippet": (f"On {local_day(h.get('ts') or '')}, they said: \"{h.get('user', '')}\""
+                         f" and you replied: \"{(h.get('reply') or '')[:300]}\"")}
+            for h in hits]
+
+
+def record_result(session_id: str, question: str, top_k: int = 3) -> Dict[str, Any]:
+    """This conversation's record for `question`, in a palace recall's shape."""
+    rows = _rows(session_id, question, top_k)
+    t = topic(question)
+    if rows:
+        return {"ok": True, "query": t or question, "source": "this conversation", "note": RECORD_NOTE,
+                "lookups": [], "results": rows, "result_count": len(rows)}
+    return {"ok": True, "query": t or question, "source": "this conversation", "found": False,
+            "lookups": [], "results": [], "result_count": 0,
+            "note": f"Nothing about {t or 'that'} was said earlier in this conversation."}
+
+
+def _key(tool_name: str, action: Optional[str]):
+    name = (tool_name or "").strip().lower()
+    act = (action or "").strip().lower()
+    if "(" in name:
+        name, _, rest = name.partition("(")
+        act = act or rest.rstrip(")")
+    return name, act
+
+
+def reads_working_set(tool_name: str, action: Optional[str], params: Optional[dict]) -> bool:
+    name, act = _key(tool_name, action or (params or {}).get("action"))
+    if (name, act) not in _READ_TOOLS and name not in ("read_file",):
+        return False
+    path = str((params or {}).get("path") or (params or {}).get("file") or "")
+    return bool(_WORKING_SET_RE.search(path))
+
+
+def redirect(tool_name: str, action: Optional[str], params: Optional[dict],
+             session_id: str, question: str) -> Optional[Dict[str, Any]]:
+    """A read of her own working-set file, answered from this conversation's
+    record (what it held, and what scrolled out of it). None otherwise."""
+    if not enabled() or not reads_working_set(tool_name, action, params):
+        return None
+    logger.info("ThisConversation: %s on her working set; answered from this conversation's record", tool_name)
+    return record_result(session_id, question)
+
+
+def palace_result(tool_name: str, action: Optional[str], params: Optional[dict], output: Any,
+                  session_id: str, question: str, history=None) -> Any:
+    """A palace recall about this conversation: this conversation's record in
+    place of the stored web lookups. Any other result is returned as it was."""
+    if not enabled() or not isinstance(output, dict):
+        return output
+    name, act = _key(tool_name, action or (params or {}).get("action"))
+    if (name, act) not in _RECALL_TOOLS:
+        return output
+    asked_topic = str((params or {}).get("topic") or (params or {}).get("query") or "")
+    about_here = (strong_reference(asked_topic) or strong_reference(question)
+                  or refers_back(question, session_id, history)
+                  or (asked_topic and told_here(session_id, asked_topic, history)))
+    if not about_here:
+        return output
+    rec = record_result(session_id, f"{asked_topic} {question}".strip() if asked_topic else question)
+    if not rec.get("results"):
+        rec = record_result(session_id, asked_topic or question)
+    dropped = len(output.get("lookups") or [])
+    logger.info("ThisConversation: palace recall about this conversation; record (%d) replaces %d lookup(s)",
+                len(rec.get("results") or []), dropped)
+    return rec
+
+
+def unrelated_note(question: str, result_text: str) -> str:
+    """A note for a recall whose result doesn't answer the question, or "".
+    Sharing one word isn't enough: "locker code" against a page about a
+    locker room shares "locker" only."""
+    if not enabled():
+        return ""
+    want = content_terms(topic(question))
+    if not want or not (result_text or "").strip() or result_text.startswith("(no result"):
+        return ""
+    have = content_terms(result_text)
+    shared = want & have
+    if len(shared) >= min(2, len(want)):
+        return ""
+    return UNRELATED_NOTE.format(
+        shared=f" (it shares only the word {', '.join(sorted(shared))})" if shared else "")

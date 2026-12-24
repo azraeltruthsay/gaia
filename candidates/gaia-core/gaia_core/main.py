@@ -320,6 +320,31 @@ def _second_mind_followup(agent_core, question: str, reply: str, known: str, ses
         return review(question, reply, known, generate, observer, session_id, ran_tool, had_source)
 
 
+def _this_conv_redirect(tc, session_id, user_input):
+    """jqjb: this conversation's record for an inline read of her working-set file, or None."""
+    try:
+        from gaia_core.cognition import this_conversation as _tconv
+        if not _tconv.enabled():
+            return None
+        return _tconv.redirect(tc.tool_name, tc.tool_action, tc.tool_params, session_id, user_input or "")
+    except Exception:
+        logger.debug("this-conversation redirect failed", exc_info=True)
+        return None
+
+
+def _this_conv_palace(tc, result, session_id, user_input, history):
+    """4xw7: an inline palace recall about this conversation, answered from its record."""
+    try:
+        from gaia_core.cognition import this_conversation as _tconv
+        if not _tconv.enabled():
+            return result
+        return _tconv.palace_result(tc.tool_name, tc.tool_action, tc.tool_params, result,
+                                    session_id, user_input or "", history)
+    except Exception:
+        logger.debug("this-conversation palace check failed", exc_info=True)
+        return result
+
+
 def _resolve_cfr_recall(history, rid, tool_ledger=None):
     """CFR Phase 2b: resolve a BLURred turn (or tool-ledger entry) by id.
 
@@ -2317,6 +2342,10 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                             else:
                                 rpc_result = {"ok": False, "error": f"No set-aside turn with id '{_rid}'."}
                                 logger.info("CFR recall MISS for id '%s'", _rid)
+                        elif (_tc_record := _this_conv_redirect(tc, session_id, user_input)) is not None:
+                            # jqjb (THIS_CONVERSATION_RECALL): her working-set file
+                            # read back as this conversation's record.
+                            rpc_result = {"ok": True, "response": {"result": _tc_record}}
                         else:
                             # Internal params (_speaker, _drill, _told_by...) are set
                             # by gaia-core, never by what she wrote (2nzm.7).
@@ -2347,6 +2376,12 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                                 finally:
                                     clear_turn()
                             rpc_result = await loop.run_in_executor(None, _call_in_turn)
+                            if tc.tool_name in ("palace", "memory") and rpc_result.get("ok"):
+                                # 4xw7: a recall about this conversation gets its record, not web lookups.
+                                _rs = rpc_result.get("response")
+                                if isinstance(_rs, dict) and isinstance(_rs.get("result"), dict):
+                                    _rs["result"] = _this_conv_palace(tc, _rs["result"], session_id, user_input,
+                                                                      history)
                         # The allowlist above only works when the packet carries
                         # one (Discord's don't); MCP saying the tool doesn't exist
                         # is the same finding, and her reply then goes out as she
@@ -2607,6 +2642,15 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                         # what it "returned": after introspect(trace) failed she
                         # said "I checked the recent history".
                         _tool_failed = not _ar_ok
+                        if not _tool_failed and tc.tool_name in ("palace", "memory") and (tc.tool_action or "") in ("recall", "search"):
+                            # 4xw7: a recall that found nothing about the question says so first.
+                            try:
+                                from gaia_core.cognition import this_conversation as _tconv
+                                _tc_note = _tconv.unrelated_note(user_input or "", _tool_text)
+                                if _tc_note:
+                                    _tool_text = f"{_tc_note}\n\n{_tool_text}"
+                            except Exception:
+                                logger.debug("unrelated-recall note failed", exc_info=True)
                         continuation_messages = tool_answer_messages(user_input, _tool_label, _tool_text,
                                                                      earlier=_earlier, failed=_tool_failed)
                         if not _tool_failed:

@@ -1,0 +1,159 @@
+"""jqjb / 4xw7: a question about something said earlier in this conversation
+searches this session's own record (THIS_CONVERSATION_RECALL). All names,
+codes and ids here are made up."""
+from types import SimpleNamespace
+
+import pytest
+
+from gaia_common.utils.conversation_memory import ConversationMemory
+from gaia_core.cognition import this_conversation as tc
+
+SID = "discord_dm_190000000000000042"
+OTHER = "discord_dm_190000000000000043"
+STORY = [
+    ("Let's make up a story set in a fishing village called Quellmarsh.", "Quellmarsh it is."),
+    ("The village chief is named Tamsin Orrow.", "Tamsin Orrow, the chief."),
+    ("The harbour locker code is 4-8-2-6.", "Locker code 4-8-2-6, noted."),
+]
+
+
+@pytest.fixture
+def palace(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEMPAL_PALACE_PATH", str(tmp_path))
+    monkeypatch.setenv(tc.FLAG, "1")
+    mem = ConversationMemory()
+    for i, (said, reply) in enumerate(STORY):
+        mem.record_exchange(SID, said, reply, ts=f"2026-01-01T10:0{i}:00+00:00")
+    return mem
+
+
+def test_flag_defaults_off(monkeypatch):
+    monkeypatch.delenv(tc.FLAG, raising=False)
+    assert not tc.enabled()
+
+
+def test_topic_drops_the_pointing_back():
+    assert tc.topic("What was the locker code in our story again?") == "locker code"
+    assert tc.topic("Can you read back what I told you about the chief?") == "chief"
+
+
+@pytest.mark.parametrize("q", [
+    "What was the locker code again?",
+    "Remind me what the locker code was.",
+    "In our story, who was the chief?",
+    "Do you remember who the village chief was?",
+    "Who is the chief of Quellmarsh?",
+])
+def test_refers_back_when_told_here(palace, q):
+    assert tc.refers_back(q, SID, [])
+
+
+def test_strong_reference_needs_no_record(palace):
+    assert tc.refers_back("What happened in our story so far?", OTHER, [])
+    assert tc.refers_back("Can you read back what I told you?", OTHER, [])
+
+
+@pytest.mark.parametrize("q", [
+    "What was the locker code again?",           # not said in this session
+    "What is the capital of Portugal?",
+    "Look up the locker code standard https://example.com/x",
+    "The chief is tired.",                        # not asked
+])
+def test_not_a_reference(palace, q):
+    assert not tc.refers_back(q, OTHER, [])
+
+
+def test_question_alone_holds_nothing(palace, tmp_path):
+    mem = ConversationMemory()
+    mem.record_exchange(OTHER, "What was the locker code?", "I don't know.", ts="2026-01-01T11:00:00+00:00")
+    assert not tc.told_here(OTHER, "What was the locker code again?", [])
+
+
+def test_kinds_routes_to_this_conversation(palace):
+    from gaia_core.cognition.turn import retrieval
+    k = retrieval.kinds("What was the locker code again?", [], None, SID)
+    assert k.conv_recall and k.this_conversation and k.topic == "locker code"
+
+
+def test_kinds_flag_off_leaves_it(palace, monkeypatch):
+    from gaia_core.cognition.turn import retrieval
+    monkeypatch.setenv(tc.FLAG, "0")
+    k = retrieval.kinds("What was the locker code again?", [], None, SID)
+    assert not k.conv_recall and not k.this_conversation
+
+
+def test_where_were_we_stays_on_screen(palace):
+    from gaia_core.cognition.turn import retrieval
+    k = retrieval.kinds("Where were we?", [], None, SID)
+    assert k.recent_recall and not k.this_conversation
+
+
+def test_recall_this_conversation_includes_visible_turns(palace):
+    from gaia_core.cognition.knowledge_router import recall_conversation
+    history = [{"role": "user", "content": STORY[2][0]}, {"role": "assistant", "content": STORY[2][1]}]
+    ctx = recall_conversation(SID, "What was the locker code again?", history,
+                              topic="locker code", this_conversation=True)
+    assert any("4-8-2-6" in r.content for r in ctx.results)
+    # Without the mode, the exchange on screen is left out (the prompt shows it).
+    old = recall_conversation(SID, "What did I say the locker code was?", history)
+    assert not any("4-8-2-6" in r.content for r in old.results)
+
+
+def test_tool_routing_skips_selector(palace):
+    from gaia_core.cognition.turn import tool_routing
+    routed = tool_routing.Routed(packet=None)
+    assert tool_routing.skip_reason(routed, "What was the locker code again?", False, lambda _q: False, SID, [])
+    assert not tool_routing.skip_reason(routed, "What was the locker code again?", False, lambda _q: False,
+                                        OTHER, [])
+
+
+def test_working_set_read_redirected(palace):
+    out = tc.redirect("file", "read", {"path": "/shared/gaia_state/cfr/conv_x.json"}, SID,
+                      "Can you read back the locker code?")
+    assert out and any("4-8-2-6" in r["snippet"] for r in out["results"])
+    assert tc.redirect("file", "read", {"path": "/knowledge/notes.md"}, SID, "read it") is None
+    assert tc.redirect("read_file", None, {"path": "/shared/gaia_state/cfr/a.json"}, SID, "x") is not None
+
+
+def test_working_set_redirect_off(palace, monkeypatch):
+    monkeypatch.setenv(tc.FLAG, "0")
+    assert tc.redirect("file", "read", {"path": "/shared/gaia_state/cfr/a.json"}, SID, "x") is None
+
+
+def test_palace_recall_about_story_drops_lookups(palace):
+    output = {"ok": True, "lookups": [{"fact": "The team gathered in the locker room.", "source": "a sports page"}],
+              "results": []}
+    out = tc.palace_result("palace", "recall", {"topic": "locker code"}, output, SID,
+                           "What was the locker code again?", [])
+    assert out["lookups"] == [] and any("4-8-2-6" in r["snippet"] for r in out["results"])
+
+
+def test_palace_recall_elsewhere_untouched(palace):
+    output = {"ok": True, "lookups": [{"fact": "Tungsten melts at 3422 C."}], "results": []}
+    out = tc.palace_result("palace", "recall", {"topic": "tungsten"}, output, SID,
+                           "What is the melting point of tungsten?", [])
+    assert out is output
+
+
+def test_unrelated_note(palace):
+    assert tc.unrelated_note("What was the locker code?", "- The team gathered in the locker room.")
+    assert tc.unrelated_note("What was the locker code?", "- the locker code is 4-8-2-6") == ""
+    assert tc.unrelated_note("What was the locker code?", "(no results)") == ""
+
+
+def test_prompt_builder_marks_unrelated_recall(palace):
+    from gaia_core.utils.prompt_builder import _unrelated_recall_text
+    packet = SimpleNamespace(content=SimpleNamespace(original_prompt="What was the locker code?"))
+    text = _unrelated_recall_text(packet, "palace", "recall", "- The team met in the locker room.")
+    assert text.startswith("Nothing it returned is about what they asked")
+    assert _unrelated_recall_text(packet, "web", "search", "- locker room") == "- locker room"
+
+
+def test_keep_after_archive(monkeypatch):
+    from gaia_core.memory.session_manager import _keep_after_archive
+    monkeypatch.delenv("SESSION_KEEP_AFTER_ARCHIVE", raising=False)
+    assert _keep_after_archive(20) == 8
+    monkeypatch.setenv("SESSION_KEEP_AFTER_ARCHIVE", "12")
+    assert _keep_after_archive(20) == 12
+    monkeypatch.setenv("SESSION_KEEP_AFTER_ARCHIVE", "40")
+    assert _keep_after_archive(20) == 18
