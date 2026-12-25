@@ -803,6 +803,13 @@
   {
    "exists": true,
    "from": "gaia-web",
+   "path": "/api/sessions/{}/abort",
+   "to": "gaia-core",
+   "where": "gaia-web/gaia_web/routes/stop.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-web",
    "path": "/api/sessions/{}/history",
    "to": "gaia-core",
    "where": "gaia-web/gaia_web/routes/conversations.py"
@@ -2541,8 +2548,8 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-web/gaia_web/main.py:78",
-     "gaia-web/gaia_web/main.py:584"
+     "gaia-web/gaia_web/main.py:79",
+     "gaia-web/gaia_web/main.py:586"
     ],
     "resources": {
      "hardware": "none",
@@ -2849,17 +2856,23 @@
     "default": [
      "1"
     ],
-    "does": null,
+    "does": "Each audio request is first classified (speech / music / other / silence) and gets the ear mapped to that kind, or none; 0 skips the detector and puts the speech ear on every audio request (for A/B runs).",
     "drift": [],
-    "interacts_with": [],
-    "kind": null,
+    "interacts_with": [
+     "GAIA_AUDIO_EARS",
+     "GAIA_AUDIO_ADAPTER"
+    ],
+    "kind": "tuning",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-engine/gaia_engine/cpp/backend.py:251"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "a small CPU classifier per audio request",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-audio",
      "gaia-core",
@@ -2879,10 +2892,14 @@
     "default": [
      ""
     ],
-    "does": null,
+    "does": "Which ear LoRA serves each kind of sound: 'speech=<adapter>[,music=<adapter>]'. The speech ear halves her transcription error but makes her hear speech in a dog, rain or a tone, so it stays on speech only. GAIA_AUDIO_ADAPTER is the same as speech=.",
     "drift": [],
-    "interacts_with": [],
-    "kind": null,
+    "interacts_with": [
+     "GAIA_AUDIO_DETECT",
+     "GAIA_AUDIO_ADAPTER",
+     "CORE_AUDIO_NATIVE"
+    ],
+    "kind": "experiment",
     "live": {
      "gaia-core": "speech=core12b_ear_v1_ckpt500"
     },
@@ -2894,7 +2911,10 @@
      "gaia-engine/gaia_engine/cpp/backend.py:247",
      "gaia-engine/gaia_engine/cpp/backend.py:496"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "each ear's adapter loaded on standby; GPU",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-audio",
      "gaia-core",
@@ -2904,9 +2924,10 @@
      "gaia-web"
     ],
     "touches": [
-     "audio"
+     "audio",
+     "training"
     ],
-    "type": "toggle"
+    "type": "value"
    },
    "GAIA_AUDIO_STOCK_FORMAT": {
     "candidate": {},
@@ -4001,7 +4022,7 @@
      "gaia-core/gaia_core/main.py:219",
      "gaia-core/gaia_core/main.py:1461",
      "gaia-core/gaia_core/models/vllm_remote_model.py:901",
-     "gaia-web/gaia_web/main.py:291"
+     "gaia-web/gaia_web/main.py:293"
     ],
     "resources": {
      "hardware": "none",
@@ -4960,17 +4981,20 @@
     "default": [
      "1"
     ],
-    "does": null,
+    "does": "One check on everything she sends outside the box (web search and fetch, the browser, Discord posts, NotebookLM, the Groq fallback): secrets block, real people's and private campaign names and local paths are left out or redacted, by egress (2o3b). Counts in OUTBOUND_PRIVACY_STATS.",
     "drift": [],
     "interacts_with": [],
-    "kind": "safety?",
+    "kind": "safety",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-common/gaia_common/utils/outbound_privacy.py:64"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "hash lookups per outbound call",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-audio",
      "gaia-core",
@@ -4980,7 +5004,10 @@
      "gaia-study",
      "gaia-web"
     ],
-    "touches": [],
+    "touches": [
+     "tools",
+     "privacy"
+    ],
     "type": "toggle"
    },
    "OUTCOME_LEDGER_ENABLED": {
@@ -5738,17 +5765,23 @@
     "default": [
      "0"
     ],
-    "does": null,
+    "does": "When her selector routes a question to a memory recall but the person said the answer earlier in this conversation (in her working set), or the recall found nothing related, the full prompt answers instead of the recall's tool-answer shape (nyaj).",
     "drift": [],
-    "interacts_with": [],
-    "kind": null,
+    "interacts_with": [
+     "THIS_CONVERSATION_RECALL",
+     "CFR_CONVERSATION_ENABLED"
+    ],
+    "kind": "experiment",
     "live": {},
     "live_differs": [],
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/session_held.py:40"
     ],
-    "resources": null,
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
     "services": [
      "gaia-core"
     ],
@@ -15904,6 +15937,13 @@
      "path": "/api/palace/works",
      "router": "router",
      "where": "gaia-web/gaia_web/routes/palace.py"
+    },
+    {
+     "handler": "stop_web_reply",
+     "method": "POST",
+     "path": "/api/sessions/{session_id}/abort",
+     "router": "router",
+     "where": "gaia-web/gaia_web/routes/stop.py"
     },
     {
      "handler": "cognitive_monitor",

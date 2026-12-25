@@ -1915,6 +1915,70 @@
    "touches": [
     "gear"
    ]
+  },
+  "GAIA_AUDIO_DETECT": {
+   "does": "Each audio request is first classified (speech / music / other / silence) and gets the ear mapped to that kind, or none; 0 skips the detector and puts the speech ear on every audio request (for A/B runs).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "a small CPU classifier per audio request"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_EARS",
+    "GAIA_AUDIO_ADAPTER"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio"
+   ]
+  },
+  "GAIA_AUDIO_EARS": {
+   "does": "Which ear LoRA serves each kind of sound: 'speech=<adapter>[,music=<adapter>]'. The speech ear halves her transcription error but makes her hear speech in a dog, rain or a tone, so it stays on speech only. GAIA_AUDIO_ADAPTER is the same as speech=.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "each ear's adapter loaded on standby; GPU"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_DETECT",
+    "GAIA_AUDIO_ADAPTER",
+    "CORE_AUDIO_NATIVE"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "audio",
+    "training"
+   ]
+  },
+  "SESSION_HELD_RECALL": {
+   "does": "When her selector routes a question to a memory recall but the person said the answer earlier in this conversation (in her working set), or the recall found nothing related, the full prompt answers instead of the recall's tool-answer shape (nyaj).",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "THIS_CONVERSATION_RECALL",
+    "CFR_CONVERSATION_ENABLED"
+   ],
+   "measured_cost": null,
+   "touches": [
+    "memory"
+   ]
+  },
+  "OUTBOUND_PRIVACY": {
+   "does": "One check on everything she sends outside the box (web search and fetch, the browser, Discord posts, NotebookLM, the Groq fallback): secrets block, real people's and private campaign names and local paths are left out or redacted, by egress (2o3b). Counts in OUTBOUND_PRIVACY_STATS.",
+   "kind": "safety",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "hash lookups per outbound call"
+   },
+   "interacts_with": [],
+   "measured_cost": null,
+   "touches": [
+    "tools",
+    "privacy"
+   ]
   }
  }
 }
