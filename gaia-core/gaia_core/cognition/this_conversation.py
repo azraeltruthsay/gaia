@@ -110,23 +110,81 @@ def _record(session_id: str) -> List[Dict[str, Any]]:
         return []
 
 
-def told_here(session_id: str, question: str, history=None) -> bool:
+def topic_window_enabled() -> bool:
+    """CHAT_TOPIC_WINDOW=1: a plain question takes this chat's record only
+    while its topic is still live here (w3ee). Off by default until measured."""
+    return os.getenv("CHAT_TOPIC_WINDOW", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _timeline(session_id: str, history=None) -> List[tuple]:
+    """(user, reply, ts) for every exchange of the session: the record, plus
+    any on screen not yet in it, oldest first."""
+    from gaia_common.utils.conversation_memory import exchanges
+    rows = [(r.get("user") or "", r.get("reply") or "", r.get("ts") or "") for r in _record(session_id)]
+    seen = {u.strip().lower() for u, _, _ in rows}
+    for user, reply, ts in exchanges([h for h in history or [] if isinstance(h, dict)]):
+        if user.strip().lower() not in seen:
+            rows.append((user, reply, ts or ""))
+    return sorted(rows, key=lambda r: r[2] or "~")   # undated ones last
+
+
+def live_topics(session_id: str, history=None, now=None) -> set:
+    """The words still live in this conversation (w3ee): each word anyone used
+    here, kept while its last mention is recent enough by the working set's
+    own decay (conversation_cfr: CFR_RECENCY_HALFLIFE_TURNS exchanges, and past
+    CFR_STALE_AFTER_HOURS, CFR_STALE_HALFLIFE_HOURS). A word drops once that
+    weight falls under CHAT_TOPIC_FLOOR (0.25: two half-lives): the chat moved
+    on, or enough time passed. Derived from the record; nothing new is stored."""
+    from datetime import datetime, timezone
+    from gaia_core.memory.conversation_cfr import _cfg_float, _parse_turn_timestamp
+    halflife = _cfg_float("CFR_RECENCY_HALFLIFE_TURNS", 12.0)
+    stale_after = _cfg_float("CFR_STALE_AFTER_HOURS", 2.0)
+    stale_halflife = _cfg_float("CFR_STALE_HALFLIFE_HOURS", 3.0)
+    floor = _cfg_float("CHAT_TOPIC_FLOOR", 0.25)
+    now = now or datetime.now(timezone.utc)
+    rows = _timeline(session_id, history)
+    last: Dict[str, tuple] = {}
+    for i, (user, reply, ts) in enumerate(rows):
+        for stem in _stems(content_terms(f"{user} {reply}")):
+            last[stem] = (i, ts)
+    live = set()
+    for stem, (i, ts) in last.items():
+        weight = 0.5 ** ((len(rows) - 1 - i) / halflife) if halflife > 0 else 1.0
+        when = _parse_turn_timestamp(ts) if ts else None
+        if when is not None:
+            hours = (now - when).total_seconds() / 3600.0
+            if hours > stale_after and stale_halflife > 0:
+                weight *= 0.5 ** ((hours - stale_after) / stale_halflife)
+        if weight >= floor:
+            live.add(stem)
+    return live
+
+
+def told_here(session_id: str, question: str, history=None, live: Optional[set] = None) -> bool:
     """Whether they said something in this session (on record or still on
     screen) that shares the question's words: all of them for a one- or
-    two-word topic, two otherwise."""
+    two-word topic, two otherwise. With `live` (live_topics), the words shared
+    with what they said must include one still live in the conversation: the
+    topic is live, though not every word of the question need be."""
     want = _stems(content_terms(topic(question)))
     if not want:
         return False
     need = min(2, len(want))
+    if live is not None and not (want & live):
+        return False
     visible = [h for h in history or [] if isinstance(h, dict) and h.get("role") == "user"]
     asked = (question or "").strip().lower()
     statements = [t for t in _user_statements(_record(session_id) + visible) if t.strip().lower() != asked]
-    if any(len(want & _stems(content_terms(text))) >= need for text in statements):
-        return True
+    for text in statements:
+        shared = want & _stems(content_terms(text))
+        if len(shared) >= need and (live is None or shared & live):
+            return True
     # A name they made up here ("a village called Brindlewick") is theirs.
     try:
         from gaia_core.cognition.nlu.intent_detection import mentions_own_name, names_introduced
         names = [n for text in statements for n in names_introduced(text)]
+        if live is not None:
+            names = [n for n in names if _stems(content_terms(n)) & live]
         return mentions_own_name(question, names)
     except Exception:
         return False
@@ -168,6 +226,25 @@ _COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "both": 2}
 
 def asks_what_was_said(text: str) -> bool:
     return bool(_ASKS_WHAT_SAID_RE.search(text or ""))
+
+
+# Words about the asking itself, not a topic: what's left of a question's
+# topic without them is what it's about.
+_META_WORDS = {"question", "questions", "ask", "asked", "asking", "say", "said", "tell", "told",
+               "write", "wrote", "type", "typed", "send", "sent", "message", "messages", "last",
+               "first", "previous", "earlier", "moment", "ago", "just", "thing", "things", "talk"}
+
+
+def asks_for_latest(text: str) -> bool:
+    """"What were the two questions I asked you?": what they said last, with
+    no topic to search for. "What did I say the locker code was?" names one
+    (the locker code), so it's searched (w3ee replay: it read the last three
+    exchanges instead)."""
+    if not asks_what_was_said(text):
+        return False
+    rest = [w for w in re.findall(r"[a-z0-9'-]+", topic(text).lower())
+            if w not in _META_WORDS and w not in _COUNT_WORDS and not w.isdigit()]
+    return not rest
 
 
 def _how_many(text: str, default: int = 3) -> int:
@@ -223,6 +300,8 @@ def told_plain(text: str, session_id: str, history=None) -> bool:
             return False
     except Exception:
         pass
+    if topic_window_enabled():
+        return told_here(session_id, stripped, history, live=live_topics(session_id, history))
     return told_here(session_id, stripped, history)
 
 
@@ -307,7 +386,7 @@ def _rows(session_id: str, question: str, top_k: int = 3, history=None) -> List[
     from gaia_common.utils.conversation_memory import local_day
     t = topic(question)
     latest, search = exchanges_source(session_id, history)
-    if asks_what_was_said(question):
+    if asks_for_latest(question):
         # What they said last, in order: no topic to search for.
         hits = list(reversed(latest(_how_many(question))))   # oldest first
     else:
