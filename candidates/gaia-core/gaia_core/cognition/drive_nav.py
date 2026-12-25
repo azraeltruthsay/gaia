@@ -75,7 +75,11 @@ def find_in_open_doc(user_input: str, session_id: str, call) -> Optional[str]:
         return None
     _remember_doc(session_id, doc["name"], doc["url"])   # still in use: stays open
     r = _fetch(call, doc["url"], find=" ".join(words[:6]))
-    text = r.get("content") or r.get("error") or ""
+    text = r.get("content") or ""
+    if not text:
+        # n89x live check: a fetch that failed was reported as "I searched it
+        # and didn't find it", though nothing was read.
+        return f"I couldn't open **{doc['name']}** just now, so I haven't searched it. Try again in a bit."
     pages = re.findall(r"--- page (\d+) ---\n(.*?)(?=\n\n--- page |\Z)", text, re.S)
     if not pages:
         return f"I searched **{doc['name']}** for that and didn't find it. Scanned text misspells words; try a number or a distinctive phrase from it."
