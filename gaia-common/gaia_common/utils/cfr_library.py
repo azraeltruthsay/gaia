@@ -100,6 +100,10 @@ def sync(manager, knowledge: Path, dry_run: bool = False) -> dict:
 
 def main(argv=None) -> int:
     from gaia_common.utils.cfr_manager import CFRManager
+    # Its own process (the doctor runs it in gaia-mcp): sign its calls to the
+    # engines, as gaia-mcp's server does for its own (cj36).
+    from gaia_common.utils.service_auth import install_outbound_signing
+    install_outbound_signing()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--knowledge", default="/knowledge")
     ap.add_argument("--dry-run", action="store_true")
