@@ -40,3 +40,21 @@ def test_an_action_that_changes_something_keeps_its_answer_shape():
 def test_told_here_found_needs_this_conversation():
     assert prompt_builder.told_here_found(_packet())
     assert not prompt_builder.told_here_found(_packet(record=False))
+
+
+def _failed(record=True):
+    p = _packet("worldbuild", "get", record)
+    tr = p.content.data_fields[0].value
+    tr.update(success=False, output=None, error="invalid literal for int() with base 10: 'brindlewick'")
+    return p
+
+
+def test_a_failed_lookup_doesnt_stand_in_for_the_record_either():
+    # w3ee live replay: worldbuild(get) failed and its error became the answer
+    msgs = prompt_builder.build_from_packet(_failed())
+    assert msgs[0]["content"] != TOOL_ANSWER_SYSTEM
+    assert "Tamsin-4471" in " ".join(str(m.get("content", "")) for m in msgs)
+
+
+def test_without_the_record_a_failed_lookup_is_still_reported():
+    assert prompt_builder.build_from_packet(_failed(record=False))[0]["content"] == TOOL_ANSWER_SYSTEM

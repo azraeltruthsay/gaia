@@ -1618,6 +1618,15 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
                 # Surfacing the failure with a direct "do not fabricate"
                 # instruction stops the lie.
                 if not tr.get('success'):
+                    # w3ee: a failed lookup on a turn whose answer this
+                    # conversation's record found doesn't stand in for it
+                    # either ("Who is the chief of Brindlewick?" ->
+                    # worldbuild(get) failed -> "I couldn't fetch the campaign
+                    # data", with the chief's name in the record).
+                    _why = _held_here_reason(packet, tool_name, tr.get('params'))
+                    if _why:
+                        logger.info("PromptBuilder: routed %s failed; %s; full prompt", tool_name, _why)
+                        break
                     _err = tr.get('error') or 'Tool call failed'
                     _err_str = str(_err)
                     # Normalize known noisy formats (HTTP stack traces etc.)
