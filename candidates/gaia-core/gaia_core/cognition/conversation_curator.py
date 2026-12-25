@@ -7,6 +7,7 @@ Qualifying conversations are appended to conversation_examples.md, which
 is included in the flatten pipeline and auto-syncs to NotebookLM.
 """
 
+import hashlib
 import logging
 import os
 import re
@@ -35,6 +36,33 @@ _HEADER = "# GAIA Conversation Examples\n\nReal Discord conversations demonstrat
 _write_lock = threading.Lock()
 
 
+_DISCORD_ID_RE = re.compile(r"discord_(?:dm|channel)_(\d{17,20})$")
+_DISCORD_EPOCH_MS = 1420070400000
+
+
+def _test_session(session_id: str) -> bool:
+    """A probe's session: a Discord id from the future isn't a real one. The
+    probes use 19000000000000000NN, which a snowflake dates to 2029 (tif3:
+    their story chats were curated as real conversations)."""
+    m = _DISCORD_ID_RE.search(session_id or "")
+    if not m:
+        return False
+    created_ms = (int(m.group(1)) >> 22) + _DISCORD_EPOCH_MS
+    return created_ms > (datetime.now(timezone.utc).timestamp() + 86400) * 1000
+
+
+def _marker(session_id: str) -> str:
+    """Which conversation a block is, without the id itself (the file is
+    shared further: flattened and synced to NotebookLM)."""
+    return f"<!-- conversation {hashlib.sha256((session_id or '').encode()).hexdigest()[:12]} -->"
+
+
+def _body(entry: str) -> str:
+    """A block's exchanges: from its first "### " heading on."""
+    i = entry.find("\n### ")
+    return entry[i:].strip() if i >= 0 else ""
+
+
 class ConversationCurator:
     """Evaluates archived conversations and appends notable ones to the examples file."""
 
@@ -53,6 +81,10 @@ class ConversationCurator:
             logger.debug(f"Curator: skipping test session '{session_id}'")
             return False
 
+        if _test_session(session_id):
+            logger.debug(f"Curator: skipping probe session '{session_id}'")
+            return False
+
         # Dedup: skip if we already curated this session at this message count
         dedup_key = (session_id, len(messages))
         if dedup_key in ConversationCurator._curated_keys:
@@ -64,10 +96,11 @@ class ConversationCurator:
             return False
 
         formatted = self._format_conversation(session_id, messages)
-        self._append_to_file(formatted)
+        written = self._write_entry(session_id, formatted)
         ConversationCurator._curated_keys.add(dedup_key)
-        logger.info(f"Curator: appended notable conversation from '{session_id}'")
-        return True
+        if written:
+            logger.info(f"Curator: {written} notable conversation from '{session_id}'")
+        return bool(written)
 
     def is_notable(self, messages: List[Dict]) -> bool:
         """Heuristic check — all conditions must pass."""
@@ -97,7 +130,7 @@ class ConversationCurator:
     def _format_conversation(self, session_id: str, messages: List[Dict]) -> str:
         channel_type = self._detect_channel_type(session_id)
         date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        lines = [f"\n---\n\n## Discord {channel_type} Conversation — {date_str}\n"]
+        lines = [f"\n---\n\n## Discord {channel_type} Conversation — {date_str}\n{_marker(session_id)}\n"]
 
         for msg in messages:
             role = msg.get("role", "user")
@@ -108,6 +141,53 @@ class ConversationCurator:
             lines.append(f"\n{header}\n{content}\n")
 
         return "\n".join(lines)
+
+    def _write_entry(self, session_id: str, formatted: str) -> str:
+        """Append the conversation, or replace its earlier block: "appended",
+        "updated", or "" when the file already holds it as it is.
+
+        tif3: the in-process dedup above forgets on every restart, and the
+        sleep cycle re-curates every active session, so each gaia-core
+        restart appended the same conversations again (four copies of one
+        channel conversation on 2026-12-25), and the size cap trimmed older
+        examples to make room for them. The file itself now says what it
+        holds: each block carries its session's marker, and a block whose
+        exchanges a new one starts with (written before the marker) is the
+        same conversation, grown."""
+        if not os.path.exists(self.output_path):
+            self._append_to_file(formatted)
+            return "appended"
+        with _write_lock:
+            with open(self.output_path, "r", encoding="utf-8") as f:
+                content = f.read()
+        parts = content.split("\n---\n")
+        header, entries = parts[0], parts[1:]
+        mark, body = _marker(session_id), _body(formatted)
+        for i, entry in enumerate(entries):
+            old = _body(entry)
+            if mark in entry or (old and body.startswith(old)):
+                if old == body:
+                    return ""
+                entries[i] = formatted.split("\n---\n", 1)[-1]
+                self._rewrite(header + "\n---\n".join([""] + entries))
+                return "updated"
+        self._append_to_file(formatted)
+        return "appended"
+
+    def _rewrite(self, text: str) -> None:
+        with _write_lock:
+            dir_name = os.path.dirname(self.output_path)
+            fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".md")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp_path, self.output_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
 
     def _append_to_file(self, formatted: str) -> None:
         with _write_lock:
