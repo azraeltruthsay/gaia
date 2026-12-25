@@ -43,6 +43,7 @@ from gaia_web.routes.world_merges import router as world_merges_router
 from gaia_web.routes.palace import router as palace_router
 from gaia_web.routes.consent import router as consent_router
 from gaia_web.routes.face import router as face_router
+from gaia_web.routes.stop import router as stop_router
 
 # Setup logging
 try:
@@ -204,6 +205,7 @@ app.include_router(world_merges_router, tags=["world_merges"])
 app.include_router(palace_router, tags=["palace"])
 app.include_router(consent_router, tags=["consent"])  # s7mi: the dashboard panel called it; never included
 app.include_router(face_router)  # tl1p.3: her chosen face, for Studio
+app.include_router(stop_router)  # yj81.1: the web chat's stop button
 
 @app.post("/process_user_input")
 async def process_user_input(user_input: str, request: Request):
