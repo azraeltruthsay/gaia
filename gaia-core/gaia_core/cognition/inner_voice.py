@@ -75,12 +75,24 @@ def wants_deep_focus(thinking_mode: str, asked: bool) -> bool:
     return asked and thinking_mode in ("auto", "off")
 
 
+# 496d: a tool call she wrote while thinking is plumbing, not thought. Shown
+# as-is, an ambient turn put '<tool_call>{"tool":"discord",...}</tool_call>'
+# in the channel although the guard had dropped the call.
+_CALL_MARKUP_RE = re.compile(
+    r"<(tool_call|tool_response)>.*?(?:</\1>|\Z)|<tool_calling:[^>]*>.*?(?:</tool_calling>|\Z)",
+    re.S)
+
+
+def _without_calls(thinking: str) -> str:
+    return re.sub(r"[ \t]+\n", "\n", _CALL_MARKUP_RE.sub("", thinking or "")).strip()
+
+
 def show_thinking(thinking_mode: str, thinking: str) -> bool:
-    return thinking_mode != "off" and bool((thinking or "").strip())
+    return thinking_mode != "off" and bool(_without_calls(thinking))
 
 
 def render_thinking(thinking: str) -> str:
-    text = (thinking or "").strip()
+    text = _without_calls(thinking)
     if len(text) > _MAX_THINKING_CHARS:
         text = text[:_MAX_THINKING_CHARS].rsplit(" ", 1)[0] + " …"
     quoted = "\n".join("> " + line if line.strip() else ">" for line in text.splitlines())
