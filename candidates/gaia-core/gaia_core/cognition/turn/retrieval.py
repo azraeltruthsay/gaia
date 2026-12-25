@@ -398,6 +398,22 @@ def web_vetoes(user_input: str, history, session_id: str, knowledge_base_name, i
             logger.info("KnowledgeRouter: her web judgement: %s", "needs outside" if needs else "no (overridden)")
     except Exception:
         logger.debug("model web judgement unavailable", exc_info=True)
+    # l474: in a project's channel most messages are ideas. "What about a game
+    # where you play as the ghost of a lighthouse keeper?" went to the web and
+    # she listed existing games instead of taking up the idea (as tool routing
+    # already does there, an explicit ask still looks it up).
+    if not veto:
+        try:
+            from gaia_core.cognition.nlu.intent_detection import (
+                asks_to_look_up, asks_to_research, is_current_question)
+            from gaia_core.cognition.turn.tool_routing import in_project_channel
+            u = user_input or ""
+            if in_project_channel(session_id) and not (
+                    asks_to_look_up(u) or asks_to_research(u) or is_current_question(u)):
+                veto = True
+                logger.info("KnowledgeRouter: no web — a project channel, nobody asked for a lookup (l474)")
+        except Exception:
+            logger.debug("project-channel web check failed", exc_info=True)
     return veto
 
 

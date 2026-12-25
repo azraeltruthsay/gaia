@@ -128,9 +128,26 @@ _LOOKUP_REPORT = re.compile(
     re.I)
 
 
+# l474 (2026-12-25, project-channel probe): a sentence that only announces a
+# lookup ("Checking my memory."), and her store's name in the answer ("I
+# don't have any record of us discussing that in Palace").
+_LOOKUP_ANNOUNCE = re.compile(
+    r"(?:(?<=^)|(?<=[.!?]\s))\s*(?:let me |i'll |i will |i'm |i am )?"
+    r"(?:check|checking|search|searching|look|looking)(?: (?:up|through|in|into))? "
+    r"(?:my |the |our )?(?:memory|memories|palace|records?|notes|past conversations|conversation history)"
+    r"(?: (?:for|on) (?:that|this|it))?(?: (?:first|now|quickly))?\s*(?:[.!]+|\u2026)\s*",
+    re.I)
+_STORE_NAME = re.compile(
+    r"\s+(?:in|from) (?:Palace\b|(?:my|the) (?:mem ?palace|memory palace)\b|"
+    r"(?:my )?MemPalace\b|my palace\b)(?=[.,;!?)]|\s*$)")
+
+
 def strip_lookup_narration(text: str) -> Tuple[str, int]:
     """Cut reports of her own lookups; (text, how many were cut)."""
     out, n = _LOOKUP_REPORT.subn("", text or "")
+    out, a = _LOOKUP_ANNOUNCE.subn("", out)
+    out, b = _STORE_NAME.subn("", out)
+    n += a + b
     if not n:
         return text, 0
     out = re.sub(r"(^|(?<=[.!?]\s))([a-z])", lambda m: m.group(1) + m.group(2).upper(), out.strip())
