@@ -1281,7 +1281,7 @@ def _asker_is_operator(session_id: str) -> bool:
 def recall_conversation(session_id: str, question: str,
                         history: Optional[List[Dict[str, Any]]] = None,
                         top_k: int = 3, topic: Optional[str] = None,
-                        this_conversation: bool = False) -> GroundingContext:
+                        this_conversation: bool = False, told: bool = False) -> GroundingContext:
     """6qzb: a question about the conversation itself ("What did we talk about
     regarding the memory palace?"), answered from the palace's record of this
     session's past exchanges.
@@ -1325,6 +1325,12 @@ def recall_conversation(session_id: str, question: str,
                 hits = search(topic, top_k) if topic else []
             if not hits and not topic:
                 hits = latest(top_k)
+            if not hits and told:
+                # sj4e: told_here found their words here, but the search wants
+                # half the topic's words in one exchange. "Inside the locker
+                # there's a ship's logbook. Whose ship was it?" shares two of
+                # five with the turn that named the locker, and found nothing.
+                hits = tc.told_exchanges(session_id, question, history, top_k)
             for h in hits:
                 ctx.results.append(GroundingResult(
                     source="conversation", trust_tier="own_record",

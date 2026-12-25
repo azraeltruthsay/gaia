@@ -227,7 +227,8 @@ def _with_record(ctx, session_id: str, user_input: str, history, topic: str):
     """The record's exchanges first, then whatever the usual path found."""
     try:
         from gaia_core.cognition.knowledge_router import recall_conversation
-        rec = recall_conversation(session_id, user_input, history, topic=topic, this_conversation=True)
+        rec = recall_conversation(session_id, user_input, history, topic=topic, this_conversation=True,
+                                  told=True)
     except Exception:
         logger.debug("record for a told-here question failed", exc_info=True)
         return ctx
@@ -254,7 +255,10 @@ def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, sess
         if k.recent_recall and not tc.topic(user_input):
             return
         if not tc.refers_back(user_input, session_id, history):
-            if not (k.conv_recall or k.followup or k.recent_recall) and tc.told_plain(user_input, session_id, history):
+            # sj4e: a follow-up on something told here ("what did it open?" in
+            # a story they made up) keeps its follow-up grounding, and the
+            # record joins it; it took only the web's "Odile" results.
+            if not (k.conv_recall or k.recent_recall) and tc.told_plain(user_input, session_id, history):
                 k.told_here = True
                 k.topic = tc.topic(user_input)
                 logger.info("KnowledgeRouter: asks about something told here; the record joins grounding for %r",

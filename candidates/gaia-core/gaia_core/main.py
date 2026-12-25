@@ -2173,8 +2173,13 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                                     from gaia_core.cognition.post_guard import refuse_post as _refuse_post
                                     _pe_params = dict(pe.tool_params or {}, action=pe.tool_action
                                                       or (pe.tool_params or {}).get("action", ""))
+                                    from gaia_core.cognition.post_guard import refuse_unasked_lookup as _refuse_unasked
+                                    from gaia_core.cognition.post_guard import unasked_lookup_turn as _unasked_turn
                                     _no_post = (_refuse_post(pe.tool_name, _pe_params, session_id, user_input or "")
-                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed, user_input or ""))
+                                                or _refuse_ambient(pe.tool_name, _pe_params, _addressed, user_input or "")
+                                                or _refuse_unasked(pe.tool_name, _pe_params,
+                                                                   _unasked_turn(_agent_core, session_id,
+                                                                                 user_input or "")))
                                     if _no_post:
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
                                         continue

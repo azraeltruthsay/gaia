@@ -1520,6 +1520,9 @@ class AgentCore:
             post_run_observer = None
             disable_observer = True # Default to safe
             
+            # sj4e: her selector's "no tool" holds for this turn only.
+            self._no_tool_turns = getattr(self, "_no_tool_turns", {})
+            self._no_tool_turns.pop(session_id, None)
             try:
                 logger.info("AgentCore: run_turn start")
                 logger.debug("[DEBUG] AgentCore.run_turn start session_id=%s input_len=%d destination=%s", session_id, len(user_input or ""), destination)
@@ -3920,6 +3923,8 @@ class AgentCore:
             plain = text
             fits = claims_success
         elif is_question(user_input):
+            if self._asks_about_this_conversation(user_input, session_id):
+                return None
             topic = recall_query(user_input)
             if topic != user_input and self._palace_call("palace_recall_work", {"query": topic, "mentioned": True})[1].get("found"):
                 return None  # she knows the work itself, not just what she was told of it
@@ -4001,6 +4006,29 @@ class AgentCore:
                 self._turn_sources[session_id] = "\n".join(x for x in [have] + parts if x)[:6000]
         except Exception:
             logger.debug("Could not keep the turn's sources (non-fatal)", exc_info=True)
+
+    def _asks_about_this_conversation(self, user_input: str, session_id: str) -> bool:
+        """sj4e: a question about something said in this conversation is the
+        record's to answer. In a story they made up, "Remember that." had saved
+        its first line; "What did Odile find in the fog, and what did it open?"
+        was answered from that alone, and the locker (said here, not saved)
+        was "not in Palace"."""
+        try:
+            from gaia_core.cognition import this_conversation as tc
+            if not (tc.enabled() and session_id):
+                return False
+            sm = getattr(self, "session_manager", None)
+            history = list(sm.get_history(session_id) or []) if sm else []
+            if tc.refers_back(user_input, session_id, history) or tc.told_plain(user_input, session_id, history):
+                self.logger.info("Told facts: asks about this conversation; the record answers (sj4e)")
+                return True
+        except Exception:
+            self.logger.debug("this-conversation check for told facts failed", exc_info=True)
+        return False
+
+    def selector_said_no_tool(self, session_id: str, user_input: str) -> bool:
+        """Whether her tool selector decided this turn needs no tool (sj4e)."""
+        return bool(session_id) and getattr(self, "_no_tool_turns", {}).get(session_id) == user_input
 
     def take_turn_source(self, session_id: str) -> str:
         """What this turn answered from, for the mind listening afterward."""
@@ -6274,6 +6302,9 @@ Start your response with the first line of the file."""
 
         if primary_tool is None:
             logger.info("Tool selector determined no tool needed")
+            if session_id:
+                self._no_tool_turns = getattr(self, "_no_tool_turns", {})
+                self._no_tool_turns[session_id] = user_input
             packet.tool_routing.needs_tool = False
             packet.tool_routing.execution_status = ToolExecutionStatus.SKIPPED
             ts_write({

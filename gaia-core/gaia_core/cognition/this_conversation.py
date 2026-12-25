@@ -190,6 +190,28 @@ def told_here(session_id: str, question: str, history=None, live: Optional[set] 
         return False
 
 
+def told_exchanges(session_id: str, question: str, history=None, top_k: int = 3,
+                   scan: int = 60) -> List[Dict[str, Any]]:
+    """The exchanges that share the question's words by told_here's measure
+    (all of a one- or two-word topic, two otherwise), oldest first: for a
+    told-here question the record search missed (sj4e)."""
+    want = _stems(content_terms(topic(question)))
+    if not want:
+        return []
+    need = min(2, len(want))
+    asked = (question or "").strip().lower()
+    latest, _ = exchanges_source(session_id, history)
+    out: List[Dict[str, Any]] = []
+    for h in latest(scan):                       # newest first
+        if (h.get("user") or "").strip().lower() == asked:
+            continue
+        if len(want & _stems(content_terms(f"{h.get('user', '')} {h.get('reply', '')}"))) >= need:
+            out.append(h)
+            if len(out) >= top_k:
+                break
+    return list(reversed(out))
+
+
 def _stems(terms) -> set:
     """"works" and "work", "codes" and "code" are the same word here."""
     out = set()

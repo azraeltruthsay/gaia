@@ -78,6 +78,33 @@ def refuse_on_ambient(tool: str, params: dict, addressed: bool, user_input: str 
     return ""
 
 
+def unasked_lookup_turn(agent, session_id: str, user_input: str) -> bool:
+    """Her tool selector judged this turn needs no tool, and the message
+    doesn't ask for a lookup (sj4e)."""
+    try:
+        if not agent.selector_said_no_tool(session_id, user_input or ""):
+            return False
+        from gaia_core.cognition.nlu.intent_detection import asks_to_look_up, asks_to_research
+        return not (asks_to_look_up(user_input or "") or asks_to_research(user_input or ""))
+    except Exception:
+        return False
+
+
+def refuse_unasked_lookup(tool: str, params: dict, no_tool_turn: bool) -> str:
+    """A lookup she wrote into her reply on a turn her own tool selector had
+    judged needs none, when the message doesn't ask for one (sj4e; see
+    unasked_lookup_turn). In a story they were making up, "What might be
+    inside?" became knowledge(search 'contacts experts navigation'), and she
+    then said the query didn't go through. Read-only picks only: the rest
+    have their own gates."""
+    if not no_tool_turn:
+        return ""
+    from gaia_core.cognition.tool_selector import is_read_only
+    if not is_read_only(tool, params or {}):
+        return ""
+    return "a lookup her tool selector had judged this turn didn't need, and nobody asked for one"
+
+
 def refuse_post(tool: str, params: dict, session_id: str, user_input: str, forced: bool = False) -> str:
     """Why a picked tool call shouldn't run ("" when it may)."""
     if tool != "discord" or str((params or {}).get("action", "")).lower() != "post":

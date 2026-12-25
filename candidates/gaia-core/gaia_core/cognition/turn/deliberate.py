@@ -293,6 +293,11 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
                         selected_model_name=selected_model_name, early_intent=early_intent,
                         intent_reading=intent_reading, retrieved=retrieved)
         k = retrieved.kinds
+        # sj4e: her tool selector judged this turn needs no tool, and nobody
+        # asked for a lookup: no tools offered (a story's "What might be
+        # inside?" was answered with knowledge(search) and nothing else).
+        from gaia_core.cognition.post_guard import unasked_lookup_turn
+        no_tool = unasked_lookup_turn(agent, session_id, user_input)
         result = run_deliberated_turn(
             user_input=packet.content.original_prompt or user_input or "",
             assembled_messages=messages,
@@ -304,7 +309,8 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
             casual=choice.casual,
             use_adapter=choice.adapter,
             # 6qzb: the record was already searched; offered tools, she ran palace(recall) on top of it.
-            offer_tools=offers_tools(choice.intent, packet) and not (k.conv_recall or k.own_history),
+            offer_tools=(offers_tools(choice.intent, packet) and not (k.conv_recall or k.own_history)
+                         and not no_tool),
             # Deep focus: Prime thinks natively on this turn only.
             deep_focus=choice.deep,
             # v5 says "my notes don't cover that" to a calculation: problems go to Prime without it (2026-11-20)
@@ -315,6 +321,13 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
         # its own "[Core]" under the real header (8xr4.19).
         final = strip_think_tags(result.final_response or "").strip() if result else ""
         final = _strip_mind_tag(final).strip()
+        if final and no_tool:
+            from gaia_core.cognition.agent_core import _strip_tool_call_markup_for_history
+            if not _strip_tool_call_markup_for_history(final).strip():
+                # Nothing but a call nobody needed: the ordinary path answers.
+                logger.info("Deliberation: the answer was only a tool call on a no-tool turn; "
+                            "the ordinary path answers (sj4e)")
+                final = ""
         ans_role = (result.model_used if result else None) or choice.role
         final, same_mind = check(agent, user_input, session_id, final, messages,
                                  retrieved.grounding_ctx, choice.eng_kind, ans_role)
