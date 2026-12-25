@@ -1272,6 +1272,7 @@ class SleepTaskScheduler:
             # a restart manifest at cycle end (self-deploy loop closure).
             _cycle_applied_files: list = []
             _cycle_tested: list = []  # a0aw.2: what the candidate tests said
+            _cycle_unjudged: dict = {}  # z4k8: file -> changed lines no earlier test ran
             _cycle_regression_tests: list = []  # a0aw.8: written+proven test files to ship with their fix
             _cycle_replay_confirmed: set = set()  # a0aw.3: issue-sourced, non-vital, replay said symptom's gone
             _cycle_replay_notes: list = []  # a0aw.3: evidence strings for the manifest
@@ -1659,7 +1660,8 @@ class SleepTaskScheduler:
                             engine.transition(CodeMindState.VERIFY)
                             from gaia_common.utils.codemind_tests import run_test_step
                             tested = run_test_step(
-                                file_path, extra=[str(extra_test_path)] if extra_test_path else None)
+                                file_path, extra=[str(extra_test_path)] if extra_test_path else None,
+                                trace=True)
                             change.validation_result = {**(change.validation_result or {}), "tests": {
                                 k: tested.get(k) for k in ("ok", "service", "paths", "summary")}}
                             _kept = self._codemind_keep_attempt(
@@ -1695,6 +1697,18 @@ class SleepTaskScheduler:
                                     engine.transition(CodeMindState.IDLE)
                                 continue
                             logger.info("CodeMind: tests passed for %s: %s", file_path, tested.get("summary"))
+                            # z4k8: her own test shows only what she believes;
+                            # the tests that were there before judge the change
+                            # only if they run the lines she changed.
+                            _unjudged = self._codemind_unjudged(original_content, proposed_content,
+                                                                tested.get("lines_run"))
+                            change.validation_result["unjudged_lines"] = _unjudged
+                            if _unjudged:
+                                _cycle_unjudged[file_path] = _unjudged
+                                logger.info("CodeMind: no earlier test runs lines %s of %s; it waits for review",
+                                            _unjudged, os.path.basename(file_path))
+                            else:
+                                _cycle_unjudged.pop(file_path, None)
                             _cycle_tested.append(
                                 f"{os.path.basename(file_path)}: {tested.get('summary')}"
                                 + (" (its regression test was corrected after the fix was written: check the test too)"
@@ -1862,7 +1876,7 @@ class SleepTaskScheduler:
             _vital = [f for f in _cycle_applied_files if is_vital_organ(f)]
             _review = _vital or [f for f in _cycle_applied_files
                                   if (f in _from_issues and f not in _cycle_replay_confirmed)
-                                  or f in _from_user]
+                                  or f in _from_user or f in _cycle_unjudged]
             if _cycle_applied_files and bool(codemind_cfg.get("self_deploy", True)):
                 try:
                     from gaia_common.utils.codemind_manifest import build_manifest_for_files
@@ -1873,7 +1887,9 @@ class SleepTaskScheduler:
                         requested_by="codemind",
                         evidence=[f"validate_full + diff_safety passed on {len(_cycle_applied_files)} file(s)"]
                         + [f"candidate tests: {t}" for t in _cycle_tested]
-                        + [f"replay: {t}" for t in _cycle_replay_notes],
+                        + [f"replay: {t}" for t in _cycle_replay_notes]
+                        + [f"no test that existed before the change runs {os.path.basename(f)} lines {why}"
+                           for f, why in _cycle_unjudged.items() if f in _cycle_applied_files],
                     )
                     if merr:
                         logger.info("CodeMind: no self-deploy manifest (%s)", merr)
@@ -1886,6 +1902,8 @@ class SleepTaskScheduler:
                             manifest["status"] = "awaiting_architect"
                             manifest["vital_organs"] = [os.path.basename(f) for f in _vital]
                             manifest["from_issues"] = sorted(f for f in _cycle_applied_files if f in _from_issues)
+                            manifest["unjudged"] = {os.path.basename(f): why for f, why in _cycle_unjudged.items()
+                                                    if f in _cycle_applied_files}
                         os.makedirs(req_dir, exist_ok=True)
                         mpath = os.path.join(req_dir, f"{manifest['id']}.json")
                         with open(mpath, "w", encoding="utf-8") as f:
@@ -1958,6 +1976,20 @@ class SleepTaskScheduler:
             logger.info("CodeMind: LLM declined: %s", proposed.strip()[:200])
             return None
         return proposed
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _codemind_unjudged(original: str, proposed: str, lines_run) -> str:
+        """z4k8: the changed lines no test that existed before the change ran,
+        as spans ("12-14, 30"); "" when they all ran. When the runner reported
+        no lines, the change counts as unjudged."""
+        from gaia_common.utils import codemind_trace as ct
+        changed = ct.changed_lines(original, proposed)
+        if not changed:
+            return ""
+        if lines_run is None:
+            return "all (the test run reported no line trace)"
+        return ct.spans(ct.unjudged(proposed, changed, set(lines_run)))
 
     # ------------------------------------------------------------------
     def _codemind_write_regression_test(

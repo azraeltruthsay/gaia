@@ -87,12 +87,17 @@ def find_tests(file_path: str, repo_root: Path = REPO_ROOT,
 
 
 def run_tests(service: str, paths: List[str], endpoint: Optional[str] = None,
-              timeout: int = 300) -> Dict[str, object]:
-    """Run them in the candidate via the orchestrator. Never raises."""
+              timeout: int = 300, trace_file: str = "", trace_exclude: str = "") -> Dict[str, object]:
+    """Run them in the candidate via the orchestrator. Never raises. With
+    trace_file, the result's lines_run is the set of that file's lines run by
+    every test but trace_exclude (None when the runner didn't report it)."""
     if not paths:
         return {"ok": False, "summary": "no test covers this module; write a regression test", "output": ""}
     endpoint = (endpoint or os.environ.get("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410")).rstrip("/")
-    body = json.dumps({"service": service, "paths": paths, "timeout": timeout}).encode()
+    req_body = {"service": service, "paths": paths, "timeout": timeout}
+    if trace_file:
+        req_body.update(trace_file=trace_file, trace_exclude=trace_exclude)
+    body = json.dumps(req_body).encode()
     req = urllib.request.Request(f"{endpoint}/candidate/test", data=body, method="POST",
                                  headers={"Content-Type": "application/json"})
     try:
@@ -100,16 +105,31 @@ def run_tests(service: str, paths: List[str], endpoint: Optional[str] = None,
             out = json.loads(resp.read().decode())
     except Exception as e:  # noqa: BLE001 - an unreachable runner is a failed test step
         return {"ok": False, "summary": f"candidate tests could not run: {str(e)[:200]}", "output": ""}
-    return {"ok": bool(out.get("ok")), "summary": str(out.get("summary", "")),
-            "output": str(out.get("output", ""))}
+    result = {"ok": bool(out.get("ok")), "summary": str(out.get("summary", "")),
+              "output": str(out.get("output", ""))}
+    if trace_file:
+        from gaia_common.utils.codemind_trace import lines_run
+        result["lines_run"] = lines_run(result["output"])
+    return result
 
 
 def run_test_step(file_path: str, endpoint: Optional[str] = None, extra: Optional[List[str]] = None,
-              timeout: int = 300) -> Dict[str, object]:
-    """Find and run the tests for file_path: {ok, service, paths, summary, output}."""
+              timeout: int = 300, trace: bool = False) -> Dict[str, object]:
+    """Find and run the tests for file_path: {ok, service, paths, summary, output}.
+    With trace (z4k8), also lines_run: file_path's lines run by the tests
+    other than `extra` (her own regression test)."""
     found = find_tests(file_path, extra=extra)
     if found is None:
         return {"ok": False, "service": "", "paths": [], "output": "",
                 "summary": f"no candidate test target for {file_path}"}
     service, paths = found
-    return {"service": service, "paths": paths, **run_tests(service, paths, endpoint, timeout)}
+    trace_file = trace_exclude = ""
+    if trace:
+        where = locate(file_path)
+        if where is not None:
+            trace_file = str(Path(file_path).resolve().relative_to(where[1].resolve()))
+            if extra:
+                e = Path(extra[0])
+                trace_exclude = str(e.resolve().relative_to(where[1].resolve())) if e.is_absolute() else str(e)
+    return {"service": service, "paths": paths,
+            **run_tests(service, paths, endpoint, timeout, trace_file, trace_exclude)}

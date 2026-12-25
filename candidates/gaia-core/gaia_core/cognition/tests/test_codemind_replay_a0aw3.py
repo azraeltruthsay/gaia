@@ -31,8 +31,11 @@ def _setup(tmp_path, monkeypatch, filename, source="self"):
     L.note_issue(iid, "it's f()", file=f"gaia_core/{filename}")
     from gaia_common.utils import codemind_detector, codemind_tests
     monkeypatch.setattr(codemind_detector, "consume_detections", lambda limit=3: [])
+    # z4k8: the earlier tests run every changed line (a change they don't run
+    # waits for review; that path has its own test)
     monkeypatch.setattr(codemind_tests, "run_test_step", lambda path, **kw: {
-        "ok": True, "service": "gaia-core", "paths": ["tests/test_f.py"], "summary": "1 passed"})
+        "ok": True, "service": "gaia-core", "paths": ["tests/test_f.py"], "summary": "1 passed",
+        "lines_run": set(range(1, 200))})
     import gaia_core.cognition.thought_seed as ts
     monkeypatch.setattr(ts, "list_unreviewed_seeds", lambda: [])
     s = SleepTaskScheduler.__new__(SleepTaskScheduler)
