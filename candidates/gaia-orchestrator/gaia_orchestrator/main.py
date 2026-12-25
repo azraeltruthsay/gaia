@@ -1347,8 +1347,11 @@ _CANDIDATE_TEST_MODELS_HOST = os.environ.get("CANDIDATE_TEST_MODELS_HOST", "")
 _CANDIDATE_TEST_USER = os.environ.get("CANDIDATE_TEST_USER", "1000:1000")
 
 
-def candidate_test_command(workdir: str, paths: list, name: str) -> list:
-    """The `docker run` that runs candidate tests in a throwaway container."""
+def candidate_test_command(workdir: str, paths: list, name: str,
+                           trace_file: str = "", trace_exclude: str = "") -> list:
+    """The `docker run` that runs candidate tests in a throwaway container.
+    With trace_file (z4k8), the lines of that file run by every test but
+    trace_exclude are reported at the end of the output."""
     repo = _CANDIDATE_TEST_HOST_REPO.rstrip("/")
     cmd = ["docker", "run", "--rm", "--name", name,
            "--network", "none", "--user", _CANDIDATE_TEST_USER,
@@ -1364,9 +1367,13 @@ def candidate_test_command(workdir: str, paths: list, name: str) -> list:
     cmd += ["-e", "PYTHONPATH=/app:/gaia-common", "-e", "PYTHONDONTWRITEBYTECODE=1",
             "-e", "SHARED_DIR=/shared", "-e", "HOME=/tmp",
             "-e", "GAIA_PERSONAS_DIR=/knowledge/personas",
-            "-e", "GAIA_DEPLOY_REQUESTS_DIR=/tmp/deploy_requests",
-            "-w", workdir, "--entrypoint", "python", _CANDIDATE_TEST_IMAGE,
-            "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", "--no-header", *paths]
+            "-e", "GAIA_DEPLOY_REQUESTS_DIR=/tmp/deploy_requests"]
+    trace = []
+    if trace_file:
+        cmd += ["-e", f"GAIA_TRACE_FILE={trace_file}", "-e", f"GAIA_TRACE_EXCLUDE={trace_exclude}"]
+        trace = ["-p", "gaia_common.utils.codemind_trace"]
+    cmd += ["-w", workdir, "--entrypoint", "python", _CANDIDATE_TEST_IMAGE,
+            "-m", "pytest", "-q", "-p", "no:cacheprovider", *trace, "--tb=short", "--no-header", *paths]
     return cmd
 
 
@@ -1374,6 +1381,15 @@ class CandidateTestRequest(BaseModel):
     service: str
     paths: list[str]
     timeout: int = 300
+    trace_file: str = ""      # z4k8: a path suffix, e.g. gaia_core/models/x.py
+    trace_exclude: str = ""   # a test path whose runs don't count (her own)
+
+    @field_validator("trace_file", "trace_exclude")
+    @classmethod
+    def _trace_path(cls, v: str) -> str:
+        if v and (not re.match(r"^(?:gaia_core|gaia_common|tests)/[\w/]+\.py$", v) or ".." in v):
+            raise ValueError("trace paths are a module or test path under the service")
+        return v
 
     @field_validator("service")
     @classmethod
@@ -1419,7 +1435,7 @@ async def candidate_test(request: CandidateTestRequest):
         raise HTTPException(status_code=422, detail=f"paths outside {prefixes}: {bad}")
     import uuid
     name = f"gaia-candidate-test-{uuid.uuid4().hex[:10]}"
-    cmd = candidate_test_command(workdir, request.paths, name)
+    cmd = candidate_test_command(workdir, request.paths, name, request.trace_file, request.trace_exclude)
     timeout = max(30, min(int(request.timeout), 900))
     loop = asyncio.get_running_loop()
     try:
