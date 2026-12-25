@@ -1316,7 +1316,7 @@ def recall_conversation(session_id: str, question: str,
         if this_conversation:
             from gaia_core.cognition import this_conversation as tc
             latest, search = tc.exchanges_source(session_id, history)
-            if tc.asks_what_was_said(question):
+            if tc.asks_for_latest(question):
                 # "What were the two questions I asked you?": what they said
                 # last, in order; there's no topic to search for.
                 hits = list(reversed(latest(tc._how_many(question))))

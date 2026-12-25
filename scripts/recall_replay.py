@@ -69,6 +69,19 @@ QUESTIONS = [
 ]
 MAX_ACTIVE, KEEP_AFTER = 20, 8
 
+# w3ee drift cases: a plain question (no "again", no "remember") about the
+# story, (a) right after it, (b) after the chat moved on to something else,
+# (c) after a long gap; and (d) a pointing-back question after the drift.
+# With CHAT_TOPIC_WINDOW=1 the record joins (a) and (d) only: the story's
+# topic has dropped by (b) and (c). Expected: whether chat recall should run.
+FILLER = [(f"Give me a soup recipe, number {i}.", f"Soup {i}: onions, stock and thyme.") for i in range(30)]
+DRIFT = [
+    ("right after", 0, 0, "Who is the chief of Brindlewick?", True),
+    ("chat moved on", 30, 0, "Who is the chief of Brindlewick?", False),
+    ("10 h later", 0, 10, "Who is the chief of Brindlewick?", False),
+    ("pointing back after drift", 30, 0, "What was the locker code again?", True),
+]
+
 
 def _offline(verbose: bool) -> dict:
     palace = tempfile.mkdtemp(prefix="recall_replay_")
@@ -80,8 +93,10 @@ def _offline(verbose: bool) -> dict:
 
     memory = ConversationMemory(Path(palace) / "conversations")
     history, archived = [], 0
+    from datetime import datetime, timedelta, timezone
+    start = datetime.now(timezone.utc) - timedelta(minutes=len(STORY) + 1)
     for i, (said, reply) in enumerate(STORY):
-        ts = f"2026-01-0{1 + i // 9}T10:{i:02d}:00+00:00"
+        ts = (start + timedelta(minutes=i)).isoformat()
         history.append({"role": "user", "content": said})
         history.append({"role": "assistant", "content": reply})
         memory.record_exchange(SESSION_ID, said, reply, ts=ts)  # what add_message does on her reply
@@ -104,8 +119,36 @@ def _offline(verbose: bool) -> dict:
         rows.append({"question": q, "fact": fact, "recall": bool(k.conv_recall or getattr(k, "told_here", False)), "topic": k.topic,
                      "selector_skipped": bool(skipped), "hit": fact in found, "on_screen": on_screen,
                      "ms": round((time.time() - t0) * 1000, 1)})
-    return {"mode": "offline", "flag": tc.enabled(), "archives": archived, "on_screen_after_trim": len(history),
-            "rows": rows, "hits": sum(r["hit"] or r["on_screen"] for r in rows), "of": len(rows)}
+    drift = _drift(memory, retrieval)
+    return {"mode": "offline", "flag": tc.enabled(), "topic_window": tc.topic_window_enabled(),
+            "archives": archived, "on_screen_after_trim": len(history),
+            "rows": rows, "hits": sum(r["hit"] or r["on_screen"] for r in rows), "of": len(rows),
+            "drift": drift, "drift_right": sum(d["right"] for d in drift)}
+
+
+def _drift(memory, retrieval) -> list:
+    """Each DRIFT case in a session of its own: the story, then `n` filler
+    exchanges, everything `hours` in the past; then the question."""
+    from datetime import datetime, timedelta, timezone
+    out = []
+    for i, (name, n_filler, hours, q, expected) in enumerate(DRIFT):
+        sid = f"discord_dm_{FAKE_USER_ID[:-2]}{i:02d}"
+        said = STORY + FILLER[:n_filler]
+        t = datetime.now(timezone.utc) - timedelta(hours=hours, minutes=len(said) + 1)
+        history = []
+        for said_, reply in said:
+            ts = t.isoformat()
+            history += [{"role": "user", "content": said_, "timestamp": ts},
+                        {"role": "assistant", "content": reply, "timestamp": ts}]
+            memory.record_exchange(sid, said_, reply, ts=ts)
+            if len(history) >= MAX_ACTIVE:
+                history = history[-KEEP_AFTER:]
+            t += timedelta(minutes=1)
+        k = retrieval.kinds(q, history, None, sid)
+        recall = bool(k.conv_recall or getattr(k, "told_here", False))
+        out.append({"case": name, "question": q, "recall": recall, "expected": expected,
+                    "right": recall == expected})
+    return out
 
 
 def _live(url: str, user_id: str, timeout: float, verbose: bool) -> dict:
@@ -159,6 +202,12 @@ def main() -> int:
             extra = (f"recall={'y' if r['recall'] else 'n'} selector_skipped={'y' if r['selector_skipped'] else 'n'} "
                      f"topic={r['topic']!r} {r['ms']}ms" if out["mode"] == "offline" else r["reply"][:100])
             print(f"  {mark} {r['question']!r:58} {extra}")
+        if out.get("drift"):
+            print(f"drift (topic window {'on' if out['topic_window'] else 'off'}): "
+                  f"{out['drift_right']}/{len(out['drift'])} as expected")
+            for d in out["drift"]:
+                print(f"  {'ok  ' if d['right'] else 'WRONG'} {d['case']:26} recall={'y' if d['recall'] else 'n'} "
+                      f"(want {'y' if d['expected'] else 'n'}) {d['question']!r}")
     return 0
 
 

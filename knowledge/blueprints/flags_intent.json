@@ -1979,6 +1979,22 @@
     "tools",
     "privacy"
    ]
+  },
+  "CHAT_TOPIC_WINDOW": {
+   "does": "A plain question (no 'again', no 'remember') takes this chat's record only while its topic is still live here: a word drops once the chat has moved on (CFR_RECENCY_HALFLIFE_TURNS exchanges) or enough hours passed (CFR_STALE_AFTER_HOURS, CFR_STALE_HALFLIFE_HOURS), under CHAT_TOPIC_FLOOR (w3ee). Pointing-back questions are unaffected. Measure: scripts/recall_replay.py drift cases.",
+   "kind": "experiment",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "reads the session's record per plain question"
+   },
+   "interacts_with": [
+    "THIS_CONVERSATION_RECALL",
+    "CFR_CONVERSATION_ENABLED"
+   ],
+   "measured_cost": "offline replay 2026-12-24: drift 4/4 on vs 2/4 off; recall 8/8 both",
+   "touches": [
+    "memory"
+   ]
   }
  }
 }
