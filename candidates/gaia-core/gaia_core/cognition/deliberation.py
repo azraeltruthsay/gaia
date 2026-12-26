@@ -852,11 +852,13 @@ def _flag(value) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
-_DIRECTIVE_LINE_RE = re.compile(r"^[ \t*_]*(?:THOUGHT_SEED|GOAL_SHIFT|ACTION:\s*NONE)\b[^\n]*\n?", re.M | re.I)
+# rskr: "<THOUGHT_SEED: ghost mechanics>" opened a reply; the inline pattern
+# took the note and left its "<", and three replies began with a bare "<".
+_DIRECTIVE_LINE_RE = re.compile(r"^[ \t*_<\[(]*(?:THOUGHT_SEED|GOAL_SHIFT|ACTION:\s*NONE)\b[^\n]*\n?", re.M | re.I)
 # 8ebr.5: a note to herself in the middle of a line, "(THOUGHT_SEED:
 # immune_system_concern)" at the end of a reply, reached the person.
 _INLINE_DIRECTIVE_RE = re.compile(
-    r"[ \t]*(?:\((?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^)\n]*\)?|\b(?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^\n]*)", re.I)
+    r"[ \t]*(?:\((?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^)\n]*\)?|[<\[]?\b(?:THOUGHT_SEED|GOAL_SHIFT)\s*:[^\n]*)", re.I)
 
 
 def strip_directives(text: str) -> str:
