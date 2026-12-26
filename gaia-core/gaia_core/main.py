@@ -226,6 +226,13 @@ def _wake_for_turn(lifecycle_client, orchestrator_url, source: str) -> bool:
             logger.info("Main: wake suppressed (%s); answering from the CPU", woke.get("message") or "maintenance")
             return False
         ok = bool(woke.get("ok"))
+        if "in flight" in str(woke.get("message") or ""):
+            # j80s: a shift someone asked for (POST /consciousness/awake) is
+            # under way and still reads parked. Reading that as "the resting
+            # gear didn't fit" put her in gear 2 over it (2026-12-26). The
+            # shift wakes her: wait for it, as the wake call itself would.
+            logger.info("Main: %s; waiting for it", woke.get("message"))
+            return _wait_unparked(lifecycle_client, timeout=float(os.getenv("WAKE_IN_FLIGHT_WAIT_S", "90")))
         state = lifecycle_client.get_state_sync(timeout=3.0).state
         if getattr(state, "value", str(state)).lower() == "parked":
             # the resting gear didn't fit (gear 1 needs ~12.8 GB); gear 2 does
@@ -237,6 +244,22 @@ def _wake_for_turn(lifecycle_client, orchestrator_url, source: str) -> bool:
     except Exception as e:
         logger.warning("Main: could not wake for this turn: %s", e)
         return False
+
+
+def _wait_unparked(lifecycle_client, timeout: float = 90.0, every: float = 2.0) -> bool:
+    """Whether she left PARKED within `timeout` seconds."""
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        try:
+            state = lifecycle_client.get_state_sync(timeout=3.0).state
+            if getattr(state, "value", str(state)).lower() != "parked":
+                return True
+        except Exception:
+            pass
+        _t.sleep(every)
+    logger.info("Main: the shift in flight hadn't finished after %.0fs; answering with what is there", timeout)
+    return False
 
 
 def action_gap_seed(tool: str, action: str, error: str, user_input: str, session_id: str) -> Optional[str]:
