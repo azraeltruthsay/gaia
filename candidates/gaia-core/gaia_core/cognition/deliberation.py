@@ -671,6 +671,11 @@ def deliberate(
             }
     except Exception:
         logger.debug("Deliberation: tool schema injection skipped (non-fatal)", exc_info=True)
+    # evpl: what changes every turn (goal, World State, clock) goes after the
+    # instructions and tools added here, so the KV for the rest is reused.
+    if messages and messages[0].get("role") == "system":
+        from gaia_core.utils.prompt_builder import volatile_last
+        messages[0] = {**messages[0], "content": volatile_last(messages[0].get("content", ""))}
 
     _capture_prompt(messages, model_role, adapter_name, native_thinking, session_id=session_id or "")
 

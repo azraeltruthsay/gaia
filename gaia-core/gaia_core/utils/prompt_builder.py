@@ -1262,7 +1262,10 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             "Do NOT summarize — elaborate fully. Aim for 500+ words."
         )
 
-    persona_instructions = f"GAIA PERSONA ANCHOR: {persona_anchor}{council_scaffolding}\n\nCurrent time: {_current_time}\nPersona: {persona_id}\nRole: {role_val}\nTone Hint: {tone_hint}{_depth_instruction}"
+    # evpl: the clock goes at the end of the system prompt (with the World
+    # State, or alone): here, ~400 tokens in, the minute changed between
+    # turns and no KV after it could be reused.
+    persona_instructions = f"GAIA PERSONA ANCHOR: {persona_anchor}{council_scaffolding}\n\nPersona: {persona_id}\nRole: {role_val}\nTone Hint: {tone_hint}{_depth_instruction}"
 
     # Compact mode trims optional identity/context to reduce repetition and token usage during planning/reflect phases.
     compact_mode = task_instruction_key in {
@@ -2225,13 +2228,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     if task_instruction_content and not (_compact_social and not task_instruction_key):
         system_content_parts.append(task_instruction_content)
 
-    # 5. World State (compact) — skip for tiny context and when KV prefix active.
-    # The world state dump (clock, CPU, memory, immune status, recent events)
-    # consumes ~500 tokens and causes the model to associate every user message
-    # with GAIA's internal systems. Only include for large-context models.
-    if world_state_block_content and not kv_prefix_active and not _tiny_context:
-        system_content_parts.append(trimmable(
-            TrimSection.WORLD_STATE, WORLD_STATE_HEADER + "\n" + world_state_block_content))
+    # 5. World State (compact): placed last, below (evpl).
 
     # Defensive session id resolution: test harness packets and older headers
     # may not expose `session_id` under the same attribute name.
@@ -2618,6 +2615,17 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         pass
     except Exception:
         logger.debug("PromptBuilder: failed to inject loop recovery context", exc_info=True)
+
+    # 13. World State (compact), last (evpl): its clock and "Changes (last
+    # hour)" differ every turn, and ~780 tokens in, everything after them was
+    # re-read each turn. Skipped for tiny context and when the KV prefix is
+    # active (~500 tokens, and it ties every message to her internal
+    # systems); then the clock alone, also last, so she still has the time.
+    if world_state_block_content and not kv_prefix_active and not _tiny_context:
+        system_content_parts.append(trimmable(
+            TrimSection.WORLD_STATE, WORLD_STATE_HEADER + "\n" + world_state_block_content))
+    elif persona_instructions in system_content_parts:
+        system_content_parts.append(f"Current time: {_current_time}")
 
     # ── KV Cache Deduplication ─────────────────────────────────────────
     # Remove sections that are already cached in the KV prefix.
