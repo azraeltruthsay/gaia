@@ -391,6 +391,22 @@ ELSEWHERE_JUDGMENT = ("Some of this was said in another conversation, perhaps by
 # on "Has anything changed in you in the last hour?" Prime stated her restart
 # 0/10 against 8/10 here, reaching for a tool instead.
 WORLD_STATE_HEADER = "World State (compact):"
+GOAL_HEADER = "CURRENT USER GOAL:"
+# evpl: the sections that change every turn. gaia_cpp reuses a prompt's KV
+# up to the first token that differs (in 512-token steps on the GPU), so
+# these go after everything that stays the same.
+_VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
+
+
+def volatile_last(system_text: str) -> str:
+    """The system prompt with its per-turn sections (goal, World State,
+    clock) moved to its end, in the order they appeared."""
+    if not system_text:
+        return system_text
+    parts = system_text.split("\n\n")
+    keep = [p for p in parts if not p.lstrip().startswith(_VOLATILE_HEADS)]
+    moved = [p for p in parts if p.lstrip().startswith(_VOLATILE_HEADS)]
+    return "\n\n".join(keep + moved) if moved else system_text
 BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Changes", "Wellness:")
 
 
@@ -2214,15 +2230,16 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         system_content_parts.append(trimmable(TrimSection.DIRECTIVES, vital_organ_directive))
 
     # 3.9. Goal Context — inform the model of the detected user goal
+    goal_context = ""
     if packet.goal_state and packet.goal_state.current_goal:
         goal = packet.goal_state.current_goal
         goal_context = (
-            f"CURRENT USER GOAL: {goal.description} "
+            f"{GOAL_HEADER} {goal.description} "
             f"(confidence: {goal.confidence.value}, active for {packet.goal_state.turn_count} turns)\n"
             "Keep your response aligned with this goal. "
             "If the user's focus has clearly shifted, emit: GOAL_SHIFT: <new goal description>"
         )
-        system_content_parts.append(goal_context)
+        # placed last, below, with the World State (evpl)
 
     # 4. Task Instruction (specific to the current phase, e.g., initial_planning)
     if task_instruction_content and not (_compact_social and not task_instruction_key):
@@ -2616,6 +2633,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     except Exception:
         logger.debug("PromptBuilder: failed to inject loop recovery context", exc_info=True)
 
+    if goal_context:
+        system_content_parts.append(goal_context)
     # 13. World State (compact), last (evpl): its clock and "Changes (last
     # hour)" differ every turn, and ~780 tokens in, everything after them was
     # re-read each turn. Skipped for tiny context and when the KV prefix is
