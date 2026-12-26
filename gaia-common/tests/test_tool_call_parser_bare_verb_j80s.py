@@ -36,3 +36,22 @@ def test_ordinary_angle_brackets_stay_text():
 def test_quoted_in_inline_code_is_shown():
     text, calls = _run(['You could write `<search(query="x")>` to look it up.'])
     assert not calls and '<search(query="x")>' in text
+
+
+def test_the_tag_form_is_a_call_too():
+    """0wmy: '<knowledge>recall(topic=Maddox Quarrel)</knowledge>' (2026-12-25)."""
+    text, calls = _run(['<knowledge>recall(topic="Maddox Quarrel")</knowledge> Let me see.'])
+    assert "<knowledge>" not in text and "Let me see." in text
+    assert (calls[0].tool_name, calls[0].tool_action, calls[0].tool_params) == (
+        "knowledge", "recall", {"topic": "Maddox Quarrel"})
+
+
+def test_the_tag_form_split_across_tokens():
+    text, calls = _run(["Sure. <know", "ledge>rec", "all(topic=Maddox)", "</knowledge> Done."])
+    assert "<know" not in text and " ".join(text.split()) == "Sure. Done."
+    assert calls and calls[0].tool_action == "recall"
+
+
+def test_ordinary_tags_with_parentheses_stay_text():
+    text, calls = _run(["<b>Note</b> (see above), and <i>this</i>."])
+    assert not calls and text == "<b>Note</b> (see above), and <i>this</i>."
