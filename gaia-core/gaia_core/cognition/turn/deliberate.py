@@ -323,7 +323,8 @@ def run(agent, packet, plan, user_input: str, session_id: str, source, *, build,
         final = _strip_mind_tag(final).strip()
         if final and no_tool:
             from gaia_core.cognition.agent_core import _strip_tool_call_markup_for_history
-            if not _strip_tool_call_markup_for_history(final).strip():
+            from gaia_core.cognition.voice_gate import only_narration
+            if only_narration(_strip_tool_call_markup_for_history(final)):
                 # Nothing but a call nobody needed: the ordinary path answers.
                 logger.info("Deliberation: the answer was only a tool call on a no-tool turn; "
                             "the ordinary path answers (sj4e)")

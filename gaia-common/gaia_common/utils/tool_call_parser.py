@@ -120,6 +120,13 @@ def parse_meta_verb(raw: str) -> Optional[Dict[str, Any]]:
     return {"tool": verb, "params": params}
 
 
+# j80s: a bare call written as text, "<remember(topic="Odile", detail="...")>"
+# or "<search(query="whose ship")>". It reached the person as written: no
+# parser knew the form, so it was neither run nor hidden.
+_BARE_VERB_OPEN_RE = re.compile(r"<([a-z][a-z0-9_]{1,30})\(")
+_BARE_VERB_CLOSE = ")>"
+_BARE_VERB_PARTIAL_RE = re.compile(r"<[a-z0-9_]{0,31}$")   # an opener still arriving
+
 _FENCE_RE = re.compile(r"^\s*(```|~~~)", re.MULTILINE)
 _OPEN_QUOTES = ("\u201c", "\u00ab", "\u300c", "\u2018")
 _CLOSE_QUOTES = {"\u201c": "\u201d", "\u00ab": "\u00bb", "\u300c": "\u300d", "\u2018": "\u2019"}
@@ -178,6 +185,7 @@ class ToolCallParser:
         self._is_meta_verb = False
         self._in_tool_calling_header = False
         self._pending_tool_calling_header = None
+        self._bare_verb = ""
         self._tool_calls_found: List[Dict] = []
         self._emitted = ""   # the plain text let through so far, to tell a quote from a call
 
@@ -188,6 +196,7 @@ class ToolCallParser:
         self._is_meta_verb = False
         self._in_tool_calling_header = False
         self._pending_tool_calling_header = None
+        self._bare_verb = ""
         self._tool_calls_found = []
         self._emitted = ""
 
@@ -227,6 +236,9 @@ class ToolCallParser:
                     (self._buffer.find(TOOL_RESPONSE_OPEN), TOOL_RESPONSE_OPEN, TOOL_RESPONSE_CLOSE, False, False),
                     (self._buffer.find(TOOL_CALLING_OPEN_PREFIX), TOOL_CALLING_OPEN_PREFIX, None, False, True),
                 ]
+                _bare = _BARE_VERB_OPEN_RE.search(self._buffer)
+                if _bare:
+                    _candidates.append((_bare.start(), _bare.group(0), _BARE_VERB_CLOSE, False, False))
                 # Pick the earliest match
                 best = None
                 for idx, otag, ctag, is_meta, is_tool_calling in _candidates:
@@ -243,6 +255,9 @@ class ToolCallParser:
                     # (which might be a partial tag like "<tool_" or "<|tool")
                     _longest_tag = max(len(META_TOOL_OPEN), len(TOOL_RESPONSE_OPEN), len(TOOL_CALLING_OPEN_PREFIX))
                     safe_len = len(self._buffer) - _longest_tag
+                    _partial = _BARE_VERB_PARTIAL_RE.search(self._buffer[-40:])
+                    if _partial:
+                        safe_len = min(safe_len, len(self._buffer) - (len(self._buffer[-40:]) - _partial.start()))
                     if safe_len > 0:
                         events.append(self._text(self._buffer[:safe_len]))
                         self._buffer = self._buffer[safe_len:]
@@ -261,6 +276,7 @@ class ToolCallParser:
                     if is_tool_calling:
                         self._in_tool_calling_header = True
                         continue
+                    self._bare_verb = open_tag[1:-1] if close_tag == _BARE_VERB_CLOSE else ""
                     self._in_tool_call = True
                     self._active_close_tag = close_tag
 
@@ -284,6 +300,13 @@ class ToolCallParser:
                             tool_content, self._pending_tool_calling_header
                         )
                         self._pending_tool_calling_header = None
+                    elif self._bare_verb:
+                        parsed = parse_meta_verb(f"{self._bare_verb}({tool_content})")
+                        event = ParseEvent(type=ParseEventType.TOOL_CALL_DETECTED, tool_name=parsed["tool"],
+                                           tool_params=parsed["params"]) if parsed else ParseEvent(
+                            type=ParseEventType.TOOL_ERROR, error=f"Failed to parse call: {tool_content[:80]}",
+                            text=f"<{self._bare_verb}({tool_content}{_BARE_VERB_CLOSE}")
+                        self._bare_verb = ""
                     elif getattr(self, '_is_meta_verb', False):
                         # Meta-verb format: verb(param=value, ...)
                         parsed = parse_meta_verb(tool_content)
@@ -355,7 +378,8 @@ class ToolCallParser:
                 events.append(ParseEvent(type=ParseEventType.TEXT, text=TOOL_CALLING_OPEN_PREFIX + self._buffer))
             elif self._in_tool_call:
                 # Unclosed tool call — emit as text (malformed)
-                open_tag = TOOL_CALLING_OPEN_PREFIX if self._pending_tool_calling_header is not None else TOOL_CALL_OPEN
+                open_tag = (TOOL_CALLING_OPEN_PREFIX if self._pending_tool_calling_header is not None
+                            else f"<{self._bare_verb}(" if self._bare_verb else TOOL_CALL_OPEN)
                 logger.warning("Unclosed tool-call tag — emitting as text")
                 events.append(ParseEvent(type=ParseEventType.TEXT, text=open_tag + self._buffer))
             else:
@@ -364,6 +388,7 @@ class ToolCallParser:
             self._in_tool_call = False
             self._in_tool_calling_header = False
             self._pending_tool_calling_header = None
+            self._bare_verb = ""
         return events
 
     def _parse_tool_call(self, json_str: str) -> ParseEvent:

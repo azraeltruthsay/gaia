@@ -473,3 +473,25 @@ def test_short_ai_site_names_need_the_address():
     known = '{"url": "https://you.com/search?q=x"}'
     assert sm.ai_pages_as_research("Research shows you were right.", known) == []
     assert sm.ai_pages_as_research("Research on you.com shows it.", known) == ["you.com"]
+
+
+def test_a_wake_dropped_for_a_shift_in_flight_waits_for_it_not_gear_2(monkeypatch):
+    """2026-12-26: POST /consciousness/awake was under way (the FSM still read
+    parked); a message arrived, /gpu/wake was dropped for the shift in flight,
+    and gaia-core read 'still parked' as 'the resting gear didn't fit' and put
+    her in gear 2 over the shift."""
+    import httpx
+    from unittest.mock import MagicMock
+    from gaia_core import main as m
+    from gaia_core.cognition import transmission
+    post = MagicMock(return_value=MagicMock(json=lambda: {"ok": True, "state": "awake",
+                                                          "message": "explicit shift to awake in flight"}))
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.delenv("GAIA_IS_CANDIDATE", raising=False)
+    monkeypatch.setattr(transmission, "held", lambda: None)
+    monkeypatch.setattr(m.time if hasattr(m, "time") else __import__("time"), "sleep", lambda s: None)
+    states = iter(["parked", "parked", "parked", "awake"])
+    from types import SimpleNamespace
+    lc = SimpleNamespace(get_state_sync=lambda timeout: SimpleNamespace(state=next(states)))
+    assert m._wake_for_turn(lc, "http://o", "discord") is True
+    assert [c.args[0] for c in post.call_args_list] == ["http://o/gpu/wake"]

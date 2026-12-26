@@ -190,6 +190,35 @@ def told_here(session_id: str, question: str, history=None, live: Optional[set] 
         return False
 
 
+# j80s: a story they started making up in this conversation. What's told in
+# it is the story's, not the world's: the record keeps it.
+_STORY_RE = re.compile(
+    r"\blet'?s\s+(?:make\s+up|write|tell|invent|imagine|build|play\s+out)\s+(?:a|an|another|our|the)\s+"
+    r"(?:\w+\s+){0,2}(?:story|tale|fable|adventure|myth|legend|world|scene)\b"
+    r"|\b(?:make|making)\s+up\s+(?:a|an)\s+(?:\w+\s+){0,2}(?:story|tale)\b"
+    r"|\blet'?s\s+(?:pretend|imagine|role-?play)\b|\bonce\s+upon\s+a\s+time\b"
+    r"|\b(?:in|for)\s+(?:our|this|the)\s+(?:made-up\s+)?story\b", re.I)
+_STORY_END_RE = re.compile(
+    r"\b(?:out\s+of\s+character|ooc|(?:end|stop|done\s+with)\s+(?:the|our|this)\s+story|"
+    r"back\s+to\s+(?:reality|real\s+life)|for\s+real\s+now|enough\s+of\s+the\s+story)\b", re.I)
+
+
+def in_a_story(text: str, history=None, window: int = 12) -> bool:
+    """Whether this message is part of a story they started making up here:
+    it, or one of their last `window` messages, starts one, and none since
+    has ended it ("out of character", "back to reality")."""
+    said = [str(h.get("content") or "") for h in history or []
+            if isinstance(h, dict) and h.get("role") == "user"][-window:]
+    if not said or said[-1].strip() != (text or "").strip():
+        said.append(text or "")
+    for msg in reversed(said):
+        if _STORY_END_RE.search(msg):
+            return False
+        if _STORY_RE.search(msg):
+            return True
+    return False
+
+
 def told_exchanges(session_id: str, question: str, history=None, top_k: int = 3,
                    scan: int = 60) -> List[Dict[str, Any]]:
     """The exchanges that share the question's words by told_here's measure

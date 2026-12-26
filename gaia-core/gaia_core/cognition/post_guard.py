@@ -78,6 +78,25 @@ def refuse_on_ambient(tool: str, params: dict, addressed: bool, user_input: str 
     return ""
 
 
+# A story's facts don't go where the world's are kept (j80s).
+_FACT_STORES = {"knowledge": {"add", "kg_add"}, "palace": {"store", "pin"}}
+
+
+def refuse_story_fact(tool: str, params: dict, user_input: str, history=None) -> str:
+    """A fact store on a turn of a story they're making up. "Let's make up a
+    story. A keeper named Odile finds a brass key. Remember that." was kept
+    "as a true fact about this world" (knowledge add) and filed under
+    technical/infrastructure (palace store); a later question was answered
+    from it. The conversation record keeps the story, and finds it."""
+    action = str((params or {}).get("action", "")).lower()
+    if action not in _FACT_STORES.get(tool, ()):
+        return ""
+    from gaia_core.cognition.this_conversation import in_a_story
+    if not in_a_story(user_input, history):
+        return ""
+    return "a made-up story isn't a fact about the world; the conversation keeps it"
+
+
 def unasked_lookup_turn(agent, session_id: str, user_input: str) -> bool:
     """Her tool selector judged this turn needs no tool, and the message
     doesn't ask for a lookup (sj4e)."""

@@ -134,12 +134,19 @@ _LOOKUP_REPORT = re.compile(
 _LOOKUP_ANNOUNCE = re.compile(
     r"(?:(?<=^)|(?<=[.!?]\s))\s*(?:let me |i'll |i will |i'm |i am )?"
     r"(?:check|checking|search|searching|look|looking)(?: (?:up|through|in|into))? "
-    r"(?:my |the |our )?(?:memory|memories|palace|records?|notes|past conversations|conversation history)"
+    r"(?:my |the |our )?(?:memory|memories|palace|records?|notes|past conversations|conversation history|"
+    r"knowledge base|(?:current )?story(?: state| so far)?)"
     r"(?: (?:for|on) (?:that|this|it))?(?: (?:first|now|quickly))?\s*(?:[.!]+|\u2026)\s*",
     re.I)
 _STORE_NAME = re.compile(
     r"\s+(?:in|from) (?:Palace\b|(?:my|the) (?:mem ?palace|memory palace)\b|"
     r"(?:my )?MemPalace\b|my palace\b)(?=[.,;!?)]|\s*$)")
+
+
+def only_narration(text: str) -> bool:
+    """Nothing left but announcements of a lookup ("Searching the current
+    story state."): a reply that says nothing (j80s)."""
+    return not _LOOKUP_ANNOUNCE.sub("", _LOOKUP_REPORT.sub("", text or "")).strip()
 
 
 def strip_lookup_narration(text: str) -> Tuple[str, int]:

@@ -37,8 +37,16 @@ def _flag(tmp_path, monkeypatch):
 
 def test_a_followup_on_the_story_also_gets_the_record():
     k = retrieval.kinds(FOLLOWUP, HISTORY, None, SID)
-    assert k.followup          # its follow-up grounding stays
-    assert k.told_here         # and the record joins it
+    assert k.told_here         # the record joins it
+    # j80s: in a story, the web follow-up is dropped; the record answers alone
+    assert not k.followup
+
+
+def test_a_followup_on_something_told_outside_a_story_keeps_its_grounding_too():
+    told = [{"role": "user", "content": "My neighbour Odile found a brass key on the beach this morning."},
+            {"role": "assistant", "content": "What a find."}]
+    k = retrieval.kinds("What did Odile find on the beach, and what could it open?", told, None, SID)
+    assert k.followup and k.told_here
 
 
 def test_a_told_here_question_the_search_misses_still_finds_the_turn_it_shares_words_with():

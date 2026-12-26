@@ -3909,6 +3909,15 @@ class AgentCore:
             # 496d: "remember that ..." said between two people isn't hers to
             # keep: no knowledge(add) on a turn not addressed to her.
             fact = None
+        if fact:
+            from gaia_core.cognition.this_conversation import in_a_story
+            if in_a_story(user_input, self._history_for(session_id)):
+                # j80s: "Remember that." in a story they're making up: the
+                # conversation keeps it; it isn't a fact about the world.
+                self.logger.info("Told facts: a line of a made-up story; the conversation keeps it (j80s)")
+                fact = None
+                if not is_question(user_input):
+                    return None
         if fact and not who.get("operator"):
             from gaia_core.cognition.told_facts import needs_operator
             _why = needs_operator(fact)
@@ -4007,6 +4016,14 @@ class AgentCore:
         except Exception:
             logger.debug("Could not keep the turn's sources (non-fatal)", exc_info=True)
 
+    def _history_for(self, session_id: str) -> list:
+        """This session's turns on screen ([] without a session manager)."""
+        try:
+            sm = getattr(self, "session_manager", None)
+            return list(sm.get_history(session_id) or []) if (sm and session_id) else []
+        except Exception:
+            return []
+
     def _asks_about_this_conversation(self, user_input: str, session_id: str) -> bool:
         """sj4e: a question about something said in this conversation is the
         record's to answer. In a story they made up, "Remember that." had saved
@@ -4017,8 +4034,7 @@ class AgentCore:
             from gaia_core.cognition import this_conversation as tc
             if not (tc.enabled() and session_id):
                 return False
-            sm = getattr(self, "session_manager", None)
-            history = list(sm.get_history(session_id) or []) if sm else []
+            history = self._history_for(session_id)
             if tc.refers_back(user_input, session_id, history) or tc.told_plain(user_input, session_id, history):
                 self.logger.info("Told facts: asks about this conversation; the record answers (sj4e)")
                 return True
@@ -6295,6 +6311,10 @@ Start your response with the first line of the file."""
             _why = _why or refuse_on_ambient(primary_tool.tool_name, primary_tool.params or {},
                                              (metadata or {}).get("addressed_to_gaia", True),
                                              user_input or "")
+            if not _why:
+                from gaia_core.cognition.post_guard import refuse_story_fact
+                _why = refuse_story_fact(primary_tool.tool_name, primary_tool.params or {}, user_input or "",
+                                         self._history_for(session_id))
             if _why:
                 logger.info("Tool routing: dropped %s(%s): %s", primary_tool.tool_name,
                             (primary_tool.params or {}).get("action", ""), _why)

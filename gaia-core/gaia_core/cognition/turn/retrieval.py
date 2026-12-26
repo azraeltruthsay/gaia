@@ -261,6 +261,10 @@ def _this_conversation(k: Kinds, user_input: str, history, lookup_recalled, sess
             if not (k.conv_recall or k.recent_recall) and tc.told_plain(user_input, session_id, history):
                 k.told_here = True
                 k.topic = tc.topic(user_input)
+                if k.followup and tc.in_a_story(user_input, history):
+                    # j80s: a story's follow-up has nothing on the web; its
+                    # web results ("Odile" pages) were kept as lookups.
+                    k.followup = False
                 logger.info("KnowledgeRouter: asks about something told here; the record joins grounding for %r",
                             k.topic)
             return
@@ -416,6 +420,11 @@ def web_vetoes(user_input: str, history, session_id: str, knowledge_base_name, i
                     asks_to_look_up(u) or asks_to_research(u) or is_current_question(u)):
                 veto = True
                 logger.info("KnowledgeRouter: no web — a project channel, nobody asked for a lookup (l474)")
+            elif not (asks_to_look_up(u) or asks_to_research(u)):
+                from gaia_core.cognition.this_conversation import in_a_story
+                if in_a_story(u, history):
+                    veto = True
+                    logger.info("KnowledgeRouter: no web — a story they're making up (j80s)")
         except Exception:
             logger.debug("project-channel web check failed", exc_info=True)
     return veto
