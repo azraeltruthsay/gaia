@@ -206,6 +206,13 @@ class SessionManager:
                 content = compact(content)
             except Exception:
                 logger.debug("approval card compaction failed", exc_info=True)
+            try:   # un85: a stopped (!abort) turn is kept as stopped, not as a failure
+                from gaia_core.models.turn_context import aborted
+                if aborted(session_id):
+                    from gaia_core.cognition.stop_turn import stopped_record
+                    content = stopped_record(content)
+            except Exception:
+                logger.debug("stopped-turn record failed", exc_info=True)
             if not content.strip():
                 logger.warning(f"Skipping empty assistant message for session '{session_id}' (was only think tags)")
                 return

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Tuple
 
 logger = logging.getLogger("GAIA.StopTurn")
@@ -61,3 +62,20 @@ def stop(session_id: str, turn_in_flight: bool) -> dict:
                 session_id, turn_in_flight, stopped)
     return {"ok": True, "turn_in_flight": turn_in_flight, "stopped": stopped or turn_in_flight,
             "engines": engines}
+
+
+# un85: after a stop her model calls return nothing, and the fallbacks for an
+# empty reply filled the record with "I'm having trouble responding right
+# now", which recall and the second mind read as a failure.
+STOPPED_MARK = "*(stopped)*"
+STOPPED_EMPTY = "*(stopped before I answered)*"
+_FALLBACK_RE = re.compile(
+    r"I'm having trouble (?:responding right now\. Please try again\."
+    r"|putting that into words right now — mind asking me again in a moment\?)")
+
+
+def stopped_record(text: str) -> str:
+    """What a stopped turn keeps: what she had said before the stop, marked
+    as stopped, without the fallback lines that filled the gap."""
+    kept = _FALLBACK_RE.sub("", text or "").replace(STOPPED_MARK, "").strip()
+    return f"{kept}\n{STOPPED_MARK}" if kept else STOPPED_EMPTY

@@ -1528,6 +1528,8 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                 yield json.dumps({"type": "flush"}) + "\n"
         finally:
             _TURNS_IN_FLIGHT[_turn_sid] = max(0, _TURNS_IN_FLIGHT.get(_turn_sid, 1) - 1)
+            if not _TURNS_IN_FLIGHT[_turn_sid]:
+                _clear_abort(_turn_sid)   # un85: the stop ends with its turn
 
     async def _run_loop_body():
         logger.info("Main: _run_loop generator started")
