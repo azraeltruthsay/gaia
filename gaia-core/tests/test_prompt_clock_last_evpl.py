@@ -69,3 +69,24 @@ def test_deliberation_puts_them_after_its_instructions_and_tools():
     system = seen["system"]
     assert system.index("DELIBERATION") < system.index("CURRENT USER GOAL") < system.index("World State")
     assert system.rstrip().endswith("Clock: 15:28")
+
+
+def test_her_affect_lines_go_last_too():
+    """Live 2026-12-26: 'Inner weather: ..., drawn toward thanks would any of
+    them attract bees.' under Traits, ~50 tokens in, changed every turn."""
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("Traits: curiosity: 0.7\nInner weather: drawn toward the bees.\n\nRULES: be honest\n\n"
+            "CURRENT USER GOAL: bees")
+    assert volatile_last(text) == ("Traits: curiosity: 0.7\n\nRULES: be honest\n\n"
+                                   "Inner weather: drawn toward the bees.\n\nCURRENT USER GOAL: bees")
+    stats = "Current Affect (feels): curious=0.55\nCurrent Affect (drives): novelty=0.71\n\nRULES: x"
+    assert volatile_last(stats) == ("RULES: x\n\nCurrent Affect (feels): curious=0.55\n"
+                                    "Current Affect (drives): novelty=0.71")
+
+
+def test_volatile_last_is_idempotent():
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("Traits: x\nInner weather: drawn toward bees.\n\nCURRENT USER GOAL: g\n\nRULES: r\n\n"
+            "World State (compact):\nClock: 1")
+    once = volatile_last(text)
+    assert volatile_last(once) == once

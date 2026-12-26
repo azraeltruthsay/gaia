@@ -398,14 +398,32 @@ GOAL_HEADER = "CURRENT USER GOAL:"
 _VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
 
 
+# Lines inside another section that change every turn: her affect overlay
+# ("Inner weather: ... drawn toward <the last question>", or the stat lines),
+# ~50 tokens in, under Traits.
+_VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect")
+
+
 def volatile_last(system_text: str) -> str:
-    """The system prompt with its per-turn sections (goal, World State,
-    clock) moved to its end, in the order they appeared."""
+    """The system prompt with its per-turn parts (her affect lines, the goal,
+    the World State, the clock) moved to its end, in the order they appeared."""
     if not system_text:
         return system_text
-    parts = system_text.split("\n\n")
-    keep = [p for p in parts if not p.lstrip().startswith(_VOLATILE_HEADS)]
-    moved = [p for p in parts if p.lstrip().startswith(_VOLATILE_HEADS)]
+    keep, moved, lines_moved = [], [], []
+    for p in system_text.split("\n\n"):
+        if p.lstrip().startswith(_VOLATILE_HEADS):
+            moved.append(p)
+            continue
+        lines = p.split("\n")
+        rest = [ln for ln in lines if not ln.lstrip().startswith(_VOLATILE_LINE_HEADS)]
+        if len(rest) < len(lines):
+            lines_moved += [ln for ln in lines if ln.lstrip().startswith(_VOLATILE_LINE_HEADS)]
+            p = "\n".join(rest)
+            if not p.strip():
+                continue
+        keep.append(p)
+    if lines_moved:
+        moved.insert(0, "\n".join(lines_moved))
     return "\n\n".join(keep + moved) if moved else system_text
 BODY_SENSE_PREFIXES = ("Body:", "Minds:", "Machine:", "Lifecycle:", "Changes", "Wellness:")
 
@@ -2709,6 +2727,7 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
         _system_tokens = count_tokens(_system_text)
         logger.info("System prompt after trim: %d tokens", _system_tokens)
 
+    _system_text = volatile_last(_system_text)   # evpl: per-turn parts last
     system_prompt = {"role": "system", "content": _system_text}
     logger.info("--- FINAL SYSTEM PROMPT: %d tokens ---", _system_tokens)
     # Log prompt assembly at INFO without content; include metrics at DEBUG.
