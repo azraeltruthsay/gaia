@@ -76,8 +76,12 @@ class ExternalVoice:
         source: str = "web",
         observer: Optional[StreamObserver] = None,
         active_stream_observer: Optional[StreamObserver] = None,
+        continuity: bool = True,
     ) -> None:
         self.model = model
+        # yj81: the main reply is what a gear shift carries; a closing reply
+        # after tools (its own short prompt) passes False so it can't replace it.
+        self.continuity = continuity
         self.model_pool = model_pool
         self.config = config
         self.thought = thought
@@ -185,7 +189,7 @@ class ExternalVoice:
                 # its prompt across a gear shift. Only deliberation marked it, so
                 # the carry held the last deliberation's (a <|think|> prompt no
                 # ordinary turn shares past its first line): 0 reused after a shift.
-                "continuity": True,
+                "continuity": self.continuity,
             }
             # Enforce conservative generation constraints when requested.
             try:

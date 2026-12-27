@@ -411,7 +411,10 @@ _VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
 # prompt, not at that spot.
 _VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect", "Current time:",
                         "Body:", "Minds:", "Lifecycle:", "Changes (last hour)", "Wellness:",
-                        "[CANARY:")
+                        "[CANARY:",
+                        # the tiny-context path's local clock, ~1100 tokens into
+                        # Core's reply prompt: the carry stopped there (2026-12-27)
+                        "Clock:")
 
 
 def volatile_last(system_text: str) -> str:

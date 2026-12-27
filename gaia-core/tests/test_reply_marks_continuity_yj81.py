@@ -29,3 +29,18 @@ def test_the_reply_stream_is_marked_as_the_conversations_turn():
     out = "".join(t for t in voice.stream_response() if isinstance(t, str))
     assert model.kwargs and model.kwargs.get("continuity") is True
     assert "Okonkwo" in out
+
+
+def test_a_closing_reply_after_tools_is_not_marked():
+    model = FakeModel()
+    voice = ExternalVoice(model=model, model_pool=None, config=_config(),
+                          messages=[{"role": "user", "content": "Tool results: ..."}],
+                          session_id="probe-yj81-0000abcd", continuity=False)
+    "".join(t for t in voice.stream_response() if isinstance(t, str))
+    assert model.kwargs.get("continuity") is False
+
+
+def test_execution_feedback_builds_its_voice_unmarked():
+    import inspect
+    from gaia_core.cognition.turn import after
+    assert "continuity=False" in inspect.getsource(after.execution_feedback)
