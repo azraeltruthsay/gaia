@@ -74,7 +74,8 @@ def execution_feedback(agent, packet, session_id: str, results, *, selected_mode
     process_execution_results(results, agent.session_manager, session_id, packet)
     messages = build(packet, task_instruction_key="execution_feedback", kv_prefix_active=kv_prefix_active)
     voice = ExternalVoice(model=selected_model, model_pool=agent.model_pool, config=agent.config, messages=messages,
-                          source="agent_core", observer=observer, context={"packet": packet}, session_id=session_id)
+                          source="agent_core", observer=observer, context={"packet": packet}, session_id=session_id,
+                          continuity=False)   # yj81: the turn's main reply is the one carried
     closing = "".join(str(t) for t in voice.stream_response() if isinstance(t, str))
     agent.session_manager.add_message(session_id, "assistant", closing)
     yield {"type": "token", "value": closing}
