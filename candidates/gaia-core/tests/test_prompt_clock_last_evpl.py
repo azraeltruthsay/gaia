@@ -100,3 +100,15 @@ def test_the_compact_paths_clock_line_goes_last_3sqy():
     assert out.startswith("[System identity and rules loaded from KV cache prefix]\nRole: Default\n\n— Arch")
     assert out.endswith("Current time: 2026-12-27 00:51 UTC")
     assert volatile_last(out) == out
+
+
+def test_her_body_lines_go_last_but_the_machine_stays_yj81():
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("[System identity and rules loaded from KV cache prefix]\nRole: Default\n\n"
+            "Body: running easy\nLifecycle: active (phase: none)\n"
+            "Changes (last hour): my minds changed places at 10:46 PM PST.\n"
+            "Machine: a GPU with 16 GB\n\n— Architecture (factual): steady")
+    out = volatile_last(text)
+    assert out.index("Machine: a GPU") < out.index("— Architecture") < out.index("Body: running easy")
+    assert out.endswith("Changes (last hour): my minds changed places at 10:46 PM PST.")
+    assert volatile_last(out) == out
