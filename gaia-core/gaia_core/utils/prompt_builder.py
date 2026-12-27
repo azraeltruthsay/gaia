@@ -395,7 +395,10 @@ GOAL_HEADER = "CURRENT USER GOAL:"
 # evpl: the sections that change every turn. gaia_cpp reuses a prompt's KV
 # up to the first token that differs (in 512-token steps on the GPU), so
 # these go after everything that stays the same.
-_VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
+# yj81: and Core's [Here & Now] block (temporal_context: time of day, "Awake
+# for", "State: ACTIVE for"), ~1300 tokens into her reply prompt with ~1000
+# fixed tokens after it; the state a gear shift carries stopped there.
+_VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:", "[Here & Now]")
 
 
 # Lines inside another section that change every turn: her affect overlay
