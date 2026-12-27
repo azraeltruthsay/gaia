@@ -122,3 +122,14 @@ def test_the_session_canary_goes_last_and_stays_in_the_system_prompt_yj81():
     assert out.endswith("[CANARY:f721de5f6a15]")
     assert out.index("Role: Default") < out.index("[CANARY:")
     assert volatile_last(out) == out
+
+
+def test_the_tiny_paths_clock_goes_last_and_its_rules_stay_yj81():
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("[System identity and rules loaded from KV cache prefix]\nRole: Default\n\n"
+            "You are GAIA, created by Azrael. Sovereign AI.\nClock: 8:09 AM PST, Sunday December 27, 2026\n"
+            "Rules: Answer topics directly.\n\n— Architecture (factual): steady")
+    out = volatile_last(text)
+    assert "Sovereign AI.\nRules: Answer topics directly." in out
+    assert out.endswith("Clock: 8:09 AM PST, Sunday December 27, 2026")
+    assert volatile_last(out) == out
