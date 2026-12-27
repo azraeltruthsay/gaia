@@ -671,6 +671,8 @@ class ConsciousnessMatrix:
                     self._note_handoff(state, handoff_context, result,
                                        await self._replay_context(tier, endpoint)
                                        if handoff_context else "")
+                if result.get("ok") and result.get("neural_handoff") != "replayed":
+                    result["warm_up"] = await self._warm_up(tier, endpoint)
                 return result
 
         except Exception as e:
@@ -1154,6 +1156,32 @@ class ConsciousnessMatrix:
         except Exception as e:
             logger.warning("Neural Handoff: replay failed for %s: %s", tier, e)
         out["result"] = "replay_failed"
+        return out
+
+    # yj81.1: one throwaway generation after a GPU load, before the gear is
+    # released, so her first turn there doesn't pay the first request's
+    # warm-up (~0.9 s on Prime, timed trace 2026-12-27). Long enough for the
+    # batched prefill kernels (llama.cpp switches above ~32 tokens); not
+    # marked continuity, so the state a shift carries is untouched.
+    _WARM_UP_PROMPT = "The quiet morning light came over the hills. " * 40
+
+    async def _warm_up(self, tier: str, endpoint: str) -> dict:
+        out = {"result": "warm_up_failed"}
+        try:
+            t0 = time.monotonic()
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    f"{endpoint}/v1/completions",
+                    json={"prompt": self._WARM_UP_PROMPT, "max_tokens": 1, "temperature": 0.0},
+                )
+            out["elapsed_s"] = round(time.monotonic() - t0, 2)
+            if resp.status_code == 200:
+                out["result"] = "warmed"
+                logger.info("Warm-up after GPU load for %s: %.2fs", tier, out["elapsed_s"])
+            else:
+                logger.warning("Warm-up after GPU load for %s: HTTP %d", tier, resp.status_code)
+        except Exception as e:
+            logger.warning("Warm-up after GPU load for %s failed (non-fatal): %s", tier, e)
         return out
 
     async def _notify_core_refresh_pool(self):
