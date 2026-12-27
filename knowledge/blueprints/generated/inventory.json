@@ -1501,6 +1501,8 @@
    "GAIA_TOOL_GAPS_DIR",
    "GAIA_TOOL_IMAGE_MAX_BYTES",
    "GAIA_TOOL_IMAGE_ROOTS",
+   "GAIA_TRACE_EXCLUDE",
+   "GAIA_TRACE_FILE",
    "GAIA_TRAINING_RUNS_DIR",
    "GAIA_TRAIN_RUN_ID",
    "GAIA_USER_TZ",
@@ -1709,6 +1711,7 @@
    "VRAM_TENANTS",
    "VRAM_TENANT_CONTAINER",
    "VRAM_TENANT_GUARD_TTL",
+   "WAKE_IN_FLIGHT_WAIT_S",
    "WARM_POOL_DIR",
    "WEB_ATTACHMENT_DIR",
    "WEB_SEARCH_FALLBACK_BACKENDS",
@@ -2027,7 +2030,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:1481"
+     "gaia-core/gaia_core/utils/prompt_builder.py:1519"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2061,7 +2064,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:2944"
+     "gaia-core/gaia_core/utils/prompt_builder.py:3000"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2160,7 +2163,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1327"
+     "gaia-core/gaia_core/main.py:1350"
     ],
     "resources": {
      "hardware": "idle",
@@ -2170,6 +2173,37 @@
      "gaia-core"
     ],
     "touches": [],
+    "type": "toggle"
+   },
+   "CHAT_TOPIC_WINDOW": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "A plain question (no 'again', no 'remember') takes this chat's record only while its topic is still live here: a word drops once the chat has moved on (CFR_RECENCY_HALFLIFE_TURNS exchanges) or enough hours passed (CFR_STALE_AFTER_HOURS, CFR_STALE_HALFLIFE_HOURS), under CHAT_TOPIC_FLOOR (w3ee). Pointing-back questions are unaffected. Measure: scripts/recall_replay.py drift cases.",
+    "drift": [],
+    "interacts_with": [
+     "THIS_CONVERSATION_RECALL",
+     "CFR_CONVERSATION_ENABLED"
+    ],
+    "kind": "experiment",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "offline replay 2026-12-24: drift 4/4 on vs 2/4 off; recall 8/8 both",
+    "reads": [
+     "gaia-core/gaia_core/cognition/this_conversation.py:116"
+    ],
+    "resources": {
+     "hardware": "reads the session's record per plain question",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "memory"
+    ],
     "type": "toggle"
    },
    "CLAIM_SCOPE_CONVERSATION": {
@@ -2254,7 +2288,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1669"
+     "gaia-core/gaia_core/main.py:1694"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -2366,7 +2400,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/deliberation.py:911"
+     "gaia-core/gaia_core/cognition/deliberation.py:918"
     ],
     "resources": {
      "hardware": "GPU time",
@@ -2396,7 +2430,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/deliberation.py:910"
+     "gaia-core/gaia_core/cognition/deliberation.py:917"
     ],
     "resources": {
      "hardware": "~20-40 s on GPU vs ~3 s",
@@ -2766,7 +2800,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:413",
+     "gaia-core/gaia_core/main.py:436",
      "gaia-core/gaia_core/models/_model_pool_impl.py:334",
      "gaia-core/gaia_core/models/_model_pool_impl.py:414"
     ],
@@ -3786,7 +3820,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3187"
+     "gaia-core/gaia_core/cognition/agent_core.py:3190"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -3816,7 +3850,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3190"
+     "gaia-core/gaia_core/cognition/agent_core.py:3193"
     ],
     "resources": {
      "hardware": "fewer prompt tokens",
@@ -3900,7 +3934,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3556"
+     "gaia-core/gaia_core/cognition/agent_core.py:3559"
     ],
     "resources": {
      "hardware": "GPU",
@@ -4020,7 +4054,7 @@
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:386",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:456",
      "gaia-core/gaia_core/main.py:219",
-     "gaia-core/gaia_core/main.py:1461",
+     "gaia-core/gaia_core/main.py:1484",
      "gaia-core/gaia_core/models/vllm_remote_model.py:901",
      "gaia-web/gaia_web/main.py:293"
     ],
@@ -4127,7 +4161,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:4874",
+     "gaia-core/gaia_core/cognition/agent_core.py:4918",
      "gaia-mcp/gaia_mcp/main.py:49",
      "gaia-mcp/gaia_mcp/server.py:43"
     ],
@@ -4313,7 +4347,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:3790"
+     "gaia-core/gaia_core/cognition/agent_core.py:3793"
     ],
     "resources": {
      "hardware": "Prime GPU or CPU",
@@ -4862,7 +4896,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:2997"
+     "gaia-core/gaia_core/main.py:3029"
     ],
     "resources": {
      "hardware": "CPU",
@@ -5671,7 +5705,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3048"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3080"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5972,8 +6006,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2214",
-     "gaia-core/gaia_core/main.py:2547"
+     "gaia-core/gaia_core/main.py:2246",
+     "gaia-core/gaia_core/main.py:2579"
     ],
     "resources": {
      "hardware": "disk",
@@ -6010,7 +6044,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:7069"
+     "gaia-core/gaia_core/cognition/agent_core.py:7120"
     ],
     "resources": {
      "hardware": "GPU",
@@ -6992,6 +7026,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/main.py"
+     ]
+    },
+    "CHAT_TOPIC_WINDOW": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/this_conversation.py"
      ]
     },
     "CLAIM_SCOPE_CONVERSATION": {
@@ -9201,6 +9245,16 @@
      "compose": null,
      "where": [
       "gaia-core/gaia_core/cognition/voice_gate.py"
+     ]
+    },
+    "WAKE_IN_FLIGHT_WAIT_S": {
+     "candidate": null,
+     "code": [
+      "'90'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/main.py"
      ]
     }
    },
