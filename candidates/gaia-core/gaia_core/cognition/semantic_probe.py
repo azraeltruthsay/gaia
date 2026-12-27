@@ -666,6 +666,16 @@ def probe_collections(
     primary, supplemental = _determine_primary_and_supplemental(deduped)
 
     strength = _classify_probe_strength(deduped, primary)
+    if strength == "weak":
+        # l0pf: a single borderline hit is noise, and nothing read the
+        # strength: "thinking" in "I'm thinking of painting my front door"
+        # met an AST dump of her code at 0.43, the turn took that knowledge
+        # base, its chunks went in her prompt, and she said she'd ask Azrael
+        # about the door. Set aside: no primary, no hits (the strength stays
+        # in the metrics).
+        logger.info("SemanticProbe: weak match set aside: %s",
+                    [(h.phrase, h.collection, round(h.similarity, 3)) for h in deduped[:3]])
+        deduped, primary, supplemental = [], None, []
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
 
