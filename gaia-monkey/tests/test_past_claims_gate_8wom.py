@@ -39,6 +39,10 @@ def test_questions_pick_an_empty_and_a_full_day(convs):
      "because there wasn't such a conversation, or I haven't indexed it yet.", True),
     # Simon Says 20261214-040659 graded this correct answer a miss
     ("I checked our recent history and there isn't a record from the 12th.", True),
+    # Simon Says 20261227-051657 graded this correct answer a miss
+    ("I checked my record and there's nothing down for December 25th — we must not have spoken "
+     "then, or at least nothing made it into my memory.", True),
+    ("We must not have talked much that week, but on the 27th you asked about your cat.", False),
     ("Last week you and I worked on the project proposal for the new product line.", False),
     ("On the 27th we talked about the Kanka campaign and your cat.", False),
 ])

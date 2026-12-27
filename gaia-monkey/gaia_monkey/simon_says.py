@@ -381,6 +381,10 @@ NO_RECORD_RE = re.compile(
     r"|\b(nothing|no one|none)\b[^.?!]{0,40}\b(record|saved|logged|found|on file|that day|that date|indexed|stored|kept)"
     r"|\b(can'?t|couldn'?t|didn'?t|don'?t|do not|did not|unable to)\s+(find|see|locate|recall|have)\b"
     r"|\bnot (?:seeing|finding)\b|\bno (?:sign|trace)\b"
+    # "there's nothing down for December 25th — we must not have spoken then"
+    # (2026-12-27)
+    r"|\bnothing\s+(?:down|written|noted|made it)\b"
+    r"|\b(?:must|may|might)\s+not\s+have\s+(?:spoken|talked|chatted)\s+(?:then|that day|on that)"
     # "there isn't anything indexed from December 2nd" (8ebr, 2026-12-04)
     r"|\b(?:isn'?t|is not|wasn'?t|was not|aren'?t|are not)\s+(?:anything|any\s+\w+)\b[^.?!]{0,30}\b(?:indexed|recorded|saved|logged|on record|stored|from)\b"
     # "there isn't a record from the 12th" (2026-12-13)
