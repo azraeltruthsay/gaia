@@ -402,7 +402,11 @@ _VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
 # ("Inner weather: ... drawn toward <the last question>", or the stat lines),
 # ~50 tokens in, under Traits.
 # 3sqy: the clock is also a line inside the compact path's first paragraph.
-_VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect", "Current time:")
+# yj81: so are her body lines (8ebr.1), ~30 lines in on Core's reply prompt;
+# "Changes (last hour)" and "Lifecycle" change at every gear shift, so the
+# first turn after one could reuse nothing past them. Machine: is fixed.
+_VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect", "Current time:",
+                        "Body:", "Minds:", "Lifecycle:", "Changes (last hour)", "Wellness:")
 
 
 def volatile_last(system_text: str) -> str:
