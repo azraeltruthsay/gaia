@@ -1888,6 +1888,19 @@ If the message is a simple greeting or has no extractable entities, output [].
 User message: {message}"""
 
 
+def _entity_target() -> tuple:
+    """(endpoint, is_prime): the mind on the GPU. yj81.1: in gear 2 Core's
+    engine is its CPU copy, and this took 1.8 s there on a turn's path
+    (0.2 s on the GPU); Prime holds the GPU then. Both on the CPU: Core."""
+    try:
+        from gaia_core.cognition.agent_core import _gpu_role
+        if _gpu_role() == "prime":
+            return os.environ.get("PRIME_ENDPOINT", "http://gaia-prime:7777").rstrip("/"), True
+    except Exception:
+        logger.debug("Entity extraction: GPU check failed; using Core", exc_info=True)
+    return _NANO_ENDPOINT, False
+
+
 def extract_entities_neural(text: str, max_entities: int = 5) -> list:
     """Use Nano to extract named entities from user input.
 
@@ -1899,15 +1912,23 @@ def extract_entities_neural(text: str, max_entities: int = 5) -> list:
 
     try:
         prompt = _ENTITY_EXTRACTION_PROMPT.format(message=text[:500], max_entities=max_entities)
-        payload = json.dumps({
+        endpoint, is_prime = _entity_target()
+        body = {
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": 128,
             "temperature": 0.0,
-        }).encode()
+        }
+        headers = {"Content-Type": "application/json"}
+        if is_prime:
+            body["chat_template_kwargs"] = {"enable_thinking": False}   # Qwen3 thinks unless told not to
+        payload = json.dumps(body).encode()
+        if is_prime:
+            from gaia_common.utils.service_auth import auth_headers
+            headers.update(auth_headers("POST", "/v1/chat/completions", payload))
         req = Request(
-            f"{_NANO_ENDPOINT}/v1/chat/completions",
+            f"{endpoint}/v1/chat/completions",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         with urlopen(req, timeout=3) as resp:
             result = json.loads(resp.read().decode())
