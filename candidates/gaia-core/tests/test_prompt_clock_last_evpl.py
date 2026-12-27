@@ -133,3 +133,15 @@ def test_the_tiny_paths_clock_goes_last_and_its_rules_stay_yj81():
     assert "Sovereign AI.\nRules: Answer topics directly." in out
     assert out.endswith("Clock: 8:09 AM PST, Sunday December 27, 2026")
     assert volatile_last(out) == out
+
+
+def test_the_here_and_now_block_goes_last_whole_yj81():
+    from gaia_core.utils.prompt_builder import volatile_last
+    here = ("[Here & Now]\nYou run on this workstation.\nSunday 2026-12-27, 8:50 AM PST (morning)\n"
+            "Awake for 10m. Last sleep: <1m.\nState: ACTIVE for 10m.")
+    text = "GAIA PERSONA ANCHOR: be yourself.\n\n" + here + "\n\nEpistemic rules: say what you know.\n\nRole: Default"
+    out = volatile_last(text)
+    assert out.endswith(here)
+    assert out.index("Epistemic rules") < out.index("[Here & Now]")
+    assert out.index("Role: Default") < out.index("[Here & Now]")
+    assert volatile_last(out) == out
