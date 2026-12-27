@@ -181,6 +181,11 @@ class ExternalVoice:
                 "temperature": self.config.temperature,
                 "top_p": self.config.top_p,
                 "stream": True,
+                # yj81: this is the conversation's own reply; the engine carries
+                # its prompt across a gear shift. Only deliberation marked it, so
+                # the carry held the last deliberation's (a <|think|> prompt no
+                # ordinary turn shares past its first line): 0 reused after a shift.
+                "continuity": True,
             }
             # Enforce conservative generation constraints when requested.
             try:
