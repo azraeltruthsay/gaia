@@ -266,6 +266,45 @@ def weak_reference(text: str) -> bool:
     return bool(_WEAK_RE.search(text or ""))
 
 
+# 8pgd: "Why did you pick that name?" points at something on screen: the noun
+# after a demonstrative. Words that follow one without naming a thing don't.
+_POINTED_RE = re.compile(r"\b(?:that|this|those|these)\s+([a-z]{3,})\b", re.I)
+_NOT_POINTED = {"time", "way", "one", "ones", "day", "week", "month", "year", "morning", "evening", "night",
+                "is", "was", "are", "were", "has", "had", "does", "did", "will", "would", "could", "should",
+                "much", "many", "kind", "sort", "thing", "things", "stuff", "point", "case", "part", "you", "she"}
+
+
+def pointed_nouns(text: str) -> List[str]:
+    """The nouns after "that / this / those / these" in `text`."""
+    return [m.group(1).lower() for m in _POINTED_RE.finditer(text or "")
+            if m.group(1).lower() not in _NOT_POINTED]
+
+
+def points_at_recent(text: str, history=None, window: int = 6) -> bool:
+    """A pointed-at noun is in the last `window` messages, theirs or hers."""
+    nouns = _stems(pointed_nouns(text))
+    if not nouns:
+        return False
+    recent = " ".join(str(m.get("content") or "") for m in (history or [])[-window:] if isinstance(m, dict))
+    return bool(nouns & _stems(re.findall(r"[a-z]+", recent.lower())))
+
+
+def pointed_exchanges(session_id: str, question: str, history=None, top_k: int = 3,
+                      scan: int = 6) -> List[Dict[str, Any]]:
+    """The latest exchanges holding a noun the question points at ("that
+    name"), oldest first. Matched as words: the record search drops common
+    words like "name", and "that name" means the turn that gave one (8pgd)."""
+    nouns = _stems(pointed_nouns(question))
+    if not nouns:
+        return []
+    asked = (question or "").strip().lower()
+    latest, _ = exchanges_source(session_id, history)
+    out = [h for h in latest(scan)
+           if (h.get("user") or "").strip().lower() != asked
+           and nouns & _stems(re.findall(r"[a-z]+", f"{h.get('user', '')} {h.get('reply', '')}".lower()))]
+    return list(reversed(out[:top_k]))
+
+
 # "What were the two questions I asked you?", "what did I just say?",
 # "my last message": about what they said, not about a topic in it.
 _ASKS_WHAT_SAID_RE = re.compile(
@@ -330,7 +369,8 @@ def refers_back(text: str, session_id: str, history=None) -> bool:
     # Weak: only when they told it here. A plain question with no pointing
     # back ("Where is the Eiffel Tower?" after they mentioned a trip there) is
     # not about the chat: it keeps its usual path; told_plain() adds the record.
-    return weak_reference(stripped) and told_here(session_id, stripped, history)
+    return weak_reference(stripped) and (told_here(session_id, stripped, history)
+                                         or points_at_recent(stripped, history))
 
 
 def told_plain(text: str, session_id: str, history=None) -> bool:

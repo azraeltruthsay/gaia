@@ -90,3 +90,13 @@ def test_volatile_last_is_idempotent():
             "World State (compact):\nClock: 1")
     once = volatile_last(text)
     assert volatile_last(once) == once
+
+
+def test_the_compact_paths_clock_line_goes_last_3sqy():
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("[System identity and rules loaded from KV cache prefix]\n"
+            "Current time: 2026-12-27 00:51 UTC\nRole: Default\n\n— Architecture (factual): steady")
+    out = volatile_last(text)
+    assert out.startswith("[System identity and rules loaded from KV cache prefix]\nRole: Default\n\n— Arch")
+    assert out.endswith("Current time: 2026-12-27 00:51 UTC")
+    assert volatile_last(out) == out

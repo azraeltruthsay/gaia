@@ -401,7 +401,8 @@ _VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
 # Lines inside another section that change every turn: her affect overlay
 # ("Inner weather: ... drawn toward <the last question>", or the stat lines),
 # ~50 tokens in, under Traits.
-_VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect")
+# 3sqy: the clock is also a line inside the compact path's first paragraph.
+_VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect", "Current time:")
 
 
 def volatile_last(system_text: str) -> str:
@@ -1843,9 +1844,9 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     elif kv_prefix_active or _use_compact:
         # Minimal context marker so the model knows its foundation is loaded
         import time as _time
-        # Minute resolution (yj81): this line sits ~15 tokens into the prompt,
-        # and a seconds clock made every turn's prefix differ there, so the
-        # engine's KV prefix reuse re-read everything after it.
+        # Minute resolution (yj81). Written here, ~15 tokens in, the line is
+        # moved to the end by volatile_last (3sqy): a clock early in the
+        # prompt made the engine re-read everything after it every minute.
         _current_time = _time.strftime('%Y-%m-%d %H:%M UTC', _time.gmtime())
         # "Persona: prime" (the persona file's name) on a Core turn reads as
         # "you are Prime" (8ebr): a tier name isn't shown as a persona.
