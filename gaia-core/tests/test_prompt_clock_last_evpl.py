@@ -112,3 +112,13 @@ def test_her_body_lines_go_last_but_the_machine_stays_yj81():
     assert out.index("Machine: a GPU") < out.index("— Architecture") < out.index("Body: running easy")
     assert out.endswith("Changes (last hour): my minds changed places at 10:46 PM PST.")
     assert volatile_last(out) == out
+
+
+def test_the_session_canary_goes_last_and_stays_in_the_system_prompt_yj81():
+    from gaia_core.utils.prompt_builder import volatile_last
+    text = ("GAIA PERSONA ANCHOR: be yourself.\n\n— This is casual conversation —\nBe warm.\n"
+            "[CANARY:f721de5f6a15]\n\nPersona: prime\nRole: Default")
+    out = volatile_last(text)
+    assert out.endswith("[CANARY:f721de5f6a15]")
+    assert out.index("Role: Default") < out.index("[CANARY:")
+    assert volatile_last(out) == out

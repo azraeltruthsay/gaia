@@ -405,8 +405,13 @@ _VOLATILE_HEADS = (GOAL_HEADER, WORLD_STATE_HEADER, "Current time:")
 # yj81: so are her body lines (8ebr.1), ~30 lines in on Core's reply prompt;
 # "Changes (last hour)" and "Lifecycle" change at every gear shift, so the
 # first turn after one could reuse nothing past them. Machine: is fixed.
+# The session's canary too: it is per session, and ~15 lines into Prime's
+# prompt it made every conversation differ there, so a state carried from one
+# conversation into another reused nothing. Its check needs it in the system
+# prompt, not at that spot.
 _VOLATILE_LINE_HEADS = ("Inner weather:", "Current Affect", "Current time:",
-                        "Body:", "Minds:", "Lifecycle:", "Changes (last hour)", "Wellness:")
+                        "Body:", "Minds:", "Lifecycle:", "Changes (last hour)", "Wellness:",
+                        "[CANARY:")
 
 
 def volatile_last(system_text: str) -> str:
