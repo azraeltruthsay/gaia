@@ -99,9 +99,11 @@ def test_recall_this_conversation_includes_visible_turns(palace):
     ctx = recall_conversation(SID, "What was the locker code again?", history,
                               topic="locker code", this_conversation=True)
     assert any("4-8-2-6" in r.content for r in ctx.results)
-    # Without the mode, the exchange on screen is left out (the prompt shows it).
+    # Without the mode, the exchange on screen comes in only when nothing earlier
+    # does (8pgd): a recall is answered from the record in place of the prompt,
+    # so leaving it out left her with neither.
     old = recall_conversation(SID, "What did I say the locker code was?", history)
-    assert not any("4-8-2-6" in r.content for r in old.results)
+    assert [r.title for r in old.results] == ["earlier in this conversation"]
 
 
 def test_tool_routing_skips_selector(palace):

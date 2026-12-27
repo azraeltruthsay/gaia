@@ -1323,6 +1323,8 @@ def recall_conversation(session_id: str, question: str,
                 topic = ""
             else:
                 hits = search(topic, top_k) if topic else []
+                if not hits:
+                    hits = tc.pointed_exchanges(session_id, question, history, top_k)   # 8pgd
             if not hits and not topic:
                 hits = latest(top_k)
             if not hits and told:
@@ -1408,6 +1410,26 @@ def recall_conversation(session_id: str, question: str,
                          f" — and you replied: \"{h.get('reply', '')}\""),
                 title="earlier conversation", retrieved_at=h.get("ts", ""),
                 score=float(h.get("score", 0.0) or 0.0), query=topic))
+        if not ctx.results and history:
+            # 8pgd: "Why did you pick that name?" ('did you pick' reads as a
+            # decision made together) about a name she gave two minutes ago:
+            # this branch leaves out the turns on screen, found nothing, and
+            # she explained her own name. Nothing earlier: this conversation.
+            from gaia_core.cognition import this_conversation as tc
+            _, _search = tc.exchanges_source(session_id, history)
+            here = (_search(topic, top_k) if topic else []) or tc.told_exchanges(
+                session_id, question, history, top_k)
+            here = here or tc.pointed_exchanges(session_id, question, history, top_k)
+            for h in here:
+                ctx.results.append(GroundingResult(
+                    source="conversation", trust_tier="own_record",
+                    content=(f"Earlier in this conversation, on {local_day(h.get('ts') or '')}, they said: "
+                             f"\"{h.get('user', '')}\" — and you replied: \"{h.get('reply', '')}\""),
+                    title="earlier in this conversation", retrieved_at=h.get("ts", ""),
+                    score=float(h.get("score", 0.0) or 0.0), query=topic))
+            if here:
+                logger.info("KnowledgeRouter: nothing in earlier conversations; %d exchange(s) from this one (8pgd)",
+                            len(here))
     except Exception:
         logger.debug("Conversation recall failed", exc_info=True)
     ctx.elapsed_ms = (time.time() - t0) * 1000
