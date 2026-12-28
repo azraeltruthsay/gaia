@@ -1068,8 +1068,13 @@ def recall_answer(question: str) -> Optional[GroundingContext]:
         her memory hasn't answered yet — search again, memory after.
     """
     from gaia_core.utils.prompt_builder import is_check_in
+    from gaia_core.memory.conversation_cfr import is_continuation
     if _about_the_user(question) or is_check_in(question):
         logger.debug("KnowledgeRouter: %r is about the user; lookup memory skipped", question[:80])
+        return None
+    if is_continuation(question):
+        logger.info("KnowledgeRouter: %r continues the conversation; lookup memory skipped (93av)",
+                    question[:80])
         return None
     t0 = time.time()
     memory = _query_lookup_memory(question)
