@@ -1991,6 +1991,24 @@ def _gear_from_matrix(matrix: dict) -> tuple:
     return "?", "TRANSITIONING"
 
 
+# yj81.1: the gear each lifecycle state names. gaia-core routes by the
+# lifecycle, so the gear reported here waits for it: Core reached the GPU
+# 9 s before the lifecycle synced (after Prime's CPU load), and a turn sent
+# on "gear 1" went to Prime's CPU copy (2026-12-28). Meditation and the
+# clutch's own "transitioning" aren't checked.
+_LIFECYCLE_GEAR = {"awake": "1", "listening": "1", "focusing": "2",
+                   "parked": "P", "sleep": "P", "deep_sleep": "0"}
+
+
+def _gear_agreeing_with_lifecycle(gear: str, name: str, lifecycle_state: Optional[str]) -> tuple:
+    """(gear, name, lifecycle_gear): TRANSITIONING while the tiers show one
+    gear and the lifecycle names another."""
+    want = _LIFECYCLE_GEAR.get(str(lifecycle_state or "").lower())
+    if want is not None and gear in _LIFECYCLE_GEAR.values() and gear != want:
+        return "?", "TRANSITIONING", want
+    return gear, name, want
+
+
 @app.get("/consciousness/gear")
 async def consciousness_gear():
     """Get current gear status with VRAM estimates and tier states.
@@ -2005,6 +2023,15 @@ async def consciousness_gear():
     core_actual = matrix.get("core", {}).get("actual", "unconscious")
     prime_actual = matrix.get("prime", {}).get("actual", "unconscious")
     gear, name = _gear_from_matrix(matrix)
+    matrix_gear = gear
+    lifecycle_state = None
+    try:
+        if _lifecycle_machine is not None:
+            lifecycle_state = str(getattr(_lifecycle_machine._snapshot.state, "value",
+                                          _lifecycle_machine._snapshot.state))
+    except Exception:
+        logger.debug("gear: lifecycle state unreadable", exc_info=True)
+    gear, name, _ = _gear_agreeing_with_lifecycle(gear, name, lifecycle_state)
 
     # Try to get gear metadata from states module
     gear_info = {}
@@ -2021,6 +2048,8 @@ async def consciousness_gear():
         "name": name,
         "vram_estimate_mb": gear_info.get("vram_estimate_mb"),
         "description": gear_info.get("description", ""),
+        "matrix_gear": matrix_gear,
+        "lifecycle": lifecycle_state,
         "matrix": matrix,
     }
 
