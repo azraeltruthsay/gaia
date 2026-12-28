@@ -17,6 +17,7 @@ import json
 import re
 import logging
 import os
+import contextlib
 import time
 from dataclasses import dataclass, field
 from gaia_common.utils.lookup_memory import LOW_TRUST, TRUST_WORDS, provenance_note, trust_level, trust_rank
@@ -57,6 +58,9 @@ class GroundingContext:
     # 6afh: the question lookup memory was asked — feedback on the answer
     # goes back under this same question, so a later recall can match it.
     query: str = ""
+    # yj81.1: how long each source took (ms), for the summary line: one
+    # lookup took 13 s in a source no other run could make slow.
+    source_ms: Dict[str, float] = field(default_factory=dict)
 
     @property
     def has_grounding(self) -> bool:
@@ -748,6 +752,15 @@ _SKIP_GROUNDING_INTENTS = {
 }
 
 
+@contextlib.contextmanager
+def _timed(ctx: "GroundingContext", source: str):
+    t = time.perf_counter()
+    try:
+        yield
+    finally:
+        ctx.source_ms[source] = round((time.perf_counter() - t) * 1000, 1)
+
+
 def ground_query(
     query: str,
     intent: str = "other",
@@ -780,7 +793,8 @@ def ground_query(
     # 0. System context — live sensor data (time, uptime, GPU)
     # Highest trust — these are direct system readings, not model knowledge.
     try:
-        sys_results = _query_system_context(query)
+        with _timed(ctx, "system"):
+            sys_results = _query_system_context(query)
         ctx.results.extend(sys_results)
         if sys_results:
             ctx.sources_queried.append("system")
@@ -790,7 +804,8 @@ def ground_query(
 
     # 1. MemPalace — local structured knowledge (highest trust)
     try:
-        palace_results = _query_mempalace(query)
+        with _timed(ctx, "mempalace"):
+            palace_results = _query_mempalace(query)
         ctx.results.extend(palace_results)
         ctx.sources_queried.append("mempalace")
         if palace_results:
@@ -801,7 +816,8 @@ def ground_query(
     # 1a. Lookup memory (0vuz) — what she has looked up before, with its
     # source. A strong fresh hit makes the web search below unnecessary.
     try:
-        memory_results = _query_lookup_memory(query)
+        with _timed(ctx, "memory"):
+            memory_results = _query_lookup_memory(query)
         ctx.results.extend(memory_results)
         ctx.sources_queried.append("memory")
         if memory_results:
@@ -812,7 +828,8 @@ def ground_query(
 
     # 1a'. Her study notes, with the page each came from
     try:
-        study_results = _query_studies(query)
+        with _timed(ctx, "studies"):
+            study_results = _query_studies(query)
         ctx.results.extend(study_results)
         ctx.sources_queried.append("studies")
         if study_results:
@@ -830,7 +847,8 @@ def ground_query(
     # vein"), and they came back as grounding for the same question.
     from gaia_core.cognition.nlu.intent_detection import is_world_question
     try:
-        journal_results = [] if is_world_question(query) else _query_journal(query)
+        with _timed(ctx, "journal"):
+            journal_results = [] if is_world_question(query) else _query_journal(query)
         ctx.results.extend(journal_results)
         ctx.sources_queried.append("journal")
         if journal_results:
@@ -842,7 +860,8 @@ def ground_query(
     elapsed = (time.time() - t0) * 1000
     if elapsed < max_total_ms * 0.6:
         try:
-            kg_results = _query_knowledge_graph(query)
+            with _timed(ctx, "kg"):
+                kg_results = _query_knowledge_graph(query)
             ctx.results.extend(kg_results)
             ctx.sources_queried.append("kg")
             if kg_results:
@@ -898,9 +917,17 @@ def ground_query(
             ctx.results.insert(0, read)
 
     ctx.elapsed_ms = (time.time() - t0) * 1000
-    logger.info("KnowledgeRouter: %d results from %s in %.0fms",
-                len(ctx.results), ctx.sources_queried, ctx.elapsed_ms)
+    logger.info("KnowledgeRouter: %d results from %s in %.0fms (%s)",
+                len(ctx.results), ctx.sources_queried, ctx.elapsed_ms, source_times(ctx))
     return ctx
+
+
+def source_times(ctx: "GroundingContext") -> str:
+    """'mempalace 30ms, studies 12000ms, ..., other 40ms': other is the rest
+    of the lookup (web search, reading the top page, ordering)."""
+    parts = [f"{k} {v:.0f}ms" for k, v in ctx.source_ms.items()]
+    rest = ctx.elapsed_ms - sum(ctx.source_ms.values())
+    return ", ".join(parts + [f"other {max(rest, 0.0):.0f}ms"])
 
 
 _CONVERSATION_QUERY_STOPWORDS = frozenset("""
