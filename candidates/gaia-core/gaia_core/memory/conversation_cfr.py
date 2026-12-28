@@ -101,6 +101,19 @@ _CONTINUATION_RE = re.compile(
     re.IGNORECASE)
 
 
+# 93av: a continuation and little else ("go on", "ok, continue"). Lookup
+# recall scores by word overlap, so "go on" matched a stored question 1.00
+# and she continued a poem from lookup memory instead of the task.
+_CONTINUATION_MAX_WORDS = 4
+
+
+def is_continuation(msg: str) -> bool:
+    """True if ``msg`` is only a continuation: the conversation answers it."""
+    if not msg or len(msg.split()) > _CONTINUATION_MAX_WORDS:
+        return False
+    return bool(_CONTINUATION_RE.search(msg))
+
+
 def continues_the_conversation(msg: str, history: List[Dict]) -> bool:
     """True if ``msg`` picks up where the conversation left off: a short answer
     to her question, "go on", "back to the scanner", "that one". After a long
