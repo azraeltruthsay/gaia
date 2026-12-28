@@ -24,6 +24,8 @@ import binascii
 import json
 import logging
 import os
+import re
+import time
 from typing import Any, List, Optional
 
 logger = logging.getLogger("GAIA.ToolImages")
@@ -179,7 +181,55 @@ def _note(locations: List[str]) -> str:
     return f"\n\n(It also made a picture, {where}. You can't see it on this turn.)"
 
 
-def attach_tool_images(messages: list, result: Any, model_name: Optional[str] = None) -> list:
+# idr0.1.1: the picture was in front of her only on the turn that answered
+# the tool; asked "is it how you wanted it to look?" next, she didn't see it
+# and invented ("the bird needs a neck"). The last picture she saw in each
+# conversation, so a later message about it shows it to her again.
+_SEEN: "dict[str, tuple[str, float, int, str]]" = {}   # session -> (location, when, turns since, last message)
+_SEEN_MAX = 256
+SEEN_TTL_S = 30 * 60
+_ABOUT_PICTURE_RE = re.compile(
+    r"\b(picture|pictures|drawing|drawings|sketch\w*|image|painting|paint\w*|draw\w*|drew|colou?rs?"
+    r"|look(?:s|ed)?\s+like|look\s+at\s+it|wanted\s+it\s+to\s+look|how\s+it\s+looks)\b", re.IGNORECASE)
+_POINTING_RE = re.compile(r"\b(it|that|this)\b", re.IGNORECASE)
+EARLIER_LABEL = "(Your picture from earlier in this conversation.)"
+
+
+def remember_seen(session_id: Optional[str], location: str) -> None:
+    if not session_id or not location:
+        return
+    if len(_SEEN) >= _SEEN_MAX and session_id not in _SEEN:
+        _SEEN.pop(min(_SEEN, key=lambda k: _SEEN[k][1]))
+    _SEEN[session_id] = (location, time.time(), 0, "")
+
+
+def picture_for_followup(session_id: Optional[str], text: str) -> Optional[str]:
+    """The picture she saw earlier in this conversation, if this message is
+    about it: picture words, or "it"/"that" on the very next turn. A prompt
+    can be built more than once a turn: a turn counts when the message changes."""
+    got = _SEEN.get(session_id or "")
+    if not got:
+        return None
+    location, when, turns, last = got
+    text = text or ""
+    if text != last:
+        turns = turns + 1 if last else 0
+        _SEEN[session_id] = (location, when, turns, text)
+    if time.time() - when > SEEN_TTL_S:
+        _SEEN.pop(session_id, None)
+        return None
+    if location.startswith("data:"):
+        safe = location
+    else:
+        safe = safe_image_path(location)
+        if safe is None:
+            return None
+    about = bool(_ABOUT_PICTURE_RE.search(text)) or (turns == 0 and bool(_POINTING_RE.search(text)))
+    return safe if about else None
+
+
+def attach_tool_images(messages: list, result: Any, model_name: Optional[str] = None,
+                       session_id: Optional[str] = None) -> list:
     """`messages` with the tool result's picture added to the last user turn.
 
     Vision model: the user turn becomes [text, image part]. Otherwise a short text note
@@ -201,6 +251,7 @@ def attach_tool_images(messages: list, result: Any, model_name: Optional[str] = 
         if model_takes_images(model_name):
             parts += [image_part(loc) for loc in locations]
             turn["content"] = parts
+            remember_seen(session_id, locations[-1])
             logger.info("Tool result picture attached to her next look (%d image)", len(locations))
         else:
             if isinstance(content, list):
