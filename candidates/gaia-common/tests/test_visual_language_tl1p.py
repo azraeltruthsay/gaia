@@ -75,3 +75,30 @@ def test_speaking_lights_the_pupil_from_the_centre():
 def test_mouth_widens_and_flattens_the_pupil():
     img, used, notes = vl.render({**SPEC, "core": {"radius": 0.1, "mouth": 0.8}})
     assert notes == [] and used["core"]["mouth"] == 0.8
+
+
+# ── describe (idr0.1.1) ─────────────────────────────────────────────────
+
+def test_describe_says_what_the_renderer_draws():
+    from gaia_common.utils.visual_language import describe
+    d = describe({"background": "#2a3b4c", "palette": ["#4e79a4", "#f4d4a1"],
+                  "field": {"type": "radial", "center": [0.5, 0.7]}, "particles": {"count": 800},
+                  "core": {"radius": 0.15, "color": "#1e2a3a", "spark": "#ffffff"}, "glow": 0.6, "stars": 50})
+    assert "dark blue (#2a3b4c)" in d and "About 800 thin lines" in d
+    assert "radiating from a centre in the lower middle" in d
+    assert "A solid very dark blue circle at that centre" in d and "small white dot" in d
+    assert "50 tiny faint dots" in d and "soft glow" in d
+    assert d.endswith("Nothing else is drawn: no objects, figures, horizon or landscape.")
+
+
+def test_describe_leaves_out_what_isnt_drawn():
+    from gaia_common.utils.visual_language import describe
+    d = describe({"field": {"type": "curl"}})
+    assert "no single centre" in d and "circle" not in d and "stars" not in d and "glow" not in d
+
+
+def test_colour_names():
+    from gaia_common.utils.visual_language import colour_name
+    assert colour_name("#ffffff") == "white" and colour_name("#000000") == "black"
+    assert colour_name("#1e2a3a") == "very dark blue" and colour_name("#e8915a") == "orange"
+    assert colour_name("#808080") == "grey"

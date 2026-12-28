@@ -23,6 +23,7 @@ judgment (engagement, deflection, identity: not a matter of evidence).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -73,10 +74,45 @@ def turn_evidence(packet: Any, limit: int = EVIDENCE_CHARS) -> str:
             parts.append(tool_result_text(out, limit=limit))
     except Exception:
         pass
+    try:
+        facts = picture_facts("\n".join(parts), str(getattr(getattr(packet, "header", None), "session_id", "") or ""))
+        if facts:
+            parts.append(facts)
+    except Exception:
+        logger.debug("turn_evidence: picture facts failed", exc_info=True)
     text = "\n\n".join(p for p in parts if p.strip())
     if world:
         text = (text + f"\n\n{WORLD_MARK}\n" + world).strip()
     return text[:limit]
+
+
+_SKETCH_PATH = re.compile(r"(/shared/sketches/(\d{8}T\d{6}_[0-9a-f]{6})\.png)")
+
+
+def picture_facts(tool_text: str, session_id: str = "") -> str:
+    """idr0.1.1: what her picture shows, from its saved spec (the renderer is
+    deterministic): the one this turn's tool made, else the one she saw
+    earlier in this conversation. She isn't shown this; checks of what she
+    says about the picture are."""
+    m = _SKETCH_PATH.search(tool_text or "")
+    path = m.group(1) if m else None
+    if path is None:
+        from gaia_core.utils.tool_images import seen_picture
+        path = seen_picture(session_id)
+    if not path:
+        return ""
+    from gaia_core.utils.tool_images import safe_image_path
+    real = safe_image_path(path)
+    if real is None:
+        return ""
+    record = os.path.splitext(real)[0] + ".json"
+    try:
+        with open(record) as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    from gaia_common.utils.visual_language import describe
+    return f"[what her picture {rec.get('id', '')} shows]\n{describe(rec.get('used') or rec.get('spec'))}"
 
 
 WORLD_MARK = "[world state]"
