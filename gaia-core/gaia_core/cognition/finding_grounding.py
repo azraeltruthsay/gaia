@@ -511,6 +511,30 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
     return results
 
 
+def gpu_judge(model_pool):
+    """The judge for an audit's findings: Core while it is on the GPU; in
+    gear 2 Prime, which holds the GPU then (11my: with no judge the word-
+    overlap fallback confirmed a true answer, '1951' missing from the
+    snippets). Measured 2026-12-28 on confirm_eval's 74 known answers, vote
+    mode: Prime on the GPU 68 right / 2 false alarms in 94 s; Core on the
+    CPU 64 / 9 in 766 s; word overlap 51 / 6. None when neither is on it."""
+    gen = _core_generate(model_pool)
+    if gen is not None:
+        return gen
+    try:
+        from gaia_core.cognition.agent_core import _gpu_role
+        if _gpu_role() != "prime":
+            return None
+    except Exception:
+        return None
+
+    def generate(messages):
+        res = model_pool.forward_to_model("prime", messages=messages, max_tokens=220, temperature=0.0,
+                                          chat_template_kwargs={"enable_thinking": False})
+        return (res.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+    return generate
+
+
 def _core_generate(model_pool):
     """Core as a short, greedy generator — only while it is on the GPU (on
     the CPU each extraction would take many seconds beside live turns)."""

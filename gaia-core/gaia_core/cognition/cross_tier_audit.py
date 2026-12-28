@@ -348,8 +348,9 @@ def _ground_findings(findings: List[AuditFinding], user_input: str, final_respon
         # it up (aidw.7 found flags being "confirmed" against the clock).
         call, found = (look_up or fg.look_up)(user_input, model_pool)
         evidence = f"{found}\n\n{evidence}".strip() if found else evidence
-    # aidw.11: the blind check when Core is on the GPU; the lexical fallback if not.
-    gen = fg._core_generate(model_pool) if model_pool is not None else None
+    # aidw.11: the model check on the GPU mind (Core; Prime in gear 2, 11my);
+    # the lexical fallback if neither is on it.
+    gen = fg.gpu_judge(model_pool) if model_pool is not None else None
     looked_up = fg.has_lookup(evidence)
     for f in checkable:
         # Nothing found either: the world-state block (clock, load, which
