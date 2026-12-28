@@ -1793,7 +1793,8 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             # tl1p.4: a picture the tool made reaches her vision on this answer.
             from gaia_core.utils.tool_images import attach_tool_images
             _msgs = attach_tool_images(_msgs, _routed_output, getattr(
-                getattr(getattr(packet, 'header', None), 'model', None), 'name', '') or None)
+                getattr(getattr(packet, 'header', None), 'model', None), 'name', '') or None,
+                session_id=packet_session_id(packet))
         return _msgs
 
     system_content_parts = []
@@ -2762,6 +2763,18 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
             location = getattr(att, 'location', '') or ''
             if mime.startswith('image/') and location:
                 _image_parts.append(image_part(location))
+    if not _image_parts:
+        # idr0.1.1: a message about the picture she made earlier here shows it to her again.
+        try:
+            from gaia_core.utils.tool_images import EARLIER_LABEL, model_takes_images, picture_for_followup
+            _earlier = picture_for_followup(packet_session_id(packet), _orig_prompt_text)
+            if _earlier and model_takes_images(getattr(
+                    getattr(getattr(packet, 'header', None), 'model', None), 'name', '') or None):
+                _image_parts.append(image_part(_earlier))
+                _orig_prompt_text = f"{EARLIER_LABEL}\n{_orig_prompt_text}"
+                logger.info("PromptBuilder: her earlier picture shown again for this message (idr0.1.1)")
+        except Exception:
+            logger.debug("Earlier picture lookup failed (non-fatal)", exc_info=True)
         # 7rq/aof: audio_payloads → audio_url content blocks for the engine
         # to route through the audio_tower. Two URL forms supported:
         # - data:audio/wav;base64,... when only base64 is available

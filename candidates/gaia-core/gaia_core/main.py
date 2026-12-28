@@ -2737,7 +2737,8 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                         if not _tool_failed:
                             # tl1p.4: a picture the tool made (sketch) is in front of her as she answers.
                             from gaia_core.utils.tool_images import attach_tool_images
-                            continuation_messages = attach_tool_images(continuation_messages, actual_result)
+                            continuation_messages = attach_tool_images(continuation_messages, actual_result,
+                                                                       session_id=session_id)
                         # The clean-slate retry (only when the continuation
                         # called a tool again) quotes the request up front and
                         # ends on a plain reply cue — no request left to act
