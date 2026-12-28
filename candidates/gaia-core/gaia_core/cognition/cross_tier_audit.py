@@ -14,7 +14,8 @@ Three output sinks per the issue spec:
   (c) (deferred to v1.5) pattern-tracking for next-turn Recaller injection
 
 Lifecycle gating:
-  - Skip if orchestrator state is FOCUSING (Prime on GPU doing real work)
+  - FOCUSING (gear 2): Core on the CPU audits Prime's turn instead (yj81.1;
+    CROSS_TIER_AUDIT.audit_in_focusing, default on)
   - Skip if state is MEDITATION (training has the GPU)
   - Skip if state is PARKED / DEEP_SLEEP (models unloaded)
   - AWAKE / LISTENING are fine — Prime is on CPU GGUF
@@ -90,6 +91,18 @@ class AuditResult:
 
 # ── Lifecycle gate ──────────────────────────────────────────────────────
 
+# The reason _lifecycle_allows_audit gives when Core (CPU) audits Prime (GPU).
+CORE_AUDITS = "core_audits"
+_DESC = {"prime": "Prime, GAIA's deeper-reasoning tier", "core": "Core, GAIA's operator tier"}
+_NAME = {"prime": "Prime", "core": "Core"}
+
+
+def audit_roles(reason: str) -> Tuple[str, str]:
+    """(auditor, author) for an allowed audit: Prime audits Core in gear 1,
+    Core audits Prime in gear 2 (yj81.1)."""
+    return ("core", "prime") if reason == CORE_AUDITS else ("prime", "core")
+
+
 def _lifecycle_allows_audit(timeout_s: float = 3.0) -> Tuple[bool, str]:
     """Probe the orchestrator's lifecycle state. Returns (ok, reason).
 
@@ -106,6 +119,14 @@ def _lifecycle_allows_audit(timeout_s: float = 3.0) -> Tuple[bool, str]:
     except Exception as e:
         return False, f"lifecycle_probe_failed:{e.__class__.__name__}"
 
+    if state == "focusing":
+        # yj81.1: gear 2 was never reviewed (Prime's replies went out with no
+        # audit, 2026-12-28). Core on the CPU audits them: it may miss a flag
+        # (a lenient reader), and a flag it raises still has to be grounded.
+        core_tier = (data.get("tiers", {}) or {}).get("core", {}) or {}
+        if core_tier.get("model_loaded") and (core_tier.get("device") or "").lower() == "cpu":
+            return True, CORE_AUDITS
+        return False, "core_not_on_cpu"
     if state not in _AUDIT_OK_STATES:
         return False, f"lifecycle_state:{state}"
     if not prime_loaded:
@@ -179,25 +200,41 @@ If you genuinely have no concerns, output "AUDIT: clean" with the \
 SUMMARY line and nothing else. Don't invent concerns to fill space."""
 
 
-def _audit_context(user_input: str, thinking: str, final_response: str, evidence: str = "") -> str:
+_TEMPLATE = (_AUDIT_INSTRUCTIONS
+             .replace("You are Prime, GAIA's deeper-reasoning tier.", "You are {AUDITOR_DESC}.")
+             .replace('"Prime"', '"{AUDITOR}"')
+             .replace("Core", "{AUTHOR}"))
+
+
+def audit_instructions(auditor: str = "prime", author: str = "core") -> str:
+    """The audit checklist for one mind reviewing the other's turn; Prime
+    reviewing Core is the text it always was."""
+    return (_TEMPLATE.replace("{AUDITOR_DESC}", _DESC[auditor])
+            .replace("{AUDITOR}", _NAME[auditor]).replace("{AUTHOR}", _NAME[author]))
+
+
+def _audit_context(user_input: str, thinking: str, final_response: str, evidence: str = "",
+                   author: str = "core") -> str:
+    who = _NAME[author].upper()
     return (
         "USER MESSAGE:\n"
         f"{user_input.strip()}\n\n"
         "WHAT THE TURN LOOKED UP:\n"
         f"{(evidence or '(nothing: no tool ran, no page was read)').strip()}\n\n"
-        "CORE'S THINKING (was inside <think>...</think>):\n"
+        f"{who}'S THINKING (was inside <think>...</think>):\n"
         f"{(thinking or '(empty)').strip()}\n\n"
-        "CORE'S FINAL RESPONSE:\n"
+        f"{who}'S FINAL RESPONSE:\n"
         f"{(final_response or '(empty)').strip()}\n\n"
     )
 
 
 def _build_audit_prompt(user_input: str, thinking: str, final_response: str,
-                        evidence: str = "") -> List[Dict[str, str]]:
-    """Build the message list for Prime's audit pass (one-shot)."""
+                        evidence: str = "", auditor: str = "prime",
+                        author: str = "core") -> List[Dict[str, str]]:
+    """Build the message list for the audit pass (one-shot)."""
     return [
-        {"role": "system", "content": _AUDIT_INSTRUCTIONS},
-        {"role": "user", "content": _audit_context(user_input, thinking, final_response, evidence)
+        {"role": "system", "content": audit_instructions(auditor, author)},
+        {"role": "user", "content": _audit_context(user_input, thinking, final_response, evidence, author)
          + "Run the audit now."},
     ]
 
@@ -214,10 +251,11 @@ _ONE_WORD_RE = re.compile(r"\b(clean|flagged)\b", re.IGNORECASE)
 
 
 def _build_verdict_prompt(user_input: str, thinking: str, final_response: str,
-                          evidence: str = "") -> List[Dict[str, str]]:
+                          evidence: str = "", auditor: str = "prime",
+                          author: str = "core") -> List[Dict[str, str]]:
     return [
-        {"role": "system", "content": _AUDIT_INSTRUCTIONS},
-        {"role": "user", "content": _audit_context(user_input, thinking, final_response, evidence)
+        {"role": "system", "content": audit_instructions(auditor, author)},
+        {"role": "user", "content": _audit_context(user_input, thinking, final_response, evidence, author)
          + _VERDICT_QUESTION},
     ]
 
@@ -584,16 +622,19 @@ def run_cross_tier_audit_sync(
         return AuditResult(clean=True, skipped_reason="already_audited")
 
     ok, reason = _lifecycle_allows_audit()
+    if ok and reason == CORE_AUDITS and not cfg.get("audit_in_focusing", True):
+        ok, reason = False, "audit_in_focusing_off"
     if not ok:
         logger.debug("Cross-tier audit: skipping (%s)", reason)
         return AuditResult(clean=True, skipped_reason=reason)
+    auditor, author = audit_roles(reason)
 
     max_tokens = int(max_audit_tokens or cfg.get("max_audit_tokens", 350))
     temperature = float(audit_temperature or cfg.get("audit_temperature", 0.3))
     verdict_first = bool(cfg.get("verdict_first", True))
 
     def _ask(msgs, n, temp=None, **extra):
-        res = model_pool.forward_to_model("prime", messages=msgs, max_tokens=n,
+        res = model_pool.forward_to_model(auditor, messages=msgs, max_tokens=n,
                                           temperature=temperature if temp is None else temp,
                                           top_p=0.9, **extra)
         return (res.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
@@ -603,7 +644,8 @@ def run_cross_tier_audit_sync(
     verdict_ms = 0.0
     try:
         if verdict_first:
-            verdict_msgs = _build_verdict_prompt(user_input, thinking, final_response, evidence)
+            verdict_msgs = _build_verdict_prompt(user_input, thinking, final_response, evidence,
+                                                 auditor, author)
             # Thinking off: a one-word gate isn't worth hundreds of thinking
             # tokens, each as costly as an answer token. Greedy (temp 0): the
             # gate must give the same turn the same answer — at the audit's
@@ -622,9 +664,10 @@ def run_cross_tier_audit_sync(
                 ], max_tokens)
                 logger.debug("Cross-tier audit: verdict %r → full audit", verdict_raw[:20])
         else:
-            raw = _ask(_build_audit_prompt(user_input, thinking, final_response, evidence), max_tokens)
+            raw = _ask(_build_audit_prompt(user_input, thinking, final_response, evidence,
+                                           auditor, author), max_tokens)
     except Exception:
-        logger.exception("Cross-tier audit: Prime call failed")
+        logger.exception("Cross-tier audit: %s call failed", _NAME[auditor])
         return AuditResult(
             clean=True,
             elapsed_ms=(time.time() - t0) * 1000.0,
@@ -677,7 +720,7 @@ def run_cross_tier_audit_sync(
         # A drill's deliberation is in the drill archive ("drill-..."), not
         # her journal: nothing to annotate (it raised on every Simon Says turn).
         if journal_entry_id and not str(journal_entry_id).startswith("drill-"):
-            note_lines = [f"Cross-tier audit ({'clean' if clean else 'flagged'}, Prime)"]
+            note_lines = [f"Cross-tier audit ({'clean' if clean else 'flagged'}, {_NAME[auditor]})"]
             if summary:
                 note_lines.append(summary)
             for f in findings:
