@@ -6452,6 +6452,11 @@ Start your response with the first line of the file."""
         }, session_id, source=source, destination_context=_meta)
 
         try:
+            if primary_tool.tool_name == "sketch":
+                # tl1p.2: the selector names a picture, never its spec; she writes it.
+                from gaia_core.cognition import sketch_spec
+                primary_tool.params = sketch_spec.fill(primary_tool.params or {}, user_input or "",
+                                                       self._sketch_generator())
             result = self._execute_mcp_tool(primary_tool, session_id=session_id)
             packet.tool_routing.execution_result = result
             if result.success and forced_tool is None and primary_tool.selection_confidence < 0.9:
@@ -6842,6 +6847,12 @@ Start your response with the first line of the file."""
         except Exception:
             logger.debug("this-conversation palace check failed", exc_info=True)
             return output
+
+    def _sketch_generator(self):
+        """The mind on the GPU first (tl1p.2: her spec, written in a few seconds)."""
+        from gaia_core.cognition.self_review import chat_generator
+        roles = ("prime", "core") if _gpu_role() == "prime" else ("core", "prime")
+        return chat_generator(self.model_pool, roles=roles, max_tokens=500, temperature=0.7)
 
     def _execute_mcp_tool(self, tool: SelectedTool, session_id: str = "") -> ToolExecutionResult:
         """
