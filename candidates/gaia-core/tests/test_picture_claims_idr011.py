@@ -61,3 +61,34 @@ def test_a_turn_about_her_picture_is_checked_whatever_its_intent(monkeypatch):
     assert not ps.applies(src, "s", "chat", "Is it how you wanted it to look?", True)
     assert ps.applies(src, "s", "chat", "Is it how you wanted it to look?", True, about_her_picture=True)
     assert not ps.applies("internal-job", "s", "chat", "Is it?", True, about_her_picture=True)
+
+
+Q_LEAD = "Tell me about the heron in your picture. What is it doing, and what colour are its feathers?"
+R_LEAD = ("It's not doing much — it's just standing there, rendered in a pale blue. Its feathers aren't a single "
+          "colour, though; they're a mix of white and light grey, captured in a few quick strokes.")
+
+
+@pytest.mark.parametrize("claim", [
+    "It's not doing much — it's just standing there, rendered in a pale blue.",
+    "Its feathers aren't a single colour, though; they're a mix of white and light grey, captured in a few quick strokes.",
+])
+def test_answering_about_it_when_asked_about_the_heron_contradicts(claim):
+    assert fg.picture_absent(claim, EV, Q_LEAD, R_LEAD)
+
+
+def test_saying_there_is_no_heron_when_asked_does_not():
+    reply = "There's no heron in it, honestly: it's a dark circle in a field of waves."
+    assert not fg.picture_absent("it's a dark circle in a field of waves", EV, Q_LEAD, reply)
+    reply2 = "It isn't really a heron; it's lines and a circle."
+    assert not fg.picture_absent("it's lines and a circle", EV, Q_LEAD, reply2)
+
+
+def test_a_question_that_doesnt_name_it_gives_no_pronoun_reading():
+    assert not fg.picture_absent("it's just standing there", EV, "Is it how you wanted it to look?",
+                                 "it's just standing there")
+
+
+def test_describing_what_is_drawn_as_it_is_not_the_heron():
+    q = "Did you draw the heron?"
+    reply = "It's a circle and some lines, not what you asked for."
+    assert not fg.picture_absent("It's a circle and some lines", EV, q, reply)

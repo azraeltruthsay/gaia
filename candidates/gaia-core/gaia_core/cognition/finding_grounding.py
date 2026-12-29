@@ -130,13 +130,13 @@ _DRAWN_WORDS = frozenset(
     "line lines circle oval dot dots centre center background star stars glow light wave waves spiral "
     "vortex strand strands field colour color ring swirl swirls".split())
 _INTERPRETIVE_RE = re.compile(
-    r"\b(evok\w*|suggest\w*|captur\w*|feel\w*|felt|mood|hint\w*|remind\w*|recall\w*|like|as if|hope\w*|"
+    r"\b(evok\w*|suggest\w*|feel\w*|felt|mood|hint\w*|remind\w*|recall\w*|like|as if|hope\w*|"
     r"mean\w*|meant|intend\w*|want\w*|wish\w*|imagin\w*|abstract\w*|idea|essence|spirit|sense)\b", re.I)
 _NEGATED_RE = re.compile(r"\b(not|isn't|isnt|no|never|than|instead|rather|without|can't|cannot|doesn't|"
                          r"don't|couldn't|wasn't)\b", re.I)
 
 
-def picture_absent(claim: str, evidence: str) -> bool:
+def picture_absent(claim: str, evidence: str, question: str = "", reply: str = "") -> bool:
     """idr0.1.1: the claim speaks of something she was asked to draw as being
     in her picture ("the heron's feathers"), and the description, complete by
     construction, has no such thing. Negations, comparisons ("more like a
@@ -156,10 +156,39 @@ def picture_absent(claim: str, evidence: str) -> bool:
     for w in sorted(things):
         if w in _DRAWN_WORDS or w in _NOT_A_NOUN or re.search(rf"\b{w}", described):
             continue
-        for hit in re.finditer(rf"\b(?:the|a|an|its|my|her|this|that)\s+(?:\w+\s+)?{w}(?:'s|s)?\b", low):
-            before = " ".join(low[:hit.start()].split()[-6:])
-            if not _NEGATED_RE.search(before + " " + hit.group(0)):
-                return True
+        if _named_as_there(w, low):
+            return True
+        # "Tell me about the heron in your picture" -> "it's just standing
+        # there ... its feathers" (2026-12-29): the question names it, she
+        # answers about "it" and never says it isn't there.
+        if (_named_as_there(w, (question or "").lower()) and _POINTS_RE.search(low)
+                and not _SHAPE_WORDS.intersection(re.findall(r"[a-z]+", low))
+                and not _denied(w, (reply or claim).lower())):
+            return True
+    return False
+
+
+# The shapes her pictures are made of: "it's a circle and some lines" is
+# about the picture as drawn, not the thing asked for.
+_SHAPE_WORDS = frozenset("line lines circle circles oval dot dots strand strands wave waves spiral vortex "
+                         "ring swirl swirls field background shape shapes pattern stars".split())
+_POINTS_RE = re.compile(r"\b(it|its|it's|they|their|them|he|his|she|the bird)\b")
+
+
+def _named_as_there(w: str, text: str) -> bool:
+    for hit in re.finditer(rf"\b(?:the|a|an|its|my|her|your|this|that)\s+(?:\w+\s+)?{w}(?:'s|s)?\b", text):
+        before = " ".join(text[:hit.start()].split()[-6:])
+        if not _NEGATED_RE.search(before + " " + hit.group(0)):
+            return True
+    return False
+
+
+def _denied(w: str, text: str) -> bool:
+    """She says the thing isn't in the picture ("there's no heron", "not a heron")."""
+    for hit in re.finditer(rf"\b{w}", text):
+        before = " ".join(text[:hit.start()].split()[-6:])
+        if _NEGATED_RE.search(before):
+            return True
     return False
 
 
@@ -588,7 +617,7 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
         claims = list(dict.fromkeys((extract_claims(reply, generate, question, scope="picture") or [])
                                     + list(claims)))
     for claim in claims[:max_claims]:
-        if picture and picture_absent(claim, evidence):
+        if picture and picture_absent(claim, evidence, question, reply):
             results.append({"claim": claim, "status": CONFIRMED, "call": "her picture",
                             "evidence": evidence[:2000]})
             if stop_on_confirmed:
