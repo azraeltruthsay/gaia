@@ -203,28 +203,21 @@ def _starts(rng, p, f, n, aspect):
     return rng.uniform(0, 1, n), rng.uniform(0, 1, n)
 
 
-def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, list[str]]:
-    """(picture, the spec as used, notes). Deterministic for a given spec."""
-    s, notes = normalize(spec)
+
+def _trace(s: dict, W: float = 1.0, H: float = 1.0) -> dict:
+    """The seeded draws and the traced strands, in the order render uses them
+    (render and describe share it, so a description is of the very lines drawn)."""
     w, h = s["size"]
-    W, H = w * supersample, h * supersample
     aspect = w / h
     rng = np.random.default_rng(s["seed"])
     f, p = s["field"], s["particles"]
     terms = _noise_terms(rng, 1.0)
-
-    img = Image.new("RGB", (W, H), _color(s["background"], "#0f1117"))
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer, "RGBA")
-
+    stars = None
     if s["stars"]:
         sx, sy = rng.uniform(0, W, s["stars"]), rng.uniform(0, H, s["stars"])
         sa = rng.uniform(40, 160, s["stars"]).astype(int)
-        for x0, y0, a0 in zip(sx, sy, sa):
-            r0 = supersample * 0.6
-            draw.ellipse([x0 - r0, y0 - r0, x0 + r0, y0 + r0], fill=(220, 225, 240, int(a0)))
-
-    pal = [_color(c, "#ffffff") for c in s["palette"]]
+        stars = (sx, sy, sa)
+    pal = s["palette"]
     n = p["count"]
     x, y = _starts(rng, p, f, n, aspect)
     # Neighbouring strands share a colour, so colours run as streams instead of
@@ -254,6 +247,32 @@ def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, 
         paths_x.append(np.where(alive, x, np.nan))
         paths_y.append(np.where(alive, y, np.nan))
     PX, PY = np.stack(paths_x, 1), np.stack(paths_y, 1)          # [n, steps+1]
+    return {"terms": terms, "stars": stars, "col": col, "n": n, "PX": PX, "PY": PY,
+            "core_r": core_r, "core_rx": core_rx, "core_ry": core_ry}
+
+def render(spec: dict | None, supersample: int = 2) -> tuple[Image.Image, dict, list[str]]:
+    """(picture, the spec as used, notes). Deterministic for a given spec."""
+    s, notes = normalize(spec)
+    w, h = s["size"]
+    W, H = w * supersample, h * supersample
+    aspect = w / h
+    t = _trace(s, W, H)
+    f, p = s["field"], s["particles"]
+    terms, PX, PY, col, n = t["terms"], t["PX"], t["PY"], t["col"], t["n"]
+    core_r, sq = t["core_r"], s["squash"]
+    core_rx, core_ry = t["core_rx"], t["core_ry"]
+
+    img = Image.new("RGB", (W, H), _color(s["background"], "#0f1117"))
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer, "RGBA")
+
+    if t["stars"] is not None:
+        sx, sy, sa = t["stars"]
+        for x0, y0, a0 in zip(sx, sy, sa):
+            r0 = supersample * 0.6
+            draw.ellipse([x0 - r0, y0 - r0, x0 + r0, y0 + r0], fill=(220, 225, 240, int(a0)))
+
+    pal = [_color(c, "#ffffff") for c in s["palette"]]
 
     sym = s["symmetry"]
     cx, cy = f["center"][0] * W, f["center"][1] * H
@@ -380,6 +399,57 @@ def _names(colours) -> str:
     return ", ".join(out[:-1]) + (" and " if len(out) > 1 else "") + out[-1] if out else ""
 
 
+
+def _empty_around_centre(s: dict, cols: int = 64):
+    """(share of the picture, side) of the empty area round the centre that
+    the drawn strands leave, or None when there is none to speak of (or the
+    picture is too sparse to call an area empty)."""
+    from collections import deque
+    w, h = s["size"]
+    t = _trace(s, w, h)
+    f = s["field"]
+    PX, PY = t["PX"] * w, t["PY"] * h
+    cx, cy = f["center"][0] * w, f["center"][1] * h
+    sq = s["squash"]
+    rows = max(8, round(cols * h / w))
+    occ = np.zeros((rows, cols), bool)
+    ok = ~np.isnan(PX)
+    xs, ys = PX[ok], PY[ok]
+    for k in range(s["symmetry"]):
+        ang = 2 * math.pi * k / s["symmetry"]
+        X = cx + (xs - cx) * math.cos(ang) - (ys - cy) * math.sin(ang)
+        Y = cy + ((xs - cx) * math.sin(ang) + (ys - cy) * math.cos(ang)) * sq
+        gx, gy = (X / w * cols).astype(int), (Y / h * rows).astype(int)
+        keep = (gx >= 0) & (gx < cols) & (gy >= 0) & (gy < rows)
+        occ[gy[keep], gx[keep]] = True
+    yy, xx = np.mgrid[0:rows, 0:cols]
+    px, py = (xx + 0.5) * w / cols, (yy + 0.5) * h / rows
+    rx, ry = t["core_rx"] * h, t["core_ry"] * h
+    inside = (((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1.0) if t["core_r"] else np.zeros_like(occ)
+    ring = (((px - cx) / (rx * 1.25 + 1e-9)) ** 2 + ((py - cy) / (ry * 1.25 + 1e-9)) ** 2 <= 1.0) \
+        if t["core_r"] else (np.abs(px - cx) <= w / cols) & (np.abs(py - cy) <= h / rows)
+    seen = np.zeros_like(occ)
+    q = deque((r, c) for r, c in zip(*np.nonzero(ring & ~inside & ~occ)))
+    for r, c in q:
+        seen[r, c] = True
+    while q:
+        r, c = q.popleft()
+        for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            r2, c2 = r + dr, c + dc
+            if 0 <= r2 < rows and 0 <= c2 < cols and not seen[r2, c2] and not occ[r2, c2] and not inside[r2, c2]:
+                seen[r2, c2] = True
+                q.append((r2, c2))
+    region = seen & ~ring
+    share = region.sum() / occ.size
+    rest = ~region & ~inside
+    if share < 0.03 or occ[rest].mean() < 0.6:
+        return None
+    dyc = (py[region].mean() - cy) / h
+    dxc = (px[region].mean() - cx) / h
+    side = ("above" if dyc < -0.05 else "below" if dyc > 0.05 else "") if abs(dyc) >= abs(dxc) \
+        else ("left of" if dxc < -0.05 else "right of" if dxc > 0.05 else "")
+    return share, side
+
 def describe(spec: dict | None) -> str:
     """What the picture for this spec shows, stated plainly and only from
     what the renderer draws."""
@@ -398,14 +468,26 @@ def describe(spec: dict | None) -> str:
     lines.append(f"About {p['count']} thin lines in {_names(s['palette'])}: {flow}.")
     if f["turbulence"] >= 0.4 and f["type"] != "curl":
         lines.append("Away from the centre the lines are ruffled by turbulence.")
+    # The empty area round the centre, measured on the strands as drawn
+    # (2026-12-29: strands from the edges ran out of steps above the circle,
+    # leaving a large dark area the words had called "lines stop at its rim").
+    void = _empty_around_centre(s)
+    gap = ""
+    if void:
+        share, side = void
+        gap = (f"the lines leave a dark empty area round it, about {round(share * 100)}% of the picture"
+               + (f", mostly {side} it" if side else ""))
     if c["radius"] > 0:
         shape = "oval" if s["squash"] < 0.95 or c["mouth"] > 0.05 else "circle"
         lines.append(f"A solid {colour_name(c['color'])} {shape} at that centre, "
-                     f"about {round(c['radius'] * 200)}% of the picture's height across; the lines stop at its rim.")
+                     f"about {round(c['radius'] * 200)}% of the picture's height across; "
+                     + (gap + "." if gap else "the lines reach its rim."))
         if c["spark"]:
             lines.append(f"Inside it, a small {colour_name(c['spark'])} dot, right of its middle and a little above.")
         if c["flare"] > 0.05:
             lines.append(f"Light glows out from inside it ({colour_name(c['flare_color'])}).")
+    elif gap:
+        lines.append(gap.replace("round it", "round the centre").capitalize() + ".")
     if s["symmetry"] > 1:
         lines.append(f"The lines repeat with {s['symmetry']}-fold symmetry.")
     if s["glow"] >= 0.5:
