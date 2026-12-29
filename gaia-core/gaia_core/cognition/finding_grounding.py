@@ -616,8 +616,15 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
         # idr0.1.1: what she says is in her picture is a statement to check too.
         claims = list(dict.fromkeys((extract_claims(reply, generate, question, scope="picture") or [])
                                     + list(claims)))
+    asked = _ASKED_RE.search(evidence or "") if picture else None
+    logger.info("Claim check: her picture %s; asked for %r; question %r",
+                "in the evidence" if picture else "not in the evidence",
+                asked.group(1)[:60] if asked else None, (question or "")[:80])
     for claim in claims[:max_claims]:
-        if picture and picture_absent(claim, evidence, question, reply):
+        absent = picture and picture_absent(claim, evidence, question, reply)
+        if picture:
+            logger.info("Claim check: %r %s", claim[:60], "isn't in her picture" if absent else "not judged absent")
+        if absent:
             results.append({"claim": claim, "status": CONFIRMED, "call": "her picture",
                             "evidence": evidence[:2000]})
             if stop_on_confirmed:
