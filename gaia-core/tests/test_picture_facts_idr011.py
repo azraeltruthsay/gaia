@@ -52,3 +52,12 @@ def test_turn_evidence_carries_the_picture_facts(sketches):
              tool_routing=NS(execution_result=NS(output=out)))
     ev = fg.turn_evidence(pkt)
     assert "small white dot" in ev and fg.has_lookup(ev)
+
+
+def test_a_long_lookup_first_doesnt_push_the_picture_out(sketches):
+    out = {"ok": True, "id": SID, "image": f"{sketches}/{SID}.png"}
+    long = NS(key="web_grounding", value="x " * 4000)
+    pkt = NS(content=NS(data_fields=[long]), header=NS(session_id="conv-1"),
+             tool_routing=NS(execution_result=NS(output=out)))
+    ev = fg.turn_evidence(pkt)
+    assert ev.startswith(fg.PICTURE_MARK) and "small white dot" in ev

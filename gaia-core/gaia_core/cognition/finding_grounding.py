@@ -66,18 +66,24 @@ def turn_evidence(packet: Any, limit: int = EVIDENCE_CHARS) -> str:
                 world = val
     except Exception:
         logger.debug("turn_evidence: could not read the packet", exc_info=True)
+    routed_text = ""
     try:
         routed = getattr(getattr(packet, "tool_routing", None), "execution_result", None)
         out = getattr(routed, "output", None)
-        if out and not parts:
+        if out:
             from gaia_common.utils.tool_call_parser import tool_result_text
-            parts.append(tool_result_text(out, limit=limit))
+            routed_text = tool_result_text(out, limit=limit)
+            if not parts:
+                parts.append(routed_text)
     except Exception:
         pass
     try:
-        facts = picture_facts("\n".join(parts), str(getattr(getattr(packet, "header", None), "session_id", "") or ""))
+        # First, so a long lookup can't push it past the limit (2026-12-29:
+        # a knowledge result came first and her picture's facts were lost).
+        facts = picture_facts("\n".join(parts + [routed_text]),
+                              str(getattr(getattr(packet, "header", None), "session_id", "") or ""))
         if facts:
-            parts.append(facts)
+            parts.insert(0, facts)
     except Exception:
         logger.debug("turn_evidence: picture facts failed", exc_info=True)
     text = "\n\n".join(p for p in parts if p.strip())
