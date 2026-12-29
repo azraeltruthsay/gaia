@@ -203,6 +203,14 @@ def remember_seen(session_id: Optional[str], location: str) -> None:
     _SEEN[session_id] = (location, time.time(), 0, "")
 
 
+def seen_picture(session_id: Optional[str]) -> Optional[str]:
+    """The picture she last saw in this conversation (within the TTL), or None."""
+    got = _SEEN.get(session_id or "")
+    if not got or time.time() - got[1] > SEEN_TTL_S:
+        return None
+    return got[0]
+
+
 def picture_for_followup(session_id: Optional[str], text: str) -> Optional[str]:
     """The picture she saw earlier in this conversation, if this message is
     about it: picture words, or "it"/"that" on the very next turn. A prompt

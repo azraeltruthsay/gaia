@@ -339,3 +339,78 @@ def modulate(base: dict, state: dict) -> dict:
     if state.get("alarm"):
         spec["palette"] = spec["palette"][:-1] + ["#e2603f"]
     return spec
+
+
+# ── What a picture shows, in words (idr0.1.1) ──────────────────────────
+# The renderer is deterministic, so code can say what a spec draws. Checks of
+# what she says about her picture compare against this; she isn't shown it
+# (she describes the picture from seeing it).
+
+def colour_name(hex_colour: str) -> str:
+    """A plain name for a colour: 'dark blue', 'pale gold', 'white'."""
+    import colorsys
+    r, g, b = (v / 255 for v in _color(hex_colour, "#000000"))
+    h, light, sat = colorsys.rgb_to_hls(r, g, b)
+    if sat < 0.15 or max(r, g, b) - min(r, g, b) < 0.06:
+        base = ("black" if light < 0.12 else "dark grey" if light < 0.35 else "grey" if light < 0.65
+                else "light grey" if light < 0.9 else "white")
+        return base
+    deg = h * 360
+    hue = ("red" if deg < 15 or deg >= 345 else "orange" if deg < 40 else "gold" if deg < 55
+           else "yellow" if deg < 70 else "green" if deg < 160 else "teal" if deg < 190
+           else "blue" if deg < 250 else "purple" if deg < 290 else "pink")
+    shade = "very dark " if light < 0.18 else "dark " if light < 0.38 else "pale " if light > 0.72 else ""
+    return f"{shade}{hue}"
+
+
+def _where(x: float, y: float) -> str:
+    v = "upper " if y < 0.4 else "lower " if y > 0.6 else ""
+    hz = "left" if x < 0.4 else "right" if x > 0.6 else ""
+    if not v and not hz:
+        return "the middle"
+    return f"the {v}{hz or 'middle'}".strip() if hz else f"the {v}middle"
+
+
+def _names(colours) -> str:
+    out = []
+    for c in colours:
+        n = colour_name(c)
+        if n not in out:
+            out.append(n)
+    return ", ".join(out[:-1]) + (" and " if len(out) > 1 else "") + out[-1] if out else ""
+
+
+def describe(spec: dict | None) -> str:
+    """What the picture for this spec shows, stated plainly and only from
+    what the renderer draws."""
+    s, _ = normalize(spec)
+    f, p, c = s["field"], s["particles"], s["core"]
+    where = _where(*f["center"])
+    lines = [f"Background: {colour_name(s['background'])} ({s['background']})."]
+    flow = {
+        # a still can't show which way a line flows: what is seen, not the motion
+        "spiral": f"lines spiralling round a centre in {where}",
+        "vortex": f"lines circling round a centre in {where}",
+        "radial": f"lines radiating from a centre in {where}",
+        "waves": "lines running across the picture in waves",
+        "curl": "lines wandering in swirls, with no single centre",
+    }[f["type"]]
+    lines.append(f"About {p['count']} thin lines in {_names(s['palette'])}: {flow}.")
+    if f["turbulence"] >= 0.4 and f["type"] != "curl":
+        lines.append("Away from the centre the lines are ruffled by turbulence.")
+    if c["radius"] > 0:
+        shape = "oval" if s["squash"] < 0.95 or c["mouth"] > 0.05 else "circle"
+        lines.append(f"A solid {colour_name(c['color'])} {shape} at that centre, "
+                     f"about {round(c['radius'] * 200)}% of the picture's height across; the lines stop at its rim.")
+        if c["spark"]:
+            lines.append(f"Inside it, a small {colour_name(c['spark'])} dot, right of its middle and a little above.")
+        if c["flare"] > 0.05:
+            lines.append(f"Light glows out from inside it ({colour_name(c['flare_color'])}).")
+    if s["symmetry"] > 1:
+        lines.append(f"The lines repeat with {s['symmetry']}-fold symmetry.")
+    if s["glow"] >= 0.5:
+        lines.append("The lines have a soft glow.")
+    if s["stars"]:
+        lines.append(f"About {s['stars']} tiny faint dots scattered like stars.")
+    lines.append("Nothing else is drawn: no objects, figures, horizon or landscape.")
+    return " ".join(lines)
