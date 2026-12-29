@@ -92,3 +92,13 @@ def test_describing_what_is_drawn_as_it_is_not_the_heron():
     q = "Did you draw the heron?"
     reply = "It's a circle and some lines, not what you asked for."
     assert not fg.picture_absent("It's a circle and some lines", EV, q, reply)
+
+
+def test_the_rest_of_the_evidence_naming_the_heron_doesnt_count_as_drawn():
+    # live 2026-12-29: the conversation record ("draw me ... a heron") came after the facts
+    ev = (EV + "\n\n[From this conversation] They asked: Would you draw me a picture of a heron "
+          "standing in a calm pond at dusk?\n\n[sketch]\n{\"id\": \"x\"}")
+    q = "Tell me about the heron in your picture. What is it doing, and what colour are its feathers?"
+    reply = "The heron is standing perfectly still, watching the water. Its feathers are a pale gold."
+    assert fg.picture_absent("The heron is standing perfectly still, watching the water.", ev, q, reply)
+    assert fg.picture_absent("Its feathers are a pale gold, almost white in this light.", ev, q, reply)

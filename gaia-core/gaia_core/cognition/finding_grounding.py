@@ -146,7 +146,12 @@ def picture_absent(claim: str, evidence: str, question: str = "", reply: str = "
         return False
     if _INTERPRETIVE_RE.search(claim):
         return False
-    described = (evidence.split("]", 1)[1] if "]" in evidence else evidence).lower()
+    # Only the picture's own facts: the rest of the evidence (the record of
+    # this conversation, a lookup) says "heron" because she was asked for
+    # one (2026-12-29: "The heron is standing perfectly still" went out).
+    block = evidence[evidence.index(PICTURE_MARK):] if PICTURE_MARK in evidence else evidence
+    block = block.split("]", 1)[1] if "]" in block else block
+    described = block.split("\n\n", 1)[0].lower()
     low = claim.lower()
     # the things asked for: the noun ending each article phrase ("a heron",
     # "a calm pond"), not every word ("calm", "dusk")
