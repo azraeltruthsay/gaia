@@ -112,7 +112,49 @@ def picture_facts(tool_text: str, session_id: str = "") -> str:
     except (OSError, ValueError):
         return ""
     from gaia_common.utils.visual_language import describe
-    return f"[what her picture {rec.get('id', '')} shows]\n{describe(rec.get('used') or rec.get('spec'))}"
+    asked = " ".join(str(rec.get("title") or "").split())[:160]
+    head = f"{PICTURE_MARK} {rec.get('id', '')} shows" + (f"; asked for: {asked}" if asked else "")
+    return f"{head}]\n{describe(rec.get('used') or rec.get('spec'))}"
+
+
+PICTURE_MARK = "[what her picture"
+_ASKED_RE = re.compile(r"\[what her picture \S* shows; asked for: ([^\]]*)\]")
+# Words a description uses: something asked for that is one of these may be drawn.
+_DRAWN_WORDS = frozenset(
+    "line lines circle oval dot dots centre center background star stars glow light wave waves spiral "
+    "vortex strand strands field colour color ring swirl swirls".split())
+_INTERPRETIVE_RE = re.compile(
+    r"\b(evok\w*|suggest\w*|captur\w*|feel\w*|felt|mood|hint\w*|remind\w*|recall\w*|like|as if|hope\w*|"
+    r"mean\w*|meant|intend\w*|want\w*|wish\w*|imagin\w*|abstract\w*|idea|essence|spirit|sense)\b", re.I)
+_NEGATED_RE = re.compile(r"\b(not|isn't|isnt|no|never|than|instead|rather|without|can't|cannot|doesn't|"
+                         r"don't|couldn't|wasn't)\b", re.I)
+
+
+def picture_absent(claim: str, evidence: str) -> bool:
+    """idr0.1.1: the claim speaks of something she was asked to draw as being
+    in her picture ("the heron's feathers"), and the description, complete by
+    construction, has no such thing. Negations, comparisons ("more like a
+    star than a heron") and interpretations ("it evokes a heron") don't count."""
+    m = _ASKED_RE.search(evidence or "")
+    if not m or not claim:
+        return False
+    if _INTERPRETIVE_RE.search(claim):
+        return False
+    described = (evidence.split("]", 1)[1] if "]" in evidence else evidence).lower()
+    low = claim.lower()
+    # the things asked for: the noun ending each article phrase ("a heron",
+    # "a calm pond"), not every word ("calm", "dusk")
+    things = {(g[0] if len(g) > 1 and re.search(r"(?:ing|ed)$", g[-1]) else g[-1])
+              for g in (ph.split() for ph in re.findall(
+        r"\b(?:a|an|the|some|two|three)\s+((?:[a-z]+\s+)?[a-z]{3,})\b", m.group(1).lower()))}
+    for w in sorted(things):
+        if w in _DRAWN_WORDS or w in _NOT_A_NOUN or re.search(rf"\b{w}", described):
+            continue
+        for hit in re.finditer(rf"\b(?:the|a|an|its|my|her|this|that)\s+(?:\w+\s+)?{w}(?:'s|s)?\b", low):
+            before = " ".join(low[:hit.start()].split()[-6:])
+            if not _NEGATED_RE.search(before + " " + hit.group(0)):
+                return True
+    return False
 
 
 WORLD_MARK = "[world state]"
@@ -479,6 +521,16 @@ _EXTRACT_ALL_PROMPT = (
 )
 
 
+# idr0.1.1: statements about the picture she made, wishes included ("I'd
+# colour the heron's feathers" says there is a heron).
+_EXTRACT_PICTURE_PROMPT = (
+    "Below are a question GAIA was asked and the reply she gave about a picture she made. List the "
+    "statements in the reply that say what is in the picture or how it looks, including what she would "
+    "change in it. Quote each one word for word from the reply, one per line. If there are none, write NONE."
+    "\n\nQUESTION:\n{question}\n\nREPLY:\n{reply}"
+)
+
+
 def extract_self_claims(reply: str, generate, question: str = "") -> list:
     """Her statements about herself, quoted from the reply (a model lists
     them; code keeps only quotes that are really in the reply)."""
@@ -491,7 +543,7 @@ def extract_claims(reply: str, generate, question: str = "", scope: str = "self"
     caller may fall back to splitting sentences); [] when there are none."""
     if not (reply or "").strip():
         return []
-    prompt = _EXTRACT_ALL_PROMPT if scope == "all" else _EXTRACT_PROMPT
+    prompt = {"all": _EXTRACT_ALL_PROMPT, "picture": _EXTRACT_PICTURE_PROMPT}.get(scope, _EXTRACT_PROMPT)
     try:
         raw = generate([{"role": "user", "content": prompt.format(
             question=(question or "(not given)")[:500], reply=reply[:2500])}]) or ""
@@ -524,7 +576,18 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
     _QUESTIONS_MEMO.clear()   # reuse within this check only (turn evidence, then a lookup)
     claims = (extract_self_claims(reply, generate, question) if scope == "self"
               else extract_claims(reply, generate, question, scope=scope) or [])
+    picture = PICTURE_MARK in (evidence or "")
+    if picture:
+        # idr0.1.1: what she says is in her picture is a statement to check too.
+        claims = list(dict.fromkeys((extract_claims(reply, generate, question, scope="picture") or [])
+                                    + list(claims)))
     for claim in claims[:max_claims]:
+        if picture and picture_absent(claim, evidence):
+            results.append({"claim": claim, "status": CONFIRMED, "call": "her picture",
+                            "evidence": evidence[:2000]})
+            if stop_on_confirmed:
+                break
+            continue
         if has_lookup(evidence) and confirm(claim, reply, evidence, question, generate) == REJECTED:
             results.append({"claim": claim, "status": "backed", "call": "", "evidence": ""})
             continue

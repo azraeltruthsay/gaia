@@ -45,12 +45,19 @@ def enabled() -> bool:
     return os.environ.get("PRE_SEND_CHECK", "1").lower() not in ("0", "false", "no", "off")
 
 
-def applies(source: str, session_id: str, intent: str, question: str, casual: bool) -> bool:
+def applies(source: str, session_id: str, intent: str, question: str, casual: bool,
+            about_her_picture: bool = False) -> bool:
     """Person-facing (or a Samvega replay, so verification sees what people
-    see), not social, not empty."""
-    if not enabled() or not (question or "").strip() or casual:
+    see), not social, not empty. A reply about a picture she made is checked
+    whatever the turn's intent (idr0.1.1: 'is it how you wanted it to look?'
+    is chat, and she invented what it showed)."""
+    if not enabled() or not (question or "").strip():
         return False
     if source not in PERSON_FACING and not (session_id or "").startswith("samvega-replay-"):
+        return False
+    if about_her_picture:
+        return True
+    if casual:
         return False
     try:
         # 751u: answered from the people record, by who is asking, which no
