@@ -87,6 +87,7 @@ def test_describe_says_what_the_renderer_draws():
     assert "dark blue (#2a3b4c)" in d and "About 800 thin lines" in d
     assert "radiating from a centre in the lower middle" in d
     assert "A solid very dark blue circle at that centre" in d and "small white dot" in d
+    assert "the lines reach its rim" in d
     assert "50 tiny faint dots" in d and "soft glow" in d
     assert d.endswith("Nothing else is drawn: no objects, figures, horizon or landscape.")
 
@@ -102,3 +103,11 @@ def test_colour_names():
     assert colour_name("#ffffff") == "white" and colour_name("#000000") == "black"
     assert colour_name("#1e2a3a") == "very dark blue" and colour_name("#e8915a") == "orange"
     assert colour_name("#808080") == "grey"
+
+
+def test_describe_sees_lines_that_stop_short_of_the_centre():
+    # 2026-12-29: strands from the edges ran out of steps half way in
+    from gaia_common.utils.visual_language import describe
+    d = describe({"field": {"type": "radial", "center": [0.5, 0.75], "twist": 0.3, "turbulence": 0.15},
+                  "particles": {"count": 800, "steps": 120, "start": "edge"}, "core": {"radius": 0.08}})
+    assert "dark empty area round it" in d and "mostly above it" in d and "reach its rim" not in d
