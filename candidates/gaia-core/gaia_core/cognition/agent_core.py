@@ -7050,7 +7050,10 @@ Start your response with the first line of the file."""
         question = packet.content.original_prompt or user_input or ""
         try:
             from gaia_core.cognition import pre_send_check
-            if not pre_send_check.applies(source, session_id, intent, question, casual):
+            from gaia_core.cognition.finding_grounding import PICTURE_MARK
+            evidence = turn_evidence(packet)
+            if not pre_send_check.applies(source, session_id, intent, question, casual,
+                                          about_her_picture=PICTURE_MARK in evidence):
                 return reply, "skipped"
             history = None
             try:
@@ -7059,7 +7062,7 @@ Start your response with the first line of the file."""
             except Exception:
                 pass
             text, outcome = pre_send_check.check_before_sending(
-                question, reply, turn_evidence(packet), self.model_pool, session_id=session_id,
+                question, reply, evidence, self.model_pool, session_id=session_id,
                 history=history)
             if outcome != "skipped":
                 try:
