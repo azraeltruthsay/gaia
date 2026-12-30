@@ -124,6 +124,7 @@ def picture_facts(tool_text: str, session_id: str = "") -> str:
 
 
 PICTURE_MARK = "[what her picture"
+PICTURE_CALL = "her picture"
 _ASKED_RE = re.compile(r"\[what her picture \S* shows; asked for: ([^\]]*)\]")
 # Words a description uses: something asked for that is one of these may be drawn.
 _DRAWN_WORDS = frozenset(
@@ -131,7 +132,11 @@ _DRAWN_WORDS = frozenset(
     "vortex strand strands field colour color ring swirl swirls".split())
 _INTERPRETIVE_RE = re.compile(
     r"\b(evok\w*|suggest\w*|feel\w*|felt|mood|hint\w*|remind\w*|recall\w*|like|as if|hope\w*|"
-    r"mean\w*|meant|intend\w*|want\w*|wish\w*|imagin\w*|abstract\w*|idea|essence|spirit|sense)\b", re.I)
+    r"mean\w*|meant|intend\w*|want\w*|wish\w*|imagin\w*|abstract\w*|idea|essence|spirit|sense|"
+    # her reading of the picture as the thing (2026-12-30: "a heron reduced to
+    # its essential geometry", "the heron is represented by two circles")
+    r"represent\w*|reduc\w*|stands? for|symboli\w*|interpret\w*|translat\w*|"
+    r"my (?:own )?(?:visual )?language|my version|my take)\b", re.I)
 _NEGATED_RE = re.compile(r"\b(not|isn't|isnt|no|never|than|instead|rather|without|can't|cannot|doesn't|"
                          r"don't|couldn't|wasn't)\b", re.I)
 
@@ -141,11 +146,16 @@ def picture_absent(claim: str, evidence: str, question: str = "", reply: str = "
     in her picture ("the heron's feathers"), and the description, complete by
     construction, has no such thing. Negations, comparisons ("more like a
     star than a heron") and interpretations ("it evokes a heron") don't count."""
+    return absent_thing(claim, evidence, question, reply) is not None
+
+
+def absent_thing(claim: str, evidence: str, question: str = "", reply: str = ""):
+    """The thing picture_absent found missing ("heron"), or None."""
     m = _ASKED_RE.search(evidence or "")
     if not m or not claim:
-        return False
+        return None
     if _INTERPRETIVE_RE.search(claim):
-        return False
+        return None
     # Only the picture's own facts: the rest of the evidence (the record of
     # this conversation, a lookup) says "heron" because she was asked for
     # one (2026-12-29: "The heron is standing perfectly still" went out).
@@ -161,16 +171,43 @@ def picture_absent(claim: str, evidence: str, question: str = "", reply: str = "
     for w in sorted(things):
         if w in _DRAWN_WORDS or w in _NOT_A_NOUN or re.search(rf"\b{w}", described):
             continue
+        if _maps(w, (reply or claim).lower()):
+            continue      # she said what in the picture stands for it: her reading
         if _named_as_there(w, low):
-            return True
+            return w
         # "Tell me about the heron in your picture" -> "it's just standing
         # there ... its feathers" (2026-12-29): the question names it, she
         # answers about "it" and never says it isn't there.
         if (_named_as_there(w, (question or "").lower()) and _POINTS_RE.search(low)
                 and not _SHAPE_WORDS.intersection(re.findall(r"[a-z]+", low))
                 and not _denied(w, (reply or claim).lower())):
-            return True
-    return False
+            return w
+    return None
+
+
+def _maps(w: str, text: str) -> bool:
+    """She says what in the picture stands for the thing ("the heron is
+    represented by two circles", "the heron isn't a literal bird — it's that
+    single white circle", "my heron reduced to its essential geometry")."""
+    shapes = "|".join(sorted(_SHAPE_WORDS))
+    return bool(re.search(
+        rf"\b{w}(?:'s|s)?\b[^.!?]{{0,60}}\b(?:represent\w*|reduc\w*|stands? for|symboli\w*|"
+        rf"(?:is|it's|it is|as)\s+(?:that|the|this|a|my)\s+[^.!?]{{0,30}}\b(?:{shapes})\b)"
+        rf"|\b(?:represent\w*|stands? for|symboli\w*)\b[^.!?]{{0,40}}\b{w}\b"
+        rf"|\bmy (?:own )?(?:visual )?language\b[^.!?]{{0,40}}\b{w}\b", text))
+
+
+def picture_line(thing: str, evidence: str) -> str:
+    """Plain words for a statement about her picture that didn't hold: what
+    isn't drawn, and what is (from the facts; no colour codes)."""
+    m = re.search(re.escape(PICTURE_MARK) + r"[^\]]*\]\n?([^\n]*)", evidence or "")
+    facts = (m.group(1) if m else "").lower()
+    drawn = [name for key, name in (("lines", "lines"), ("circle", "a circle"), ("oval", "an oval"),
+                                    (" dot", "a small dot"), ("stars", "faint dots like stars"))
+             if key in facts]
+    what = (", ".join(drawn[:-1]) + " and " + drawn[-1]) if len(drawn) > 1 else (drawn[0] if drawn else "")
+    line = f"To be plain about it: there's no {thing} actually drawn in my picture"
+    return line + (f"; what's there is {what}." if what else ".")
 
 
 # The shapes her pictures are made of: "it's a circle and some lines" is
@@ -630,8 +667,9 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
         if picture:
             logger.info("Claim check: %r %s", claim[:60], "isn't in her picture" if absent else "not judged absent")
         if absent:
-            results.append({"claim": claim, "status": CONFIRMED, "call": "her picture",
-                            "evidence": evidence[:2000]})
+            results.append({"claim": claim, "status": CONFIRMED, "call": PICTURE_CALL,
+                            "evidence": evidence[:2000],
+                            "absent": absent_thing(claim, evidence, question, reply)})
             if stop_on_confirmed:
                 break
             continue

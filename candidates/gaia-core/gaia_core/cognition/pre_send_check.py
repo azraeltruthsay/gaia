@@ -148,7 +148,10 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
     # says which tools exist, not which she uses most; rewritten from it,
     # "the ones I reach for most are [all 17]" passed the check (2026-11-22).
     # Asked of the source alone, no claim shown: nothing to agree with.
-    if not source_answers(question, ev, generate):
+    # idr0.1.1: her picture's facts are complete by construction, so they
+    # answer what is in it, absence included ("is there a heron?": no).
+    picture = call == fg.PICTURE_CALL
+    if not picture and not source_answers(question, ev, generate):
         logger.info("Pre-send check: \"%s\" didn't hold up, but %s doesn't answer the question; draft kept "
                     "for the audit, %.1fs", r["claim"][:80], call or "the evidence", time.time() - t0)
         return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
@@ -166,7 +169,29 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
         return new, "regrounded"
     logger.info("Pre-send check: \"%s\" didn't hold up and no rewrite did; draft kept for the audit, %.1fs",
                 r["claim"][:80], time.time() - t0)
+    if picture:
+        return _picture_unsupported(reply, r, ev, question, t0)
     return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
+
+
+def _picture_unsupported(reply: str, r: dict, ev: str, question: str, t0: float) -> Tuple[str, str]:
+    """A statement about her picture that its facts contradict, with no
+    rewrite that held: the claim gives way to what is drawn (under the same
+    flag as the conversation hedge). The facts are complete, as the chat
+    record is, so this isn't a page that merely doesn't say it."""
+    from gaia_core.cognition import conversation_grounding as cg
+    from gaia_core.cognition import finding_grounding as fg
+    if not cg.hedge_enabled():
+        return reply, "kept"
+    line = fg.picture_line(r.get("absent") or "such thing", ev)
+    rest = cg._without(reply, r["claim"])
+    # Every sentence the facts contradict goes, not only the first one found.
+    sentences = re.split(r"(?<=[.!?])\s+", rest.strip())
+    rest = " ".join(x for x in sentences if x and not fg.picture_absent(x, ev, question, reply))
+    # What she said that holds stays, even a short "I see a dark circle".
+    text = line if len(cg._content(rest)) < 3 else f"{rest}\n\n{line}"
+    logger.info("Pre-send check: hedged in place of \"%s\" (her picture), %.1fs", r["claim"][:80], time.time() - t0)
+    return text, "hedged"
 
 
 def _unsupported(reply: str, claim: str, question: str, conversation: bool, t0: float) -> Tuple[str, str]:
