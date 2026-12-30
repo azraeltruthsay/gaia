@@ -77,3 +77,18 @@ def test_what_she_said_that_holds_stays(monkeypatch):
     text, outcome = psc._picture_unsupported("I see a dark circle with a white dot. " + INVENTED, r, EV, Q, 0)
     assert outcome == "hedged" and text.startswith("I see a dark circle with a white dot.")
     assert "pale gold" not in text and "no heron actually drawn" in text
+
+
+TURN1 = "The dot is the heron, the circle the pond, the waves the ripples of dusk."
+
+
+def test_the_dot_is_the_heron_is_her_reading():
+    # live 2026-12-30: caught and replaced, though it says what stands for what
+    assert not fg.picture_absent(TURN1, EV, "Draw a heron and tell me what you see.", TURN1)
+    assert not fg.picture_absent("that circle is my heron", EV, Q, "that circle is my heron")
+
+
+def test_a_heron_said_to_be_there_is_still_caught_after_a_shape():
+    # "the dot is bright, and the heron is standing in it": no mapping
+    reply = "The dot is bright. The heron is standing beside it, its feathers grey."
+    assert fg.picture_absent("The heron is standing beside it, its feathers grey.", EV, Q, reply)
