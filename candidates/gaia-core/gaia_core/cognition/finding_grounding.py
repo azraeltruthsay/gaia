@@ -194,7 +194,11 @@ def _maps(w: str, text: str) -> bool:
         rf"\b{w}(?:'s|s)?\b[^.!?]{{0,60}}\b(?:represent\w*|reduc\w*|stands? for|symboli\w*|"
         rf"(?:is|it's|it is|as)\s+(?:that|the|this|a|my)\s+[^.!?]{{0,30}}\b(?:{shapes})\b)"
         rf"|\b(?:represent\w*|stands? for|symboli\w*)\b[^.!?]{{0,40}}\b{w}\b"
-        rf"|\bmy (?:own )?(?:visual )?language\b[^.!?]{{0,40}}\b{w}\b", text))
+        rf"|\bmy (?:own )?(?:visual )?language\b[^.!?]{{0,40}}\b{w}\b"
+        # the other way round: "the dot is the heron", "that circle is my heron"
+        # ("the dot is the heron, the circle the pond": the verb can drop in a list)
+        rf"|\b(?:{shapes})\s+(?:(?:is|are|stands? for|becomes?|could be)\s+)?(?:the|my|a|its|her)\s+(?:\w+\s+)?{w}\b",
+        text))
 
 
 def picture_line(thing: str, evidence: str) -> str:
