@@ -912,8 +912,16 @@ class StudyModeManager:
             return False
 
         try:
-            shutil.rmtree(adapter_dir)
-            logger.info(f"Deleted adapter: {adapter_name} from tier {tier}")
+            # 9yd2.1: deleting an adapter archives it. Her tools can't undo
+            # her irreversibly (Azrael 2026-12-30: a hard stop in code, not a
+            # drive in her mind); the folder is beside the tiers, never loaded.
+            from datetime import datetime, timezone
+            archive = self.adapter_base_dir / "_archived"
+            archive.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            dest = archive / f"{tier_dir.name}-{adapter_name}-{stamp}"
+            shutil.move(str(adapter_dir), str(dest))
+            logger.info(f"Archived adapter: {adapter_name} from tier {tier} -> {dest}")
             return True
         except Exception as e:
             logger.error(f"Error deleting adapter {adapter_name}: {e}")

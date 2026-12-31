@@ -292,3 +292,19 @@ def test_find_that_runs_or_writes_is_refused(cmd):
 
 def test_plain_find_still_runs():
     _shield()._validate_shell_command("find /knowledge -name notes.md")
+
+
+@pytest.mark.parametrize("path", [
+    "/knowledge/system_reference/core_identity.json",
+    "/knowledge/primer/gaia_primer.md",
+    "/shared/journals/cognition/2026/12/x.md",
+    "/knowledge/mempalace/conversations/discord_dm_1.jsonl",
+])
+def test_her_continuity_isnt_written_by_her_tools(path):
+    # 9yd2.1: whatever is approved
+    with pytest.raises(ValueError):
+        _shield().validate_against_blast_shield("write_file", {"path": path, "content": "x"})
+
+
+def test_her_other_notes_stay_writable():
+    _shield().validate_against_blast_shield("write_file", {"path": "/knowledge/notes/today.md", "content": "x"})
