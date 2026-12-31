@@ -231,8 +231,9 @@ class ApprovalStore:
             self._block(cmd, f"interpreter with arguments ({base_cmd})")
 
         # Find with exec
-        if base_cmd == "find" and ({"-exec", "-execdir", "-delete"} & flags):
-            self._block(cmd, "find with exec/delete")
+        if base_cmd == "find" and ({"-exec", "-execdir", "-delete", "-ok", "-okdir",
+                                     "-fprint", "-fprint0", "-fprintf", "-fls"} & flags):
+            self._block(cmd, "find that runs or writes")
 
     def _validate_path(self, path: str):
         """Validate file paths using normalization and symlink resolution."""
