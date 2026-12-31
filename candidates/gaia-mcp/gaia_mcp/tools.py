@@ -1769,7 +1769,9 @@ def _palace_navigate_impl(params: dict) -> dict:
 def _palace_read_impl(params: dict) -> dict:
     """Read a library document (blueprint, tool page, contract, core
     document), in parts. Never opens a restricted shelf (zbwe)."""
-    doc = next((str(params[k]) for k in ("doc", "document", "name", "file", "title", "filename", "query")
+    # 9yd2: she asks for doc_id ("Continuity" read as "no such document")
+    doc = next((str(params[k]) for k in ("doc", "doc_id", "id", "doc_name", "document", "name", "file",
+                                           "title", "filename", "query")
                 if str(params.get(k) or "").strip()), "")
     wing = params.get("wing")
     room = params.get("room") or params.get("section") or params.get("shelf")
