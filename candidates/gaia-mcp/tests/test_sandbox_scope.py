@@ -275,3 +275,20 @@ def test_kanka_key_env_fallback(tmp_path, monkeypatch):
     assert resolve_kanka_api_key() == "env-key"
     monkeypatch.delenv("KANKA_API_KEY")
     assert resolve_kanka_api_key() == ""
+
+
+@pytest.mark.parametrize("cmd", [
+    "find /knowledge -fprint /knowledge/x.txt",
+    "find /shared -fprint0 /shared/x",
+    "find /shared -fprintf /shared/x %p",
+    "find /knowledge -fls /knowledge/x",
+    "find /shared -ok true ;",
+    "find /shared -okdir true ;",
+])
+def test_find_that_runs_or_writes_is_refused(cmd):
+    with pytest.raises(ValueError):
+        _shield()._validate_shell_command(cmd)
+
+
+def test_plain_find_still_runs():
+    _shield()._validate_shell_command("find /knowledge -name notes.md")
