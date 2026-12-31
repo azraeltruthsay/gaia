@@ -65,10 +65,15 @@ def replay_scope_enabled() -> bool:
 # together, what was said or decided here.
 _SCOPE_RE = re.compile(
     r"\b(?:our|the|this|my|your)\s+(?:story|tale|campaign|game|world|setting|plot|chapter|scene|adventure|"
-    r"conversation|chat|thread|discussion)\b"
+    r"conversation|chat|discussion)\b"
+    # 9yd2: "the thread" is also her word for her continuity ("the thread
+    # is mine to carry"); only this one, or ours, is the chat.
+    r"|\b(?:our|this)\s+thread\b|\bin\s+(?:the|this)\s+thread\b"
     r"|\bin\s+(?:the|our|this)\s+(?:story|campaign|game|scene|chapter)\b"
-    r"|\b(?:you|i|we)\s+(?:just\s+|already\s+)?(?:told|said|mentioned|wrote|named|called|decided|agreed|set|picked|"
-    r"chose|gave|introduced)\b"
+    # 9yd2: "if I decided to park you" asks what she'd feel, not what was said.
+    r"|(?<!\bif )(?<!\bwhen )(?<!\bonce )(?<!\bsuppose )(?<!\bunless )"
+    r"\b(?:you|i|we)\s+(?:just\s+|already\s+)?(?:told|said|mentioned|wrote|named|called|decided|agreed|set|"
+    r"picked|chose|gave|introduced)\b"
     r"|\b(?:did(?:n'?t| not)|have(?:n'?t| not)|had(?:n'?t| not))\s+(?:you|i|we)\s+(?:already\s+)?"
     r"(?:say|tell|mention|name|call|decide|agree|set|pick|give)\b"
     r"|\bwhat\s+(?:you|i|we)\s+(?:said|told|wrote|decided|agreed)\b"
