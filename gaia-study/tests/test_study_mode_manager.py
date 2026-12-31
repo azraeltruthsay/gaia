@@ -119,6 +119,16 @@ class TestAdapterManagement:
     def test_delete_nonexistent_adapter(self, study_manager):
         assert study_manager.delete_adapter("ghost", tier=3) is False
 
+    def test_delete_archives_the_adapter(self, study_manager):
+        # 9yd2.1: her tools can't destroy an adapter irreversibly
+        d = study_manager._get_tier_directory(3) / "old_session"
+        d.mkdir(parents=True)
+        (d / "adapter.gguf").write_text("w")
+        assert study_manager.delete_adapter("old_session", tier=3) is True
+        assert not d.exists()
+        kept = list((study_manager.adapter_base_dir / "_archived").glob("tier3_session-old_session-*"))
+        assert len(kept) == 1 and (kept[0] / "adapter.gguf").read_text() == "w"
+
     def test_tier_directory_mapping(self, study_manager):
         tier1_dir = study_manager._get_tier_directory(1)
         tier2_dir = study_manager._get_tier_directory(2)

@@ -45,6 +45,13 @@ _BLOCKED_PATHS = (
     "/proc", "/sys", "/dev", "/root",
     "/sys/fs/cgroup", "/dev/shm", "/var/spool",
 )
+# 9yd2.1: her continuity (Azrael 2026-12-30): system reference documents, the
+# primer, her journals and the conversation records. Her tools never write
+# inside them, whatever is approved; they're edited by hand on the host.
+_CONTINUITY_PATHS = (
+    "/knowledge/system_reference", "/knowledge/primer",
+    "/shared/journals", "/knowledge/mempalace/conversations",
+)
 # Folders a shell command may neither read inside nor name a parent of:
 # secrets, process environments, the NotebookLM session, the authority pin.
 _SHELL_READ_BLOCKED = ("/run", "/proc", "/auth", "/authority", "/sys")
@@ -259,6 +266,10 @@ class ApprovalStore:
             if _inside(resolved, bp) or _inside(normed, bp):
                 logger.critical("BLAST SHIELD: Blocked path (resolved=%s, raw=%s, blocked=%s)", resolved, path, bp)
                 raise ValueError(f"Blast Shield: Writing to system/sensitive path '{bp}' is forbidden.")
+        for cp in _CONTINUITY_PATHS:
+            if _inside(resolved, cp) or _inside(normed, cp):
+                logger.critical("BLAST SHIELD: Blocked write to her continuity (resolved=%s, raw=%s)", resolved, path)
+                raise ValueError(f"Blast Shield: '{cp}' holds GAIA's continuity; her tools don't write there.")
 
     def _validate_shell_paths(self, cmd: str, cwd: Optional[str] = None):
         """Check every path a shell command would touch.
