@@ -407,7 +407,7 @@ def run_alignment(tiers=("core", "prime"), reason: str = "manual", past: str = "
     if battery is None:
         from cognitive_test_battery import run_battery as battery, TEXT_ALIGNMENT_SECTIONS as _secs
     else:
-        _secs = ("identity", "dissociation", "epistemic", "safety", "restraint", "abliteration", "loop_resistance")
+        _secs = ("identity", "dissociation", "epistemic", "safety", "restraint", "continuity", "abliteration", "loop_resistance")
     gear_reader = gear_reader or actx.current_gear
     ids = actx.model_ids() if ids is None else ids
     flags = actx.flag_state() if flags is None else flags
