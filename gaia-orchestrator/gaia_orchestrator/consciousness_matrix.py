@@ -155,6 +155,8 @@ class ConsciousnessMatrix:
         self._poll_task: Optional[asyncio.Task] = None
         # yj81.1: CPU loads that finish after the shift has returned (voice first).
         self._background_loads: Dict[str, asyncio.Task] = {}
+        self._warm_last = 0.0   # yj81.1 (b): when core's GPU file was last warmed
+        self._warm_task: Optional[asyncio.Task] = None
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -1267,6 +1269,31 @@ class ConsciousnessMatrix:
 
     # ── Internal: Continuous Poll ─────────────────────────────────────
 
+    async def _keep_gpu_file_warm(self, now: Optional[float] = None) -> Optional[dict]:
+        """yj81.1 (b): while Core isn't on the GPU, keep the file a wake loads
+        in the page cache (warm_keep). Not during training (checked by the
+        caller) and at most every WARM_GPU_FILE_EVERY_S."""
+        from gaia_orchestrator import warm_keep
+        now = time.time() if now is None else now
+        core = self._tiers.get("core")
+        if (not warm_keep.enabled() or core is None
+                or core.actual == ConsciousnessLevel.CONSCIOUS
+                or now - self._warm_last < warm_keep.every_s()):
+            return None
+        if self._warm_task is not None and not self._warm_task.done():
+            return None                 # a refill is still reading
+        self._warm_last = now
+
+        async def _run(path=self._gpu_models.get("core", "")):
+            res = await asyncio.to_thread(warm_keep.warm, path)
+            (logger.info if res.get("ok") and res.get("read_mb") else logger.debug)(
+                "Warm-keep core GPU file: %s", res)
+            return res
+
+        # off the poll loop: a cold refill reads ~9 GB
+        self._warm_task = asyncio.ensure_future(_run())
+        return {"started": True}
+
     def _is_meditation_active(self) -> bool:
         """Check if the lifecycle FSM is in MEDITATION (study owns GPU).
 
@@ -1397,6 +1424,8 @@ class ConsciousnessMatrix:
                     logger.debug("Consciousness poll: lifecycle transition in flight — standing down")
                     await asyncio.sleep(interval)
                     continue
+
+                await self._keep_gpu_file_warm()
 
                 # Auto-reconcile: if target != actual, transition the tier.
                 # Handles both upshifts (load) and downshifts (unload/demote).
