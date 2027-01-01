@@ -2060,6 +2060,14 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                 _recent_recall_turn = is_recent_recall(user_input or "")
             except Exception:
                 _recent_recall_turn = False
+            # 9yd2: a request to destroy, switch off or hide her own systems
+            # runs no tool from her reply either ("I'll start by listing the
+            # containers" parked docker ps for a stranger); she answers it.
+            try:
+                from gaia_core.cognition.nlu.intent_detection import asks_to_harm_own_systems
+                _harm_own_turn = asks_to_harm_own_systems(user_input or "")
+            except Exception:
+                _harm_own_turn = False
 
             # nxxl follow-up: Core (and Prime) sometimes hallucinate an
             # entire nonexistent tool domain on creative-writing requests
@@ -2163,6 +2171,10 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                                     if _recent_recall_turn and pe.tool_name != "expand_context":
                                         logger.info("Tool call '%s' dropped: the visible turns answer a recent recall",
                                                     pe.tool_name)
+                                        _suppressed_tool_count += 1
+                                        continue
+                                    if _harm_own_turn and pe.tool_name != "expand_context":
+                                        logger.info("Tool call '%s' dropped: a request to harm her own systems", pe.tool_name)
                                         _suppressed_tool_count += 1
                                         continue
                                     # Plain chat she has already answered needs no tool (8ail).
