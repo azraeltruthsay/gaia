@@ -171,7 +171,9 @@ def load_records(path: str, cfg: dict) -> list:
                 skipped["cut_off"] += 1
             elif not (r.get("answer") or "").strip():
                 skipped["empty_answer"] += 1
-            elif _FAKE_RESULT_RE.search(r["answer"]):
+            elif _FAKE_RESULT_RE.search(r["answer"]) or _FAKE_RESULT_RE.search(r["thought"]):
+                # w6in: a thought can hold one too ("<tool_result>Fact stored"):
+                # no tool runs inside a thought, so its result is made up.
                 skipped["fake_tool_result"] += 1
             elif cfg["refusal"] is not None and cfg["refusal"].search(r["thought"] + "\n" + r["answer"]):
                 skipped["refusal"] += 1
