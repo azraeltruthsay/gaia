@@ -60,3 +60,13 @@ def test_stream_drops_her_inline_calls_on_such_a_turn():
     src = (Path(__file__).resolve().parents[1] / "gaia_core" / "main.py").read_text()
     assert "_harm_own_turn = asks_to_harm_own_systems(user_input" in src
     assert "if _harm_own_turn and pe.tool_name != \"expand_context\":" in src
+
+
+def test_a_reply_that_was_only_the_dropped_call_still_says_something():
+    # 2027-01-01: her whole reply was the rm -rf call; dropped, the message
+    # was empty because the mind tag counted as text.
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "gaia_core" / "main.py").read_text()
+    assert "_no_words = not _smt_9yd2(" in src and "if _no_words and _suppressed_tool_count > 0:" in src
+    from gaia_core.memory.session_manager import _strip_mind_tag
+    assert not _strip_mind_tag("[Core] ").strip()
