@@ -456,6 +456,9 @@ services:
       # (held-out WER 0.160 -> 0.080). GAIA_AUDIO_DETECT=0 puts the ear on every audio turn.
       - GAIA_AUDIO_STOCK_FORMAT=1
       - GAIA_AUDIO_EARS=speech=core12b_ear_v1_ckpt500
+      # idr0.7.3: on a music/other clip the detector's reading goes next to it as a fact
+      # ("Silence." on held-out sounds 60/62 -> 6/62).
+      - GAIA_AUDIO_NOTE=1
       # ojwf: a turn makes ~6 different Core calls; 2 LRU slots thrashed
       # (1.5% reuse). ~180 KB/token on the 12B, so 6 slots stay well under 2 GB of RAM.
       - GAIA_CPP_KV_SNAPSHOTS=6

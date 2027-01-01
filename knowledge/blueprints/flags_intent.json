@@ -2042,6 +2042,22 @@
    "touches": [
     "gear"
    ]
+  },
+  "GAIA_AUDIO_NOTE": {
+   "does": "When an audio request's clips are music or other sound (gaia_engine.audio_detect), gaia_cpp adds '(Measured in this clip: sound is present, not speech, and it isn't silence.)' before the audio, so Core stops answering 'Silence.' to sound she can't recognise. Speech, silence and undecodable clips get nothing (idr0.7.3).",
+   "kind": "behavior",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "~20 tokens on audio turns; the detector reading is cached and shared with the ear choice"
+   },
+   "interacts_with": [
+    "GAIA_AUDIO_STOCK_FORMAT",
+    "GAIA_AUDIO_EARS"
+   ],
+   "measured_cost": "62 held-out non-speech clips (Core CPU): 'Silence' 60 -> 6; 53 restate the note, 3 invent 'Pink noise.' (2027-01-01)",
+   "touches": [
+    "prompt"
+   ]
   }
  }
 }
