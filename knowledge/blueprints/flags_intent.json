@@ -2011,6 +2011,22 @@
    "touches": [
     "gear"
    ]
+  },
+  "GAIA_CPP_CONTINUITY_REREAD_CPU": {
+   "does": "On the CPU, before saving the continuity state on release, re-read the conversation text into a KV that holds another request (a full prefill). Off (default): keep only the text and remove the stale state; the GPU always re-reads (yj81.1).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "on: a CPU prefill of the conversation text at each release"
+   },
+   "interacts_with": [
+    "GAIA_CPP_CONTINUITY",
+    "VOICE_FIRST_SHIFT"
+   ],
+   "measured_cost": "on: a wake waited 14.7 s for a 1934-token CPU re-read (2027-01-01 21:03)",
+   "touches": [
+    "gear"
+   ]
   }
  }
 }
