@@ -2027,6 +2027,21 @@
    "touches": [
     "gear"
    ]
+  },
+  "WARM_GPU_FILE": {
+   "does": "While Core isn't on the GPU (parked, sleep, gear 2), every WARM_GPU_FILE_EVERY_S the orchestrator reads the evicted pages of core-gpu.gguf back into the page cache (mincore + pread, rate-capped by WARM_GPU_FILE_MAX_MBPS), so a wake loads it from memory. Skipped during training and when memory is short (WARM_GPU_FILE_MIN_FREE_MB) (yj81.1).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "up to ~9 GB of reclaimable page cache; disk reads when the kernel has evicted it (~17 s at 537 MB/s uncapped, ~31 s at the 300 MB/s cap)"
+   },
+   "interacts_with": [
+    "VOICE_FIRST_SHIFT"
+   ],
+   "measured_cost": "Core GPU load from cache 7-11 s vs 48-52 s cold (2026-12-31/2027-01-01); a check of a cached file 0.1 s",
+   "touches": [
+    "gear"
+   ]
   }
  }
 }
