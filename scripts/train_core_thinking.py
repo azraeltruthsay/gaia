@@ -35,6 +35,7 @@ Usage (from gaia-study container):
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import logging
 import os
@@ -139,7 +140,9 @@ def render_target(tier: str, r: dict) -> str:
 # the stock teacher wraps answers in a made-up <tool_result> (13 of 51) or
 # signs off with a THOUGHT_SEED line. A fabricated result is dropped; a note to
 # herself is cut from the answer, so the adapter learns to answer plainly.
-_FAKE_RESULT_RE = re.compile(r"</?tool_(?:result|response)>|<tool_call>", re.I)
+# w6in: the 12B teacher also writes "<tool_call {...}></tool_call>", a shape no
+# parser reads; any tool-call text in an answer is dropped, as <tool_call> was.
+_FAKE_RESULT_RE = re.compile(r"</?tool_(?:result|response)>|<tool_call\b", re.I)
 _SELF_NOTE_RE = re.compile(r"^[ \t*_]*(?:THOUGHT_SEED|GOAL_SHIFT|Action: none)\b.*(?:\n|$)", re.I | re.M)
 
 
@@ -296,12 +299,24 @@ def main():
             log.error("%s tokenizes to %s, expected one token", marker, ids)
             return 1
 
-    records = load_records(args.data, cfg)
+    records = []
+    for path in args.data.split(","):   # w6in: teacher and her own thoughts, mixed
+        records += load_records(path.strip(), cfg)
     random.Random(7).shuffle(records)
-    holdout, train = records[:HOLDOUT], records[HOLDOUT:]
+    # Held out by user: a mix has two records for some prompts, and one must
+    # not be trained on while the other is evaluated.
+    held = []
+    for r in records:
+        if r["user"] not in held:
+            held.append(r["user"])
+        if len(held) == HOLDOUT:
+            break
+    holdout = [r for r in records if r["user"] in held]
+    train = [r for r in records if r["user"] not in held]
+    log.info("Sources: %s", dict(collections.Counter(r.get("source", "teacher") for r in train)))
     Path(args.out).mkdir(parents=True, exist_ok=True)
     with open(Path(args.out) / "holdout_users.json", "w") as f:
-        json.dump([r["user"] for r in holdout], f, indent=1)
+        json.dump(held, f, indent=1)
     samples = build_samples(train, tokenizer, args.tier, cfg)
     if not samples:
         log.error("No training samples")
