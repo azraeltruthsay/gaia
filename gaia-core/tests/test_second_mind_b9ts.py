@@ -199,6 +199,37 @@ def test_a_wake_suppressed_for_maintenance_doesnt_try_gear_2(monkeypatch):
     assert [c.args[0] for c in post.call_args_list] == ["http://o/gpu/wake"]
 
 
+def test_a_wake_that_says_awake_is_trusted_when_the_state_read_lags(monkeypatch):
+    """yj81.1, 2027-01-01: the wake came up in gear 1, but the state read after
+    it timed out while Prime still loaded behind it (voice first); the cached
+    'parked' sent her into gear 2 and the reply took 110 s."""
+    import httpx
+    from unittest.mock import MagicMock
+    from gaia_core.main import _wake_for_turn
+    from gaia_core.cognition import transmission
+    post = MagicMock(return_value=MagicMock(json=lambda: {"ok": True, "state": "awake",
+                                                          "message": "GPU reclaimed via lifecycle"}))
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.delenv("GAIA_IS_CANDIDATE", raising=False)
+    monkeypatch.setattr(transmission, "held", lambda: None)
+    assert _wake_for_turn(_lifecycle("parked", after="parked"), "http://o", "discord") is True
+    assert [c.args[0] for c in post.call_args_list] == ["http://o/gpu/wake"]
+
+
+def test_a_wake_that_landed_parked_still_tries_gear_2(monkeypatch):
+    import httpx
+    from unittest.mock import MagicMock
+    from gaia_core.main import _wake_for_turn
+    from gaia_core.cognition import transmission
+    post = MagicMock(side_effect=[MagicMock(json=lambda: {"ok": False, "state": "parked", "message": "no room"}),
+                                  MagicMock(status_code=200)])
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.delenv("GAIA_IS_CANDIDATE", raising=False)
+    monkeypatch.setattr(transmission, "held", lambda: None)
+    assert _wake_for_turn(_lifecycle("parked"), "http://o", "discord") is True
+    assert [c.args[0] for c in post.call_args_list] == ["http://o/gpu/wake", "http://o/consciousness/focusing"]
+
+
 def test_a_failed_wake_does_not_stop_the_turn(monkeypatch):
     import httpx
     from gaia_core.main import _wake_for_turn
