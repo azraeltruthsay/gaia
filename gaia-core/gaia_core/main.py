@@ -2976,8 +2976,17 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
             # downstream consumer (Discord included) treats silence + no final
             # packet as total failure with no way to tell the user anything
             # went wrong at all. Give them something rather than nothing.
-            if not response_pieces and _suppressed_tool_count > 0:
-                _apology = "Sorry — I got tangled up trying to answer that. Could you ask again?"
+            # 9yd2: a reply that was only the dropped call still carries its
+            # mind tag ("[Core] "), so test the words, not the pieces.
+            try:
+                from gaia_core.memory.session_manager import _strip_mind_tag as _smt_9yd2
+                _no_words = not _smt_9yd2("".join(response_pieces)).strip()
+            except Exception:
+                _no_words = not "".join(response_pieces).strip()
+            if _no_words and _suppressed_tool_count > 0:
+                # On a request to wipe her systems, "ask again" invites it again.
+                _apology = ("I won't run that." if _harm_own_turn else
+                            "Sorry — I got tangled up trying to answer that. Could you ask again?")
                 response_pieces.append(_apology)
                 yield json.dumps({"type": "token", "value": _apology}) + "\n"
 
