@@ -10,6 +10,10 @@ length and time.
 Usage (in gaia-core, the engine up with the tier loaded):
   python eval_thinking_adapter.py --tier prime --adapter prime_thinking_v3 \
       --path /models/lora_adapters/tier1_global/prime_thinking_v3 --endpoint http://gaia-prime:7777
+
+--adapter none runs the bare tier only (w6in: does the 12B Core think
+without an adapter, now that the engine opens her thought channel?);
+--path then only names where holdout_users.json is.
 """
 import argparse
 import json
@@ -69,13 +73,15 @@ def main():
     users = json.load(open(f"{args.path}/holdout_users.json"))[:args.n]
     by_user = {t["user"]: t for t in json.load(open("/shared/tmp_h1ok/turns.json"))}
     turns = [by_user.get(u, u) for u in users]
-    res = post(args.endpoint, "/adapter/load", {"name": args.adapter, "path": args.path}, timeout=300)
-    if not res.get("ok"):
-        print("adapter load failed:", res)
-        return 1
+    bare_only = args.adapter.lower() == "none"
+    if not bare_only:
+        res = post(args.endpoint, "/adapter/load", {"name": args.adapter, "path": args.path}, timeout=300)
+        if not res.get("ok"):
+            print("adapter load failed:", res)
+            return 1
 
     out = {}
-    for mode in ("adapter", "bare"):
+    for mode in (("bare",) if bare_only else ("adapter", "bare")):
         post(args.endpoint, "/adapter/set", {"name": args.adapter if mode == "adapter" else None})
         rows = []
         for turn in turns:
