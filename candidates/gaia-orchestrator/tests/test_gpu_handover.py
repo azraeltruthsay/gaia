@@ -75,6 +75,7 @@ def _gear1(cm):
 async def test_prime_takes_gpu_before_core_cpu_load_finishes(matrix):
     _gear1(matrix)
     res = await matrix._apply_configuration("focusing", sync_lifecycle=False)
+    await matrix.background_settled()
     log = matrix._log
     assert res["results"]["core"]["ok"] and res["results"]["prime"]["ok"]
     assert log.index(("gpu done", "prime")) < log.index(("cpu done", "core"))
@@ -89,6 +90,7 @@ async def test_downshift_frees_gpu_before_core_loads(matrix):
     matrix._tiers["core"].actual = matrix._tiers["core"].target = L.SUBCONSCIOUS
     matrix._gpu.add("prime")
     res = await matrix._apply_configuration("awake", sync_lifecycle=False)
+    await matrix.background_settled()
     log = matrix._log
     assert all(r["ok"] for r in res["results"].values())
     assert log.index(("unloaded", "prime")) < log.index(("gpu start", "core"))

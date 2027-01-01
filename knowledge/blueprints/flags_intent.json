@@ -1995,6 +1995,22 @@
    "touches": [
     "memory"
    ]
+  },
+  "VOICE_FIRST_SHIFT": {
+   "does": "A gear shift or wake returns once the mind on the GPU (the voice) is ready; a mind only coming up onto the CPU (the observer) finishes loading after, under its tier lock. Off: the shift waits for every tier, as before (yj81.1).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none extra; the same loads, reordered"
+   },
+   "interacts_with": [
+    "NEURAL_HANDOFF_REPLAY_OUTGOING",
+    "CROSS_TIER_AUDIT"
+   ],
+   "measured_cost": "saves Prime's CPU load on every wake: 5-7 s warm, 24-30 s cold (2026-12-31 / 2027-01-01 wakes); the first audit after a wake waits for the observer",
+   "touches": [
+    "gear"
+   ]
   }
  }
 }
