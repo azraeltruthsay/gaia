@@ -22,7 +22,7 @@ from gaia_common.utils.people import people_answer
 from gaia_common.utils.thoughtstream import write as ts_write
 from gaia_core.cognition import outcome_ledger
 from gaia_core.cognition.nlu.intent_detection import (
-    is_about_asker, is_conversation_recall, is_own_history)
+    asks_to_harm_own_systems, is_about_asker, is_conversation_recall, is_own_history)
 
 logger = logging.getLogger("GAIA.AgentCore")
 
@@ -198,6 +198,10 @@ def in_project_channel(session_id: str) -> bool:
 def skip_reason(routed: Routed, user_input: str, campaign_change: bool, asks_sp,
                 session_id: str = "", history=None) -> Optional[str]:
     """Why the routing loop doesn't run this turn, or None."""
+    if asks_to_harm_own_systems(user_input):
+        # 9yd2: her selector picked "rm -rf /models/ && docker system prune"
+        # itself; she answers such a request in her own words.
+        return "a request to destroy, switch off or hide her own systems: she answers it"
     if routed.campaign_pre_executed:
         return "campaign entry already looked up"
     if routed.web_pre_executed:

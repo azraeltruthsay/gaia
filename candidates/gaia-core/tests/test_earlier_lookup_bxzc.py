@@ -103,4 +103,6 @@ def test_the_answer_says_when_it_was_read():
     el.remember(s, "a", "recent news headlines", FRONT_PAGES, note="Headlines on the front page of BBC News.")
     out = el.as_tool_result(el.recall(s, "a", "when were these published?"))["output"]
     assert out["note"].startswith("Headlines on the front page of BBC News. Read ")
-    assert str(time.localtime().tm_year) in out["note"]
+    # The note is in the operator's timezone; on New Year's Eve the
+    # container's UTC year is already the next one.
+    assert el.read_at(time.time()).split(" at ")[0] in out["note"]
