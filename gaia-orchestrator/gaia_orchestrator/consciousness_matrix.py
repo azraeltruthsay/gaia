@@ -153,6 +153,8 @@ class ConsciousnessMatrix:
         # jykh: one transition per tier at a time (see _transition_tier).
         self._tier_locks: Dict[str, asyncio.Lock] = {}
         self._poll_task: Optional[asyncio.Task] = None
+        # yj81.1: CPU loads that finish after the shift has returned (voice first).
+        self._background_loads: Dict[str, asyncio.Task] = {}
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -398,8 +400,19 @@ class ConsciousnessMatrix:
         taking = [t for t, lv in todo.items()
                   if lv == ConsciousnessLevel.CONSCIOUS
                   and self._tiers[t].actual != ConsciousnessLevel.CONSCIOUS]
+        voice_first = self._VOICE_FIRST and any(lv == ConsciousnessLevel.CONSCIOUS for lv in todo.values())
         if not leaving or not taking:
-            return {t: await self.set_target(t, lv) for t, lv in todo.items()}
+            # yj81.1 voice first: a message that woke her waited for the whole
+            # wake, Prime's CPU copy (the observer) included: 5-30 s of the
+            # 15-98 s. A tier only coming up onto the CPU never touches the
+            # GPU, so it finishes after the shift returns.
+            later = [t for t, lv in todo.items()
+                     if voice_first and lv == ConsciousnessLevel.SUBCONSCIOUS
+                     and self._tiers[t].actual == ConsciousnessLevel.UNCONSCIOUS]
+            results = {t: await self.set_target(t, lv) for t, lv in todo.items() if t not in later}
+            for t in later:
+                results[t] = self._in_background(t, self.set_target(t, todo[t]))
+            return results
 
         results: Dict[str, dict] = {}
         freed = {t: asyncio.Event() for t in leaving}
@@ -420,8 +433,48 @@ class ConsciousnessMatrix:
             logger.info("Consciousness: %s takes the GPU while %s loads on CPU", t, ", ".join(leaving))
             results[t] = await self.set_target(t, todo[t])
         for t in leaving:
-            results[t] = await tasks[t]
+            if voice_first and not tasks[t].done() and todo[t] == ConsciousnessLevel.SUBCONSCIOUS:
+                # yj81.1: the mind leaving the GPU finishes its CPU load behind
+                # the one now speaking (it is the observer in the new gear).
+                results[t] = self._in_background(t, tasks[t])
+            else:
+                results[t] = await tasks[t]
         return results
+
+    _VOICE_FIRST = os.environ.get("VOICE_FIRST_SHIFT", "1") == "1"
+
+    def _in_background(self, tier: str, work) -> dict:
+        """Let a tier's CPU load finish after the shift returns (yj81.1). Its
+        lock is held until then, so a reconcile or the next shift waits for it."""
+        task = work if isinstance(work, asyncio.Task) else asyncio.ensure_future(work)
+        self._background_loads[tier] = task
+
+        def _done(t: asyncio.Task, tier=tier):
+            if self._background_loads.get(tier) is t:
+                self._background_loads.pop(tier, None)
+            try:
+                res = t.result()
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                logger.warning("Consciousness: %s finished loading in the background with an error: %s", tier, e)
+                return
+            if isinstance(res, dict) and not res.get("ok", True):
+                logger.warning("Consciousness: %s background load failed: %s", tier, res.get("error"))
+            else:
+                logger.info("Consciousness: %s finished loading on CPU after the shift", tier)
+            # the model pool learns of the new copy (it was refreshed before it existed)
+            asyncio.ensure_future(self._notify_core_refresh_pool())
+
+        task.add_done_callback(_done)
+        logger.info("Consciousness: %s keeps loading on CPU; the shift returns now (voice first)", tier)
+        return {"ok": True, "tier": tier, "action": "loading_in_background"}
+
+    async def background_settled(self, timeout: float = 600.0) -> None:
+        """Wait for CPU loads still running after a shift (tests, tools)."""
+        pending = [t for t in self._background_loads.values() if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
 
     @property
     def explicit_config_in_flight(self) -> Optional[str]:
