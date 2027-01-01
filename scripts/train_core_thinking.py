@@ -276,8 +276,13 @@ def main():
     ap.add_argument("--base-model")
     ap.add_argument("--data")
     ap.add_argument("--out")
+    ap.add_argument("--max-seq", type=int,
+                    help="override the tier's max_seq (w6in: the 12B at 4096 ran the 16 GB card out "
+                         "on its longest batch, same step every try)")
     args = ap.parse_args()
-    cfg = TIERS[args.tier]
+    cfg = dict(TIERS[args.tier])
+    if args.max_seq:
+        cfg["max_seq"] = args.max_seq
     args.base_model = args.base_model or cfg["base"]
     args.data = args.data or cfg["data"]
     args.out = args.out or cfg["out"]
@@ -385,7 +390,12 @@ def main():
         train_dataset=samples,
         data_collator=Collator(tokenizer.pad_token_id),
     )
-    trainer.train()
+    # w6in: WSL's GPU driver can drop a long run ("device not ready" with the
+    # card nearly full); a relaunch carries on from the latest checkpoint.
+    ckpts = sorted(Path(args.out).glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[1]))
+    if ckpts:
+        log.info("Resuming from %s", ckpts[-1])
+    trainer.train(resume_from_checkpoint=str(ckpts[-1]) if ckpts else None)
 
     model.save_pretrained(args.out)
     tokenizer.save_pretrained(args.out)
