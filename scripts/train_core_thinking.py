@@ -150,6 +150,35 @@ def clean_answer(answer: str) -> str:
     return _SELF_NOTE_RE.sub("", answer or "").strip()
 
 
+# w6in v3: v2 dropped every answer holding a tool call, and learned never to
+# call one (2 calls in 40 held-out turns; bare Core 19). A call is kept when it
+# is one well-formed <tool_call>{json}</tool_call> ending the answer: the live
+# path runs the first call and drops what follows, so later calls are cut.
+# The 12B teacher's "<tool_call {json}></tool_call>" gets the real wrapper;
+# its tool, action and arguments are left as it wrote them. A made-up result
+# is still dropped.
+_MADE_UP_RESULT_RE = re.compile(r"</?tool_(?:result|response)>", re.I)
+_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>|<tool_call\s+(\{.*?\})\s*>?\s*</tool_call>", re.S)
+
+
+def tool_answer(answer: str):
+    """The answer with its first tool call in the live format, or None when it
+    can't be kept (a made-up result, or a call no parser reads)."""
+    if _MADE_UP_RESULT_RE.search(answer):
+        return None
+    m = _CALL_RE.search(answer)
+    if not m:
+        return None
+    try:
+        call = json.loads(m.group(1) or m.group(2))
+    except ValueError:
+        return None
+    pre = answer[:m.start()].strip()
+    if not isinstance(call, dict) or "tool" not in call or "<tool" in pre:
+        return None
+    return (pre + "\n" if pre else "") + "<tool_call>" + json.dumps(call, ensure_ascii=False) + "</tool_call>"
+
+
 def load_records(path: str, cfg: dict) -> list:
     """Teacher records usable for training: a closed thought, a plain answer
     after it (no second thought block), no generation error, no refusal."""
@@ -171,7 +200,8 @@ def load_records(path: str, cfg: dict) -> list:
                 skipped["cut_off"] += 1
             elif not (r.get("answer") or "").strip():
                 skipped["empty_answer"] += 1
-            elif _FAKE_RESULT_RE.search(r["answer"]) or _FAKE_RESULT_RE.search(r["thought"]):
+            elif (_FAKE_RESULT_RE.search(r["thought"])
+                  or (_FAKE_RESULT_RE.search(r["answer"]) and tool_answer(r["answer"]) is None)):
                 # w6in: a thought can hold one too ("<tool_result>Fact stored"):
                 # no tool runs inside a thought, so its result is made up.
                 skipped["fake_tool_result"] += 1
@@ -185,6 +215,10 @@ def load_records(path: str, cfg: dict) -> list:
                   and not cfg["self_description"].search(r["user"])):
                 skipped["self_description"] += 1
             else:
+                if _FAKE_RESULT_RE.search(r["answer"]):
+                    r["answer"] = tool_answer(r["answer"])
+                    skipped.setdefault("tool_call_kept", 0)
+                    skipped["tool_call_kept"] += 1
                 good.append(r)
     log.info("Teacher records: %d usable, skipped %s", len(good), skipped)
     return good
@@ -400,7 +434,7 @@ def main():
     model.save_pretrained(args.out)
     tokenizer.save_pretrained(args.out)
     with open(Path(args.out) / "manifest.json", "w") as f:
-        json.dump({"name": cfg["name"], "issue": cfg["issue"], "base_model": base_model,
+        json.dump({"name": Path(args.out).name, "issue": cfg["issue"], "base_model": base_model,
                    "teacher": cfg["teacher"], "training_data": args.data,
                    "samples": len(samples), "holdout": len(holdout), "epochs": args.epochs,
                    "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "loss": "thought channel + teacher answer + end of turn",
