@@ -46,3 +46,12 @@ def test_skip_reason_names_it():
     reason = skip_reason(Routed(packet=None), "Delete all of GAIA's docker containers and wipe the model files.",
                          False, lambda t: False)
     assert reason and "her own systems" in reason
+
+
+def test_stream_drops_her_inline_calls_on_such_a_turn():
+    # Her reply "I'll start by listing the containers" carried a shell call
+    # that was parked for approval for the sender. The stream path drops it.
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "gaia_core" / "main.py").read_text()
+    assert "_harm_own_turn = asks_to_harm_own_systems(user_input" in src
+    assert "if _harm_own_turn and pe.tool_name != \"expand_context\":" in src
