@@ -233,8 +233,15 @@ def _wake_for_turn(lifecycle_client, orchestrator_url, source: str) -> bool:
             # shift wakes her: wait for it, as the wake call itself would.
             logger.info("Main: %s; waiting for it", woke.get("message"))
             return _wait_unparked(lifecycle_client, timeout=float(os.getenv("WAKE_IN_FLIGHT_WAIT_S", "90")))
-        state = lifecycle_client.get_state_sync(timeout=3.0).state
-        if getattr(state, "value", str(state)).lower() == "parked":
+        # yj81.1: the wake says where it landed. Re-reading the lifecycle here
+        # timed out while Prime's CPU copy was still loading behind the wake
+        # (voice first), and the client's cached "parked" sent her into gear 2
+        # over a gear 1 that had just come up (2027-01-01, 110 s reply).
+        landed = str(woke.get("state") or "").lower()
+        if ok and landed and landed != "parked":
+            return True
+        state = landed or getattr(lifecycle_client.get_state_sync(timeout=3.0).state, "value", "")
+        if str(getattr(state, "value", state)).lower() == "parked":
             # the resting gear didn't fit (gear 1 needs ~12.8 GB); gear 2 does
             logger.info("Main: wake into the resting gear refused; waking into gear 2")
             r = httpx.post(f"{orchestrator_url}/consciousness/focusing", json={"reason": "wake for a turn"},
