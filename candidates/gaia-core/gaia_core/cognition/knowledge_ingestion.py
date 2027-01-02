@@ -559,7 +559,9 @@ def run_attachment_ingestion(
     result = write_and_embed(doc_filename, document, kb_name)
 
     return {
-        "action": "saved",
+        # Only a write that happened is "saved" (2027-01-02: one awaiting
+        # approval was announced as saved, then corrected in public).
+        "action": "saved" if result.get("ok") else "not_saved",
         "kb_name": kb_name,
         "category": classification["category"],
         "path": result.get("path"),

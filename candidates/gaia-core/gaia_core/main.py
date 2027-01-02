@@ -2350,6 +2350,15 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                         # Her inner voice (inner_voice.py): its own message, shown
                         # but not part of the reply that is checked and kept.
                         if event.get("value"):
+                            # Text the tool-call parser holds back goes first: sent
+                            # after, it landed inside the trace ("knowledge ba[What
+                            # I did] ... se (character).", 2027-01-02).
+                            if _tc_enabled and _tc_parser:
+                                _held = _tc_parser.drain()
+                                if _held:
+                                    response_pieces.append(_held)
+                                    yield json.dumps({"type": "token", "value": _held}) + "\n"
+                                    yield json.dumps({"type": "flush"}) + "\n"
                             yield json.dumps({"type": "token", "value": event["value"] + "\n\n"}) + "\n"
                             yield json.dumps({"type": "flush"}) + "\n"
                     elif event.get("type") == "flush":

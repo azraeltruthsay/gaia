@@ -64,3 +64,27 @@ def test_same_request_once_and_nothing_for_an_unknown_session():
     oa.record(sm, "s", "Pim", REQ, "sketch", "draw", now=2)
     assert len(sm.sessions["s"].meta["owed"]) == 1
     assert oa.pick(sm, "other", lambda m: "DO IT: YES") is None
+
+
+def test_after_a_yes_the_same_message_is_due_once():
+    sm = _SM()
+    oa.record(sm, "s", "Pim", REQ, "sketch", "draw", now=1000)
+    assert oa.pick(sm, "s", lambda m: "DO IT: YES", now=1500)
+    assert oa.due("s", "Tell me a joke", now=1510) is None          # another message
+    o = oa.due("s", REQ + "\n\n[the file she reads]", now=1520)
+    assert o["tool"] == "sketch" and o["asker"] == "Pim"
+    assert oa.due("s", REQ, now=1530) is None                       # taken
+
+
+def test_a_yes_is_due_only_for_a_while():
+    sm = _SM()
+    oa.record(sm, "s", "Pim", REQ, "sketch", "draw", now=1000)
+    assert oa.pick(sm, "s", lambda m: "DO IT: YES", now=1500)
+    assert oa.due("s", REQ, now=1500 + oa.DUE_S + 1) is None
+
+
+def test_no_yes_nothing_due():
+    sm = _SM()
+    oa.record(sm, "s", "Pim", REQ, "sketch", "draw", now=1000)
+    oa.pick(sm, "s", lambda m: "DO IT: NOTHING", now=1500)
+    assert oa.due("s", REQ, now=1510) is None

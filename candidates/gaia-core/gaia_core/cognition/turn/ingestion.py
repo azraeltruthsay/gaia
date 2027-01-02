@@ -145,8 +145,10 @@ def _attachment_reply(name: str, result: dict) -> Optional[str]:
                 f"**{result['kb_name']}** knowledge base "
                 f"(similarity: {existing.get('similarity', 0):.0%}). "
                 f"No duplicate was created.")
-    if result.get("error"):
-        return f"I tried to save **{name}** but encountered an issue: {result['error']}"
+    # Filing an attachment is automatic, not something she chose: a write
+    # that failed or waits for approval is logged, not said (2027-01-02).
+    if result.get("action") == "not_saved":
+        logger.info("Attachment '%s' not filed in %s: %s", name, result.get("kb_name"), result.get("error"))
     return None
 
 
