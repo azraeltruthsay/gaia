@@ -3102,6 +3102,19 @@ def _serenity_due(why: str, delay: float = 0.0, now: float | None = None):
         _serenity_gate["why"] = f"{_serenity_gate['why']}, {why}" if _serenity_gate["why"] else why
 
 
+def _core_sleeping() -> bool:
+    """She is asleep (or falling asleep): a Serenity run's tier A probes go
+    through her /process_packet, which would wake her, or grade her on the
+    CPU against a latency cap meant for the GPU. The run waits until she's
+    awake (b5bh, 2027-01-02). Unknown counts as awake: the run decides."""
+    try:
+        resp = urlopen(f"{CORE_ENDPOINT}/sleep/status", timeout=3)
+        st = json.loads(resp.read().decode("utf-8"))
+        return str(st.get("state") or "").lower() in ("drowsy", "asleep", "dreaming")
+    except Exception:
+        return False
+
+
 def _monkey_busy() -> bool:
     try:
         resp = urlopen(f"{MONKEY_ENDPOINT}/serenity/run/status", timeout=3)
@@ -3150,6 +3163,8 @@ def _check_serenity_gate():
         if due and now >= due and not is_maintenance_active():
             if now - _serenity_gate["last_started"] < SERENITY_MIN_GAP or _monkey_busy():
                 _serenity_gate["due"] = now + 300
+            elif _core_sleeping():
+                _serenity_gate["due"] = now + 900     # after she wakes
             else:
                 weights = _fingerprint(SERENITY_LINEAGE_PATH)
                 try:

@@ -323,17 +323,61 @@ def _report_to_issue(f: dict, answer: str, call: str) -> None:
         logger.debug("Samvega review: issue update for %s failed", f["id"], exc_info=True)
 
 
+def _replayable(f: dict) -> bool:
+    return bool((f.get("question") or "") and (f.get("checked_with") or ""))
+
+
+def settle(f: dict) -> str:
+    """c6z9: an investigating finding with no question and checking call to
+    replay can never be verified, and kept the oldest slots of every run
+    (60 runs, the same three findings; seven open ones behind them never
+    reviewed). It ends the way it can: one linked to an issue follows the
+    issue; a lesson with nothing to check it against is kept as noted."""
+    from gaia_common.utils import samvega_ledger as ledger
+    iid = f.get("issue_id")
+    if iid:
+        try:
+            from gaia_common.utils import issue_ledger as L
+            st = (L.get_issue(iid).get("issue") or {}).get("status")
+        except Exception:  # noqa: BLE001 - it waits, as before
+            st = None
+        if st == "fixed":
+            ledger.set_status(f["id"], "fixed", by="samvega review", as_code=True,
+                              reason=f"Its issue {iid} was fixed; there is no question and checking call "
+                                     "to replay it with.")
+            return f"fixed with its issue {iid}"
+        if st == "wontfix":
+            ledger.set_status(f["id"], "noted", by="samvega review", as_code=True,
+                              reason=f"Its issue {iid} won't be fixed; kept, not acted on.")
+            return f"noted (issue {iid} won't be fixed)"
+        return f"waits on issue {iid}"
+    ledger.set_status(f["id"], "noted", by="samvega review", as_code=True,
+                      reason="Lesson kept. There is no question and checking call to replay, so nothing "
+                             "can verify it; kept, not acted on.")
+    return "noted (lesson kept; nothing to replay)"
+
+
 def run(generate: Callable[[str, str], str], *, replay: Callable[[str], str] = replay_answer,
         rerun: Callable[[str], str] = run_call, check_interrupted: Callable[[], None] = lambda: None,
         max_findings: int = MAX_PER_RUN, confirm_generate=None) -> dict:
-    """Review and verify up to `max_findings` active findings, oldest first."""
+    """Review and verify up to `max_findings` active findings that can move,
+    oldest first. One that can't be replayed is settled (settle) and takes
+    no slot."""
     from gaia_common.utils import samvega_ledger as ledger
     active = list(reversed(ledger.list_findings(status="active", limit=200)["findings"]))
-    done = []
-    for row in active[:max_findings]:
+    done, settled = [], []
+    for row in active:
+        if len(done) >= max_findings:
+            break
         check_interrupted()
         f = ledger.show(row["id"])
         if not f.get("ok"):
+            continue
+        if f["status"] == "investigating" and not _replayable(f):
+            what = settle(f)
+            if not what.startswith("waits on"):
+                logger.info("Samvega review %s: %s", f["id"], what)
+            settled.append({"id": f["id"], "settled": what})
             continue
         outcome = {"id": f["id"], "status": f["status"]}
         if f["status"] in ("open", "amended"):
@@ -345,4 +389,4 @@ def run(generate: Callable[[str, str], str], *, replay: Callable[[str], str] = r
             outcome["verify"] = verify(f, replay, rerun, confirm_generate)
         logger.info("Samvega review %s: %s", f["id"], outcome)
         done.append(outcome)
-    return {"reviewed": done, "active": len(active)}
+    return {"reviewed": done, "settled": settled, "active": len(active)}
