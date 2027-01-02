@@ -1185,6 +1185,15 @@ class DiscordInterface:
         """After a quiet spell in an ambient channel, answer the message since
         her last reply she should have, if any. Once per quiet spell."""
         swept, looked = {}, {}
+        # Once after a start: anything she said she'd do and didn't (the
+        # quiet-spell state starts empty, so no sweep would come until someone
+        # posts). Only that: no missed-message pick, no channel review.
+        await asyncio.sleep(MISSED_QUIET_S)
+        for ch in list(self.ambient_channel_ids):
+            try:
+                await self._answer_missed(bot, ch, owed_only=True)
+            except Exception:
+                logger.warning("Owed-action check failed for %s", ch, exc_info=True)
         while True:
             await asyncio.sleep(15)
             for ch in list(self.ambient_channel_ids):
@@ -1206,27 +1215,37 @@ class DiscordInterface:
                 except Exception:
                     logger.warning("Missed-message sweep failed for %s", ch, exc_info=True)
 
-    async def _answer_missed(self, bot, channel_id: str) -> None:
+    async def _answer_missed(self, bot, channel_id: str, owed_only: bool = False) -> None:
         async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(f"{self.core_endpoint}/api/sessions/discord_channel_{channel_id}/missed")
+            resp = await client.post(f"{self.core_endpoint}/api/sessions/discord_channel_{channel_id}/missed",
+                                     params={"owed_only": "true"} if owed_only else None)
         pick = (resp.json() or {}).get("pick") if resp.status_code == 200 else None
         if not pick:
             return
+        owed = bool(pick.get("owed"))
         channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
-        message = await find_missed_message(channel, bot.user, pick.get("text") or "")
+        # Something she said she'd do: the message is before her own reply to it.
+        message = await find_missed_message(channel, bot.user, pick.get("text") or "", past_own=owed)
         if message is None:
             logger.info("Discord: missed message picked but not found in channel %s", channel_id)
             return
         from gaia_web.mentions import resolve_mentions
         content = resolve_mentions(message.content, message.mentions, bot.user.id)
-        logger.info("Discord: answering a missed message from %s", message.author.display_name)
+        attachments = None
+        if owed and message.attachments:
+            try:
+                attachments = await process_attachments(message)
+            except Exception:
+                logger.warning("Discord: attachments of an owed message not read", exc_info=True)
+        logger.info("Discord: answering %s from %s", "what she said she'd do" if owed else "a missed message",
+                    message.author.display_name)
         self._note_activity(channel_id, +1)
         try:
             await self._handle_message(
                 content=content.strip(), channel_id=channel_id, user_id=str(message.author.id),
                 guild_id=str(message.guild.id) if message.guild else None,
                 author_name=message.author.display_name, message_id=str(message.id), is_dm=False,
-                message_obj=message, attachments=None, addressed_to_gaia=True, catch_up=True)
+                message_obj=message, attachments=attachments, addressed_to_gaia=True, catch_up=True)
         finally:
             self._note_activity(channel_id, -1)
 
@@ -1563,14 +1582,17 @@ def _plain(text: str) -> str:
     return re.sub(r"<@!?\d+>", "", (text or "").replace(GIF_NOTE, "")).strip()
 
 
-async def find_missed_message(channel, me, text: str, within: int = 40):
+async def find_missed_message(channel, me, text: str, within: int = 40, past_own: bool = False):
     """The Discord message her history holds as `text`: newest first, only
-    after her own last message there."""
+    after her own last message there (or anywhere in the last `within`, with
+    past_own: something she said she'd do)."""
     want = _plain(text)
     if not want:
         return None
     async for msg in channel.history(limit=within):
         if msg.author.id == me.id:
+            if past_own:
+                continue
             return None
         from gaia_web.mentions import resolve_mentions
         have = _plain(resolve_mentions(msg.content, getattr(msg, "mentions", None), me.id))
