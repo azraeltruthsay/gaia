@@ -51,6 +51,8 @@ class HearRequest(BaseModel):
     audio_base64: str = Field(..., description="Base64-encoded audio (wav, mp3, flac, ogg, or anything ffmpeg reads)")
     sample_rate: int | None = Field(None, description="Only for raw PCM; encoded files carry their own")
     labels: bool = Field(True, description="Also name the sound with the AudioSet classifier")
+    ask: list[str] | None = Field(
+        None, description="Her own words to score against the clip (CLAP), e.g. ['a door closing']")
 
 
 # ── Response schemas ─────────────────────────────────────────────────
@@ -106,6 +108,8 @@ class HearResponse(BaseModel):
     hud: str
     measured: dict
     labels: list[dict] = Field(default_factory=list)
+    spans: list[dict] = Field(default_factory=list)
+    asked: list[dict] = Field(default_factory=list)
     latency_ms: float = 0.0
 
 

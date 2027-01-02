@@ -11,6 +11,14 @@ facts beside the audio, like a heads-up display, and listens for the rest.
 measure() is numpy/scipy only. classify() loads the classifier on first use
 (CPU, a fraction of a second for a few seconds of audio) and returns [] if
 it can't.
+
+2027-01-01 (idr0.7.3): the namer is CLAP (laion/clap-htsat-unfused, an
+audio-text model) when it's on disk, AST otherwise. Measured on all 2000
+ESC-50 clips with AudioSet's 527 names: right first guess 77% vs AST's 69%,
+her 20 speech clips all called speech, no non-vocal sound called speech (AST
+19), tones/noise/silence all named. Being audio-text, it also scores words
+she chooses ("a door?") against the clip, and names each separate sound
+with its time in the clip.
 """
 
 from __future__ import annotations
@@ -25,6 +33,12 @@ import numpy as np
 logger = logging.getLogger("GAIA.Audio.Hearing")
 
 AST_MODEL_DIR = os.environ.get("HEARING_CLASSIFIER", "/models/ast-audioset")
+SOUND_MODEL_DIR = os.environ.get("HEARING_SOUND_MODEL", "/models/clap-htsat-unfused")
+# LAION's training template: on ESC-50, 89% vs 83% for "the sound of X"
+# (which called every sheep a cow).
+_TEMPLATE = "This is a sound of {}."
+# HEARING_NAMES_FIRST=0: the measured facts lead, as before 2027-01-01.
+_NAMES_FIRST = os.environ.get("HEARING_NAMES_FIRST", "1") == "1"
 _NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 # Frame sizes at 16 kHz (scaled for other rates).
@@ -255,8 +269,165 @@ def _classifier():
     return _clf
 
 
+# ── CLAP: an audio-text model (idr0.7.3) ─────────────────────────────────
+
+_clap_lock = threading.Lock()
+_clap_obj: dict | None = None
+_clap_failed = False
+_CLAP_SR = 48000
+_CLAP_WIN_S = 10.0
+
+
+def _vec(out):
+    """transformers 4 returns the embedding, 5 an output object holding it."""
+    return out if hasattr(out, "shape") else out.pooler_output
+
+
+def _clap():
+    global _clap_obj, _clap_failed
+    if _clap_obj is not None or _clap_failed:
+        return _clap_obj
+    with _clap_lock:
+        if _clap_obj is None and not _clap_failed:
+            try:
+                import json
+
+                import torch
+                from transformers import ClapModel, ClapProcessor
+                if not os.path.isdir(SOUND_MODEL_DIR):
+                    raise FileNotFoundError(SOUND_MODEL_DIR)
+                proc = ClapProcessor.from_pretrained(SOUND_MODEL_DIR)
+                model = ClapModel.from_pretrained(SOUND_MODEL_DIR).eval()
+                torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
+                with open(os.path.join(SOUND_MODEL_DIR, "audioset_labels.json")) as f:
+                    vocab = json.load(f)
+                obj = {"proc": proc, "model": model, "vocab": vocab,
+                       "scale": float(model.logit_scale_a.exp().detach())}
+                _clap_obj = obj
+                obj["text"] = _clap_text(vocab)
+                logger.info("Hearing: CLAP loaded from %s (%d names)", SOUND_MODEL_DIR, len(vocab))
+            except Exception as e:
+                _clap_failed = True
+                _clap_obj = None
+                logger.warning("Hearing: CLAP unavailable (%s); AST names the sound", e)
+    return _clap_obj
+
+
+def _clap_text(names: list[str]):
+    import torch
+    c = _clap_obj
+    texts = [_TEMPLATE.format(n) for n in names]
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(texts), 64):
+            enc = c["proc"](text=texts[i:i + 64], return_tensors="pt", padding=True)
+            out.append(_vec(c["model"].get_text_features(**enc)))
+    return torch.nn.functional.normalize(torch.cat(out), dim=-1)
+
+
+def _to_rate(x: np.ndarray, sr: int, target: int) -> np.ndarray:
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim > 1:
+        x = x.mean(axis=-1)
+    if sr == target:
+        return x
+    from scipy.signal import resample_poly
+    g = np.gcd(int(sr), target)
+    return resample_poly(x, target // g, int(sr) // g).astype(np.float32)
+
+
+def _clap_audio(x48: np.ndarray):
+    """One normalized embedding per ~10 s window (at most 6)."""
+    import torch
+    c = _clap_obj
+    win = int(_CLAP_SR * _CLAP_WIN_S)
+    chunks = [x48[i:i + win] for i in range(0, max(1, len(x48)), win)][:6]
+    chunks = [ch for ch in chunks if len(ch) >= _CLAP_SR // 10] or [x48]
+    with torch.no_grad():
+        enc = c["proc"](audio=chunks, sampling_rate=_CLAP_SR, return_tensors="pt")
+        a = _vec(c["model"].get_audio_features(**enc))
+    return torch.nn.functional.normalize(a, dim=-1)
+
+
+def _clap_probs(a, text):
+    """Each window's distribution over the names; a name's best window wins."""
+    import torch
+    p = torch.softmax(_clap_obj["scale"] * (a @ text.T), dim=-1)
+    return p.max(dim=0).values
+
+
+def _clap_classify(audio, sr, top, min_score) -> list[dict]:
+    import torch
+    c = _clap()
+    best = _clap_probs(_clap_audio(_to_rate(audio, sr, _CLAP_SR)), c["text"])
+    vals, idx = torch.topk(best, k=min(top, best.numel()))
+    return [{"label": c["vocab"][int(i)], "score": round(float(v), 2)}
+            for v, i in zip(vals, idx) if float(v) >= min_score]
+
+
+def ask(audio: np.ndarray, sr: int, words: list[str]) -> list[dict]:
+    """How well each of her words fits the clip, scored among AudioSet's
+    names plus her words: probability and rank (1 = best fit of all)."""
+    import torch
+    c = _clap()
+    words = [w.strip() for w in (words or []) if w and w.strip()][:8]
+    if c is None or not words:
+        return []
+    text = torch.cat([c["text"], _clap_text(words)])
+    best = _clap_probs(_clap_audio(_to_rate(audio, sr, _CLAP_SR)), text)
+    order = torch.argsort(best, descending=True).tolist()
+    rank = {j: r + 1 for r, j in enumerate(order)}
+    n = len(c["vocab"])
+    return [{"words": w, "score": round(float(best[n + k]), 3), "rank": rank[n + k], "of": int(best.numel())}
+            for k, w in enumerate(words)]
+
+
+# AudioSet's names for a voice speaking. Speech named piece by piece only
+# adds noise (a read sentence came back as "Speech synthesizer 2.7-4.2 s"),
+# so a clip that is speech as a whole gets no sound-by-sound names.
+SPEECH_NAMES = frozenset({"Speech", "Male speech, man speaking", "Female speech, woman speaking",
+                          "Child speech, kid speaking", "Conversation", "Narration, monologue",
+                          "Babbling", "Speech synthesizer", "Whispering"})
+_SPAN_MIN_S = 0.4
+_SPAN_MIN_SCORE = 0.2
+
+
+def label_spans(audio: np.ndarray, sr: int, spans: list) -> list[dict]:
+    """The separate sounds measure() found, each named on its own (up to 6;
+    adjacent sounds with the same name are merged)."""
+    import torch
+    c = _clap()
+    if c is None:
+        return []
+    x = _to_rate(audio, sr, _CLAP_SR)
+    todo = [(s, e) for s, e in spans if e - s >= _SPAN_MIN_S][:6]
+    if len(todo) < 2:
+        return []
+    out: list[dict] = []
+    for s, e in todo:
+        seg = x[int(s * _CLAP_SR):int(e * _CLAP_SR)]
+        p = _clap_probs(_clap_audio(seg), c["text"])
+        v, i = torch.max(p, dim=0)
+        if float(v) < _SPAN_MIN_SCORE:
+            continue
+        lab = c["vocab"][int(i)]
+        if out and out[-1]["label"] == lab:
+            out[-1]["end"] = round(float(e), 2)
+            out[-1]["score"] = max(out[-1]["score"], round(float(v), 2))
+        else:
+            out.append({"label": lab, "start": round(float(s), 2), "end": round(float(e), 2),
+                        "score": round(float(v), 2)})
+    return out
+
+
 def classify(audio: np.ndarray, sr: int = 16000, top: int = 5, min_score: float = 0.1) -> list[dict]:
-    """AudioSet labels with their scores (sigmoid), best first."""
+    """AudioSet names with their scores, best first: CLAP when it's on disk,
+    else AST (sigmoid scores)."""
+    if _clap() is not None:
+        try:
+            return _clap_classify(audio, sr, top, min_score)
+        except Exception as e:
+            logger.warning("Hearing: CLAP failed on this clip (%s); AST names it", e)
     clf = _classifier()
     if clf is None:
         return []
@@ -293,7 +464,8 @@ def _loudness(db: float) -> str:
             "moderate" if db < -20 else "loud" if db < -10 else "very loud")
 
 
-def hud_line(m: dict, labels: list[dict]) -> str:
+def hud_line(m: dict, labels: list[dict], spans: list[dict] | None = None,
+             asked: list[dict] | None = None) -> str:
     """Declarative facts, no instructions (Core accepts facts, not "you feel")."""
     dur = m.get("duration_s", 0)
     if m.get("silent"):
@@ -318,13 +490,54 @@ def hud_line(m: dict, labels: list[dict]) -> str:
             parts.append(f"one clear pitch; {m['movement']}")
     elif m.get("noise_colour"):
         parts.append(f"broadband noise ({m['noise_colour']})")
-    line = "Your hearing measured this clip: " + "; ".join(parts) + "."
-    if labels:
-        line += " Sounds like: " + ", ".join(f"{lab['label']} ({lab['score']:.2f})" for lab in labels) + "."
+    if labels and _NAMES_FIRST:
+        # idr0.7.3, measured 2027-01-01 on 50 held-out ESC-50 clips (Core):
+        # led by the measurements, her answer named the sound 29/50 and
+        # invented a "pure tone at 1760 Hz" 11 times (her curriculum's tone
+        # items); led by the names, 39/50 and none. So the names lead, and of
+        # the measurements only what the names can't say: tones and counts.
+        line = "Your hearing named this clip: " + ", ".join(
+            f"{lab['label']} ({lab['score']:.2f})" for lab in labels) + "."
+        extra = [p for p in parts[2:] if "tone" in p or "pitch" in p or "separate sounds" in p
+                 or p.startswith("with noise")]
+        if extra:
+            line += " Measured: " + "; ".join(extra) + "."
+    else:
+        line = "Your hearing measured this clip: " + "; ".join(parts) + "."
+        if labels:
+            line += " Sounds like: " + ", ".join(f"{lab['label']} ({lab['score']:.2f})" for lab in labels) + "."
+    if spans:
+        line += " Sound by sound: " + ", ".join(
+            f"{sp['label']} {sp['start']:.1f}-{sp['end']:.1f} s" for sp in spans) + "."
+    if asked:
+        line += " Asked about: " + ", ".join(
+            f"{a['words']} ({a['score']:.2f}, {_ordinal(a['rank'])} best fit of {a['of']})" for a in asked) + "."
     return line
 
 
-def hear(audio: np.ndarray, sr: int = 16000, with_labels: bool = True) -> dict[str, Any]:
+def _ordinal(n: int) -> str:
+    suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"
+
+
+def hear(audio: np.ndarray, sr: int = 16000, with_labels: bool = True,
+         ask_about: list[str] | None = None) -> dict[str, Any]:
     m = measure(audio, sr)
-    labels = [] if (m.get("silent") or not with_labels) else classify(audio, sr)
-    return {"measured": m, "labels": labels, "hud": hud_line(m, labels)}
+    labels: list[dict] = []
+    spans: list[dict] = []
+    asked: list[dict] = []
+    if not m.get("silent"):
+        if with_labels:
+            labels = classify(audio, sr)
+            try:
+                if not (labels and labels[0]["label"] in SPEECH_NAMES):
+                    spans = label_spans(audio, sr, m.get("sound_spans", []))
+            except Exception as e:
+                logger.warning("Hearing: naming sound by sound failed (%s)", e)
+        if ask_about:
+            try:
+                asked = ask(audio, sr, ask_about)
+            except Exception as e:
+                logger.warning("Hearing: asking about %r failed (%s)", ask_about, e)
+    return {"measured": m, "labels": labels, "spans": spans, "asked": asked,
+            "hud": hud_line(m, labels, spans, asked)}
