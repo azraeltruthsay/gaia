@@ -19,15 +19,19 @@ AUDIO_ENDPOINT = os.environ.get("AUDIO_ENDPOINT", "http://gaia-audio:8080")
 HEAR_TIMEOUT_S = float(os.environ.get("HEARING_TIMEOUT_S", "15"))
 
 
-def hear(audio_base64: str, sample_rate: Optional[int] = None, labels: bool = True) -> Optional[dict]:
-    """gaia-audio's /hear result, or None if it can't be reached."""
+def hear(audio_base64: str, sample_rate: Optional[int] = None, labels: bool = True,
+         ask: Optional[list] = None) -> Optional[dict]:
+    """gaia-audio's /hear result, or None if it can't be reached. `ask`: words
+    to score against the clip (listening closely, listen_closely.py)."""
     if not audio_base64:
         return None
     try:
         import httpx
         from gaia_common.utils.service_auth import auth_headers
-        r = httpx.post(f"{AUDIO_ENDPOINT}/hear",
-                       json={"audio_base64": audio_base64, "sample_rate": sample_rate, "labels": labels},
+        body = {"audio_base64": audio_base64, "sample_rate": sample_rate, "labels": labels}
+        if ask:
+            body["ask"] = list(ask)
+        r = httpx.post(f"{AUDIO_ENDPOINT}/hear", json=body,
                        headers=auth_headers("POST", "/hear"), timeout=HEAR_TIMEOUT_S)
         if r.status_code == 200:
             return r.json()
@@ -49,3 +53,8 @@ def with_hud(prompt: str, huds) -> str:
     builds the same text (cognitive_test_battery.py, query_engine_with_audio)."""
     lines = [h for h in (huds or []) if h]
     return "\n".join(lines) + "\n\n" + (prompt or "") if lines else (prompt or "")
+
+
+def ordinal(n: int) -> str:
+    suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"

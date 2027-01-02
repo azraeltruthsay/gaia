@@ -348,9 +348,30 @@ def route_loop(agent, plan, packet, user_input: str, session_id: str, source, me
     return packet, False
 
 
+def _listen_closely(agent, packet, user_input: str, session_id: str) -> None:
+    """7gl4: on a turn with audio, her hearing listens closely for the sounds
+    the message names, or for the ones she chooses (only with a mind on the
+    GPU to ask). Never fails the turn."""
+    try:
+        if not getattr(getattr(packet, "content", None), "audio_payloads", None):
+            return
+        from gaia_core.cognition import listen_closely
+        gen = None
+        from gaia_core.cognition.agent_core import _gpu_role
+        role = _gpu_role()
+        if role:
+            from gaia_core.cognition.self_review import chat_generator
+            gen = chat_generator(agent.model_pool, roles=("core",) if role == "lite" else ("prime",),
+                                 max_tokens=120, temperature=0.0)
+        listen_closely.run(packet, user_input, session_id, gen)
+    except Exception:
+        logger.warning("Listen closely failed (non-fatal)", exc_info=True)
+
+
 def run(agent, plan, packet, user_input: str, session_id: str, source, metadata, intent_reading, asks_sp):
     """Generator; returns a Routed."""
     routed = Routed(packet=packet)
+    _listen_closely(agent, packet, user_input, session_id)
     routed.lookup_recalled = earlier_lookup(agent, packet, user_input, session_id)
     # 496d/n89x: a turn not addressed to her (she chose to chime in on a chat
     # she overheard). No keyword fires a lookup ("search for it", a campaign

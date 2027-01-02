@@ -1427,6 +1427,7 @@
    "GAIA_CPP_PROCESS_LOAD_TIMEOUT",
    "GAIA_CPP_SLOTS",
    "GAIA_CPP_SLOTS_GPU",
+   "GAIA_CPP_TRACE_DIR",
    "GAIA_DEPLOY_REQUESTS_DIR",
    "GAIA_DISCORD_CHANNELS",
    "GAIA_DISCORD_LOG_PATH",
@@ -1532,6 +1533,7 @@
    "GROQ_TIMEOUT",
    "HANDOFF_ALARM_WINDOW",
    "HEARING_CLASSIFIER",
+   "HEARING_SOUND_MODEL",
    "HEARING_TIMEOUT_S",
    "HEARTBEAT_INTERVAL_SECONDS",
    "HEARTBEAT_MAX_DRIFT_MINUTES",
@@ -1712,6 +1714,9 @@
    "VRAM_TENANT_CONTAINER",
    "VRAM_TENANT_GUARD_TTL",
    "WAKE_IN_FLIGHT_WAIT_S",
+   "WARM_GPU_FILE_EVERY_S",
+   "WARM_GPU_FILE_MAX_MBPS",
+   "WARM_GPU_FILE_MIN_FREE_MB",
    "WARM_POOL_DIR",
    "WEB_ATTACHMENT_DIR",
    "WEB_SEARCH_FALLBACK_BACKENDS",
@@ -2030,7 +2035,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:1519"
+     "gaia-core/gaia_core/utils/prompt_builder.py:1534"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2064,7 +2069,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:3000"
+     "gaia-core/gaia_core/utils/prompt_builder.py:3028"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2163,7 +2168,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1350"
+     "gaia-core/gaia_core/main.py:1357"
     ],
     "resources": {
      "hardware": "idle",
@@ -2288,7 +2293,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1694"
+     "gaia-core/gaia_core/main.py:1701"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -2400,7 +2405,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/deliberation.py:918"
+     "gaia-core/gaia_core/cognition/deliberation.py:928"
     ],
     "resources": {
      "hardware": "GPU time",
@@ -2430,7 +2435,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/deliberation.py:917"
+     "gaia-core/gaia_core/cognition/deliberation.py:927"
     ],
     "resources": {
      "hardware": "~20-40 s on GPU vs ~3 s",
@@ -2800,7 +2805,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:436",
+     "gaia-core/gaia_core/main.py:443",
      "gaia-core/gaia_core/models/_model_pool_impl.py:334",
      "gaia-core/gaia_core/models/_model_pool_impl.py:414"
     ],
@@ -2863,8 +2868,8 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:247",
-     "gaia-engine/gaia_engine/cpp/backend.py:497"
+     "gaia-engine/gaia_engine/cpp/backend.py:262",
+     "gaia-engine/gaia_engine/cpp/backend.py:576"
     ],
     "resources": {
      "hardware": "adapter load; GPU",
@@ -2901,7 +2906,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:251"
+     "gaia-engine/gaia_engine/cpp/backend.py:266"
     ],
     "resources": {
      "hardware": "a small CPU classifier per audio request",
@@ -2942,8 +2947,8 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:247",
-     "gaia-engine/gaia_engine/cpp/backend.py:496"
+     "gaia-engine/gaia_engine/cpp/backend.py:262",
+     "gaia-engine/gaia_engine/cpp/backend.py:575"
     ],
     "resources": {
      "hardware": "each ear's adapter loaded on standby; GPU",
@@ -2962,6 +2967,46 @@
      "training"
     ],
     "type": "value"
+   },
+   "GAIA_AUDIO_NOTE": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "When an audio request's clips are music or other sound (gaia_engine.audio_detect), gaia_cpp adds '(Measured in this clip: sound is present, not speech, and it isn't silence.)' before the audio, so Core stops answering 'Silence.' to sound she can't recognise. Speech, silence and undecodable clips get nothing (idr0.7.3).",
+    "drift": [],
+    "interacts_with": [
+     "GAIA_AUDIO_STOCK_FORMAT",
+     "GAIA_AUDIO_EARS"
+    ],
+    "kind": "behavior",
+    "live": {
+     "gaia-core": "1"
+    },
+    "live_differs": [
+     "1"
+    ],
+    "measured_cost": "62 held-out non-speech clips (Core CPU): 'Silence' 60 -> 6; 53 restate the note, 3 invent 'Pink noise.' (2027-01-01)",
+    "reads": [
+     "gaia-engine/gaia_engine/cpp/backend.py:316"
+    ],
+    "resources": {
+     "hardware": "~20 tokens on audio turns; the detector reading is cached and shared with the ear choice",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
+    ],
+    "touches": [
+     "prompt"
+    ],
+    "type": "toggle"
    },
    "GAIA_AUDIO_STOCK_FORMAT": {
     "candidate": {},
@@ -2984,7 +3029,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:151"
+     "gaia-engine/gaia_engine/cpp/backend.py:166"
     ],
     "resources": {
      "hardware": "none",
@@ -3225,7 +3270,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:725"
+     "gaia-engine/gaia_engine/cpp/backend.py:804"
     ],
     "resources": {
      "hardware": "disk under /shared/kv_states; time at release and load",
@@ -3241,6 +3286,42 @@
     ],
     "touches": [
      "kv",
+     "gear"
+    ],
+    "type": "toggle"
+   },
+   "GAIA_CPP_CONTINUITY_REREAD_CPU": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "0"
+    ],
+    "does": "On the CPU, before saving the continuity state on release, re-read the conversation text into a KV that holds another request (a full prefill). Off (default): keep only the text and remove the stale state; the GPU always re-reads (yj81.1).",
+    "drift": [],
+    "interacts_with": [
+     "GAIA_CPP_CONTINUITY",
+     "VOICE_FIRST_SHIFT"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "on: a wake waited 14.7 s for a 1934-token CPU re-read (2027-01-01 21:03)",
+    "reads": [
+     "gaia-engine/gaia_engine/cpp/backend.py:838"
+    ],
+    "resources": {
+     "hardware": "on: a CPU prefill of the conversation text at each release",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-audio",
+     "gaia-core",
+     "gaia-mcp",
+     "gaia-prime",
+     "gaia-study",
+     "gaia-web"
+    ],
+    "touches": [
      "gear"
     ],
     "type": "toggle"
@@ -3292,7 +3373,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:598"
+     "gaia-engine/gaia_engine/cpp/backend.py:677"
     ],
     "resources": {
      "hardware": "none",
@@ -3327,7 +3408,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-engine/gaia_engine/cpp/backend.py:449"
+     "gaia-engine/gaia_engine/cpp/backend.py:528"
     ],
     "resources": {
      "hardware": "faster prompt processing; KV memory held",
@@ -4054,7 +4135,7 @@
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:386",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:456",
      "gaia-core/gaia_core/main.py:219",
-     "gaia-core/gaia_core/main.py:1484",
+     "gaia-core/gaia_core/main.py:1491",
      "gaia-core/gaia_core/models/vllm_remote_model.py:901",
      "gaia-web/gaia_web/main.py:293"
     ],
@@ -4375,7 +4456,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/tool_images.py:171"
+     "gaia-core/gaia_core/utils/tool_images.py:173"
     ],
     "resources": {
      "hardware": "GPU: image tokens",
@@ -4490,6 +4571,34 @@
     ],
     "type": "toggle"
    },
+   "GOAL_CARRY_MAX_AGE_S": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "21600"
+    ],
+    "does": "Seconds since a session's goal was last detected or inferred after which it is no longer carried into a turn (default 21600, six hours). Only carrying keeps the old timestamp; inference refreshes it.",
+    "drift": [],
+    "interacts_with": [],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "none",
+    "reads": [
+     "gaia-core/gaia_core/cognition/goal_detector.py:34"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "prompt"
+    ],
+    "type": "value"
+   },
    "GROUNDING_QUOTE_CHECK": {
     "candidate": {},
     "candidate_only": false,
@@ -4506,7 +4615,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/finding_grounding.py:320"
+     "gaia-core/gaia_core/cognition/finding_grounding.py:479"
     ],
     "resources": {
      "hardware": "none",
@@ -4538,7 +4647,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/finding_grounding.py:248",
+     "gaia-core/gaia_core/cognition/finding_grounding.py:407",
      "gaia-core/gaia_core/cognition/judge.py:173"
     ],
     "resources": {
@@ -4552,6 +4661,61 @@
      "judge"
     ],
     "type": "mode"
+   },
+   "HEARING_NAMES_FIRST": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "1"
+    ],
+    "does": null,
+    "drift": [],
+    "interacts_with": [],
+    "kind": null,
+    "live": {},
+    "live_differs": [],
+    "measured_cost": null,
+    "reads": [
+     "gaia-audio/gaia_audio/hearing.py:41"
+    ],
+    "resources": null,
+    "services": [
+     "gaia-audio"
+    ],
+    "touches": [
+     "audio"
+    ],
+    "type": "toggle"
+   },
+   "HEARING_SECOND_NAME_MIN": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "0.15"
+    ],
+    "does": "gaia-audio: a sound name after the first in her hearing line needs at least this score (default 0.15); a speech clip's 'Bow-wow (0.12)' had her add a dog.",
+    "drift": [],
+    "interacts_with": [
+     "HEARING_NAMES_FIRST"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "none",
+    "reads": [
+     "candidates/gaia-audio/gaia_audio/hearing.py:42"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-audio"
+    ],
+    "touches": [
+     "prompt"
+    ],
+    "type": "value"
    },
    "HEARTBEAT_ENABLED": {
     "candidate": {
@@ -4779,6 +4943,37 @@
     ],
     "type": "toggle"
    },
+   "LISTEN_CLOSELY": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "1"
+    ],
+    "does": "On a turn with an audio clip, her hearing listens closely for the sounds the message names ('is that a dog?'), or, when the message asks about the sound without naming one, for the sounds she chooses in her inner voice (only with a mind on the GPU). The scores go beside her hearing line (listen_closely.py, 7gl4). 0 turns it off.",
+    "drift": [],
+    "interacts_with": [
+     "HEARING_NAMES_FIRST",
+     "HEARING_SECOND_NAME_MIN"
+    ],
+    "kind": "organ",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "~0.1-0.3 s per audio turn; held-out 'is that a X?' on Core: right sound answered yes 48/50 (43/50 without), wrong sound answered no 46/50 (47/50 without)",
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/listen_closely.py:46"
+    ],
+    "resources": {
+     "hardware": "gaia-audio CLAP on CPU, ~0.13 s a clip",
+     "model_calls_per_turn": "0 with named sounds; 1 short inner-voice call when she chooses"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "prompt"
+    ],
+    "type": "toggle"
+   },
    "MCP_SPEAKER_MODE": {
     "candidate": {},
     "candidate_only": false,
@@ -4833,7 +5028,7 @@
     "live_differs": [],
     "measured_cost": "on: lifecycle sync waited 23.1 s after a 2->1 shift (probe 1, 2026-12-24)",
     "reads": [
-     "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py:930"
+     "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py:987"
     ],
     "resources": {
      "hardware": "CPU prefill of the carried text on the outgoing mind at each shift",
@@ -4863,7 +5058,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/stream_observer.py:98"
+     "gaia-core/gaia_core/utils/stream_observer.py:122"
     ],
     "resources": {
      "hardware": "CPU/GPU",
@@ -4896,7 +5091,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:3029"
+     "gaia-core/gaia_core/main.py:3058"
     ],
     "resources": {
      "hardware": "CPU",
@@ -6006,8 +6201,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2246",
-     "gaia-core/gaia_core/main.py:2579"
+     "gaia-core/gaia_core/main.py:2265",
+     "gaia-core/gaia_core/main.py:2598"
     ],
     "resources": {
      "hardware": "disk",
@@ -6044,7 +6239,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/agent_core.py:7120"
+     "gaia-core/gaia_core/cognition/agent_core.py:7134"
     ],
     "resources": {
      "hardware": "GPU",
@@ -6186,6 +6381,37 @@
     ],
     "type": "toggle"
    },
+   "VOICE_FIRST_SHIFT": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "1"
+    ],
+    "does": "A gear shift or wake returns once the mind on the GPU (the voice) is ready; a mind only coming up onto the CPU (the observer) finishes loading after, under its tier lock. Off: the shift waits for every tier, as before (yj81.1).",
+    "drift": [],
+    "interacts_with": [
+     "NEURAL_HANDOFF_REPLAY_OUTGOING",
+     "CROSS_TIER_AUDIT"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "saves Prime's CPU load on every wake: 5-7 s warm, 24-30 s cold (2026-12-31 / 2027-01-01 wakes); the first audit after a wake waits for the observer",
+    "reads": [
+     "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py:446"
+    ],
+    "resources": {
+     "hardware": "none extra; the same loads, reordered",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-orchestrator"
+    ],
+    "touches": [
+     "gear"
+    ],
+    "type": "toggle"
+   },
    "VOICE_GATE_ENABLED": {
     "candidate": {},
     "candidate_only": false,
@@ -6220,6 +6446,36 @@
     ],
     "touches": [
      "observer"
+    ],
+    "type": "toggle"
+   },
+   "WARM_GPU_FILE": {
+    "candidate": {},
+    "candidate_only": false,
+    "default": [
+     "1"
+    ],
+    "does": "While Core isn't on the GPU (parked, sleep, gear 2), every WARM_GPU_FILE_EVERY_S the orchestrator reads the evicted pages of core-gpu.gguf back into the page cache (mincore + pread, rate-capped by WARM_GPU_FILE_MAX_MBPS), so a wake loads it from memory. Skipped during training and when memory is short (WARM_GPU_FILE_MIN_FREE_MB) (yj81.1).",
+    "drift": [],
+    "interacts_with": [
+     "VOICE_FIRST_SHIFT"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "Core GPU load from cache 7-11 s vs 48-52 s cold (2026-12-31/2027-01-01); a check of a cached file 0.1 s",
+    "reads": [
+     "gaia-orchestrator/gaia_orchestrator/warm_keep.py:31"
+    ],
+    "resources": {
+     "hardware": "up to ~9 GB of reclaimable page cache; disk reads when the kernel has evicted it (~17 s at 537 MB/s uncapped, ~31 s at the 300 MB/s cap)",
+     "model_calls_per_turn": "0"
+    },
+    "services": [
+     "gaia-orchestrator"
+    ],
+    "touches": [
+     "gear"
     ],
     "type": "toggle"
    },
@@ -6621,6 +6877,26 @@
       "gaia-audio/gaia_audio/hearing.py"
      ]
     },
+    "HEARING_NAMES_FIRST": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/hearing.py"
+     ]
+    },
+    "HEARING_SOUND_MODEL": {
+     "candidate": null,
+     "code": [
+      "'/models/clap-htsat-unfused'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/hearing.py"
+     ]
+    },
     "NANO_ENDPOINT": {
      "candidate": null,
      "code": [
@@ -6848,6 +7124,7 @@
     "CORE_DEVICE",
     "CORE_SAFETENSORS_PATH",
     "GAIA_AUDIO_EARS",
+    "GAIA_AUDIO_NOTE",
     "GAIA_AUDIO_STOCK_FORMAT",
     "GAIA_AUTOLOAD_MODEL",
     "GAIA_AUTOLOAD_MODELS",
@@ -8121,6 +8398,16 @@
       "gaia-core/gaia_core/models/vllm_remote_model.py"
      ]
     },
+    "GOAL_CARRY_MAX_AGE_S": {
+     "candidate": null,
+     "code": [
+      "'21600'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/goal_detector.py"
+     ]
+    },
     "GROQ_API_KEY": {
      "candidate": "(set)",
      "code": [
@@ -8761,7 +9048,7 @@
       "gaia-core/gaia_core/api/gpu_endpoints.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/code_skill_loop.py",
-      "gaia-core/gaia_core/cognition/rest_request.py"
+      "gaia-core/gaia_core/cognition/nlu/intent_detection.py"
      ]
     },
     "PRIME_INFERENCE_ENDPOINT": {
@@ -12761,6 +13048,16 @@
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py"
      ]
     },
+    "VOICE_FIRST_SHIFT": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/consciousness_matrix.py"
+     ]
+    },
     "VRAM_SAFETY_MARGIN_MB": {
      "candidate": null,
      "code": [
@@ -12819,6 +13116,46 @@
      "compose": null,
      "where": [
       "gaia-orchestrator/gaia_orchestrator/lifecycle_machine.py"
+     ]
+    },
+    "WARM_GPU_FILE": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/warm_keep.py"
+     ]
+    },
+    "WARM_GPU_FILE_EVERY_S": {
+     "candidate": null,
+     "code": [
+      "'300'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/warm_keep.py"
+     ]
+    },
+    "WARM_GPU_FILE_MAX_MBPS": {
+     "candidate": null,
+     "code": [
+      "'300'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/warm_keep.py"
+     ]
+    },
+    "WARM_GPU_FILE_MIN_FREE_MB": {
+     "candidate": null,
+     "code": [
+      "'6144'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-orchestrator/gaia_orchestrator/warm_keep.py"
      ]
     },
     "WARM_POOL_DIR": {
@@ -13530,6 +13867,16 @@
       "gaia-engine/gaia_engine/cpp/backend.py"
      ]
     },
+    "GAIA_AUDIO_NOTE": {
+     "candidate": null,
+     "code": [
+      "'0'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
     "GAIA_AUDIO_STOCK_FORMAT": {
      "candidate": null,
      "code": [
@@ -13554,6 +13901,17 @@
      "candidate": null,
      "code": [
       "'/shared/kv_states/continuity'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py",
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
+    "GAIA_CPP_CONTINUITY_REREAD_CPU": {
+     "candidate": null,
+     "code": [
+      "'0'"
      ],
      "compose": null,
      "where": [
@@ -13704,6 +14062,16 @@
      "candidate": null,
      "code": [
       "'128'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-engine/gaia_engine/cpp/backend.py"
+     ]
+    },
+    "GAIA_CPP_TRACE_DIR": {
+     "candidate": null,
+     "code": [
+      "''"
      ],
      "compose": null,
      "where": [

@@ -39,6 +39,7 @@ SOUND_MODEL_DIR = os.environ.get("HEARING_SOUND_MODEL", "/models/clap-htsat-unfu
 _TEMPLATE = "This is a sound of {}."
 # HEARING_NAMES_FIRST=0: the measured facts lead, as before 2027-01-01.
 _NAMES_FIRST = os.environ.get("HEARING_NAMES_FIRST", "1") == "1"
+_SECOND_NAME_MIN = float(os.environ.get("HEARING_SECOND_NAME_MIN", "0.15"))
 _NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 # Frame sizes at 16 kHz (scaled for other rates).
@@ -528,7 +529,10 @@ def hear(audio: np.ndarray, sr: int = 16000, with_labels: bool = True,
     asked: list[dict] = []
     if not m.get("silent"):
         if with_labels:
+            # 7gl4: a name after the first needs a real score; a speech clip
+            # whose line added "Bow-wow (0.12)" got "...followed by a dog".
             labels = classify(audio, sr)
+            labels = labels[:1] + [lab for lab in labels[1:] if lab["score"] >= _SECOND_NAME_MIN]
             try:
                 if not (labels and labels[0]["label"] in SPEECH_NAMES):
                     spans = label_spans(audio, sr, m.get("sound_spans", []))

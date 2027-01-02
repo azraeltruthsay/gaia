@@ -2071,6 +2071,37 @@
    "touches": [
     "prompt"
    ]
+  },
+  "LISTEN_CLOSELY": {
+   "does": "On a turn with an audio clip, her hearing listens closely for the sounds the message names ('is that a dog?'), or, when the message asks about the sound without naming one, for the sounds she chooses in her inner voice (only with a mind on the GPU). The scores go beside her hearing line (listen_closely.py, 7gl4). 0 turns it off.",
+   "kind": "organ",
+   "resources": {
+    "model_calls_per_turn": "0 with named sounds; 1 short inner-voice call when she chooses",
+    "hardware": "gaia-audio CLAP on CPU, ~0.13 s a clip"
+   },
+   "interacts_with": [
+    "HEARING_NAMES_FIRST",
+    "HEARING_SECOND_NAME_MIN"
+   ],
+   "measured_cost": "~0.1-0.3 s per audio turn; held-out 'is that a X?' on Core: right sound answered yes 48/50 (43/50 without), wrong sound answered no 46/50 (47/50 without)",
+   "touches": [
+    "prompt"
+   ]
+  },
+  "HEARING_SECOND_NAME_MIN": {
+   "does": "gaia-audio: a sound name after the first in her hearing line needs at least this score (default 0.15); a speech clip's 'Bow-wow (0.12)' had her add a dog.",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "HEARING_NAMES_FIRST"
+   ],
+   "measured_cost": "none",
+   "touches": [
+    "prompt"
+   ]
   }
  }
 }

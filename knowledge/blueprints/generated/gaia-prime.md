@@ -106,9 +106,11 @@ None found.
 | GAIA_AUDIO_ADAPTER_ROOT | `'/models/lora_adapters'` | - | - |
 | GAIA_AUDIO_DETECT | `'1'` | - | - |
 | GAIA_AUDIO_EARS | `''` | - | - |
+| GAIA_AUDIO_NOTE | `'0'` | - | - |
 | GAIA_AUDIO_STOCK_FORMAT | `'0'` | - | - |
 | GAIA_CPP_CONTINUITY | `'1'` | - | - |
 | GAIA_CPP_CONTINUITY_DIR | `'/shared/kv_states/continuity'` | - | - |
+| GAIA_CPP_CONTINUITY_REREAD_CPU | `'0'` | - | - |
 | GAIA_CPP_GPU_PROCESS | `'1'` | - | - |
 | GAIA_CPP_IMAGE_TOKENS | `'0'` | - | - |
 | GAIA_CPP_KV_BASELINE | `''` | - | - |
@@ -124,5 +126,6 @@ None found.
 | GAIA_CPP_SLOTS | `'1'` | - | - |
 | GAIA_CPP_SLOTS_GPU | `None` | `3` | - |
 | GAIA_CPP_SNAPSHOT_MIN_TOKENS | `'128'` | - | - |
+| GAIA_CPP_TRACE_DIR | `''` | - | - |
 
 Set in compose but not read by its own code (a library may read it): `ACTIVATION_STREAM_MAX_MB`, `GAIA_ENGINE_MOE_OFFLOAD`, `GAIA_ENGINE_QUANTIZE`, `GAIA_ENGINE_TIER`, `GAIA_SAE_ATLAS`, `GAIA_SAE_ATLAS_LAYERS`, `GAIA_SAE_STREAM_EVERY_N`, `GGUF_THREADS`, `LD_LIBRARY_PATH`, `PRIME_AUTOLOAD`, `PRIME_DEVICE`, `PRIME_MODEL_PATH`, `PRIME_PORT`, `PYTHONDONTWRITEBYTECODE`, `PYTHONPATH`, `PYTORCH_CUDA_ALLOC_CONF`, `SHARED_DIR`, `VLLM_GPU_MEMORY_UTILIZATION`

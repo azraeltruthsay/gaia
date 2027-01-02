@@ -138,3 +138,12 @@ def test_names_first_is_a_switch(monkeypatch):
     monkeypatch.setattr(hearing, "_NAMES_FIRST", False)
     line = hearing.hud_line(hearing.measure(_tone([440]), SR), [{"label": "Sine wave", "score": 0.8}])
     assert line.startswith("Your hearing measured this clip:") and "Sounds like: Sine wave (0.80)." in line
+
+
+def test_a_weak_second_name_is_left_out(monkeypatch):
+    monkeypatch.setattr(hearing, "classify", lambda *a, **k: [
+        {"label": "Female speech, woman speaking", "score": 0.17}, {"label": "Bow-wow", "score": 0.12},
+        {"label": "Speech", "score": 0.16}])
+    monkeypatch.setattr(hearing, "label_spans", lambda *a, **k: [])
+    r = hearing.hear(_tone([200, 300]), SR)
+    assert [lab["label"] for lab in r["labels"]] == ["Female speech, woman speaking", "Speech"]
