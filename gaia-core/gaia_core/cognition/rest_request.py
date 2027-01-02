@@ -255,7 +255,26 @@ def _where(session_id: str) -> str:
         return "a Discord channel"
     if sid.startswith("web") or "dashboard" in sid:
         return "the web chat"
+    if sid.startswith("voice"):
+        return "a voice session"
+    if sid.startswith("cli_"):
+        return "the command line"
     return "another session"
+
+
+# Sessions that are her own machinery, not a person: a Samvega replay, a
+# Serenity or promptfoo probe, Simon, a promotion check, test and eval runs.
+# Counting them made "someone spoke with you in the last 15 minutes" true
+# after every replay (2027-01-02, host sleep consent). Anything not listed
+# counts as a person: a new way to reach her costs an extra no, never a
+# PC asleep mid-conversation.
+NOT_PEOPLE = ("heartbeat", "gaia_heartbeat", "internal", "sleep", "system", "samvega", "probe-",
+              "simon", "cli_promotion_check", "sovereign_review", "cogtest", "eval_", "test-",
+              "smoke-test", "diagnostics_", "compare-")
+
+
+def a_person(session_id: str) -> bool:
+    return not (session_id or "").startswith(NOT_PEOPLE)
 
 
 def other_conversations(sessions: dict, session_id: str, now: Optional[datetime] = None) -> List[str]:
@@ -263,7 +282,7 @@ def other_conversations(sessions: dict, session_id: str, now: Optional[datetime]
     now = now or datetime.now(timezone.utc)
     found = []
     for sid, sess in (sessions or {}).items():
-        if sid == session_id or sid.startswith(("heartbeat", "internal", "sleep", "system")):
+        if sid == session_id or not a_person(sid):
             continue
         try:
             ts = sess.last_message_timestamp()
