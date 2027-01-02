@@ -1729,6 +1729,7 @@
   "described_not_read": [
    "BREAKGLASS_EMERGENCY",
    "GAIA_SERVICE_KEY_FILE",
+   "INNER_VOICE_THOUGHTS",
    "THIS_CONVERSATION_RECALL"
   ],
   "external": [
@@ -2168,7 +2169,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1357"
+     "gaia-core/gaia_core/main.py:1365"
     ],
     "resources": {
      "hardware": "idle",
@@ -2293,7 +2294,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1701"
+     "gaia-core/gaia_core/main.py:1709"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -4135,7 +4136,7 @@
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:386",
      "gaia-core/gaia_core/cognition/sleep_cycle_loop.py:456",
      "gaia-core/gaia_core/main.py:219",
-     "gaia-core/gaia_core/main.py:1491",
+     "gaia-core/gaia_core/main.py:1499",
      "gaia-core/gaia_core/models/vllm_remote_model.py:901",
      "gaia-web/gaia_web/main.py:293"
     ],
@@ -4615,7 +4616,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/finding_grounding.py:479"
+     "gaia-core/gaia_core/cognition/finding_grounding.py:511"
     ],
     "resources": {
      "hardware": "none",
@@ -4647,7 +4648,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/finding_grounding.py:407",
+     "gaia-core/gaia_core/cognition/finding_grounding.py:439",
      "gaia-core/gaia_core/cognition/judge.py:173"
     ],
     "resources": {
@@ -5091,7 +5092,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:3058"
+     "gaia-core/gaia_core/main.py:3092"
     ],
     "resources": {
      "hardware": "CPU",
@@ -6201,8 +6202,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2265",
-     "gaia-core/gaia_core/main.py:2598"
+     "gaia-core/gaia_core/main.py:2286",
+     "gaia-core/gaia_core/main.py:2628"
     ],
     "resources": {
      "hardware": "disk",
@@ -6434,7 +6435,7 @@
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/voice_gate.py:85",
-     "gaia-web/gaia_web/discord_interface.py:1315"
+     "gaia-web/gaia_web/discord_interface.py:1334"
     ],
     "resources": {
      "hardware": "CPU",

@@ -2102,6 +2102,21 @@
    "touches": [
     "prompt"
    ]
+  },
+  "INNER_VOICE_THOUGHTS": {
+   "does": "Whether her 'What I did' trace (how she answered: which mind, tools, lookups, the Observer) is sent with her replies, where a conversation hasn't set it with !thoughts: off (default since 2027-01-02), auto (when more than one thing went into an answer), on (every turn).",
+   "kind": "tuning",
+   "resources": {
+    "model_calls_per_turn": "0",
+    "hardware": "none"
+   },
+   "interacts_with": [
+    "INNER_VOICE_THINKING"
+   ],
+   "measured_cost": "none",
+   "touches": [
+    "output"
+   ]
   }
  }
 }
