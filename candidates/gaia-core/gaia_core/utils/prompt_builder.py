@@ -20,7 +20,7 @@ from gaia_common.utils.tokenizer import count_tokens
 from gaia_common.utils.packet_templates import render_gaia_packet_template
 from gaia_common.utils.world_state import format_world_state_snapshot
 from gaia_common.utils.tool_call_parser import document_answer_messages, tool_answer_messages, tool_result_text
-from gaia_core.utils.tool_images import image_part
+from gaia_core.utils.tool_images import image_part, unviewable_note, viewable
 
 from gaia_core.utils import gaia_rescue_helper
 
@@ -2758,11 +2758,20 @@ def _assemble_from_packet(packet: CognitionPacket, task_instruction_key: str = N
     _audio_parts = []
     _content_obj = getattr(packet, 'content', None)
     if _content_obj is not None:
+        _unviewable = []
         for att in (getattr(_content_obj, 'attachments', None) or []):
             mime = getattr(att, 'mime', '') or ''
             location = getattr(att, 'location', '') or ''
             if mime.startswith('image/') and location:
-                _image_parts.append(image_part(location))
+                # Only what Core can open; the rest named, not sent (one
+                # unreadable file failed the whole call to the cloud).
+                _seen = viewable(location)
+                if _seen:
+                    _image_parts.append(image_part(_seen))
+                else:
+                    _unviewable.append(getattr(att, 'name', '') or os.path.basename(location) or "a file")
+        if _unviewable:
+            _orig_prompt_text = f"{unviewable_note(_unviewable)}\n{_orig_prompt_text}"
     if not _image_parts:
         # idr0.1.1: a message about the picture she made earlier here shows it to her again.
         try:

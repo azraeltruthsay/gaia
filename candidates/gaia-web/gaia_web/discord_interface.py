@@ -55,6 +55,52 @@ def addressed_by_name(text: str) -> bool:
     """Whether a message speaks to her by name (vs. talking about her)."""
     return bool(_ADDRESS_RE.search(text or ""))
 
+
+CONTINUE_WINDOW_S = 600
+
+
+def continues_with_her(author_id: str, her_id: str, earlier: list, now_ts: float,
+                       replied_to: Optional[str] = None) -> bool:
+    """Whether a message is to her by where it sits in the channel, not by
+    its words: a Discord reply to one of her messages, or the next message
+    from the person she has just answered (her reply the last thing said,
+    within CONTINUE_WINDOW_S). `earlier`: (author_id, timestamp) newest
+    first. 2027-01-02: a request for a drawing, sent right after she
+    answered its author, came in as overheard chat and her drawing was
+    refused as an action nobody asked her for."""
+    if replied_to is not None:
+        return str(replied_to) == str(her_id)
+    hers = 0
+    for who, ts in earlier:
+        if str(who) == str(her_id):
+            if hers == 0 and now_ts - ts > CONTINUE_WINDOW_S:
+                return False
+            hers += 1
+            continue
+        return hers > 0 and str(who) == str(author_id)
+    return False
+
+
+async def _continues_with_her(message, bot_user) -> bool:
+    """continues_with_her, read from Discord (never fails the message)."""
+    try:
+        replied_to = None
+        ref = getattr(message, "reference", None)
+        if ref is not None and getattr(ref, "message_id", None):
+            target = getattr(ref, "resolved", None)
+            if target is None or not hasattr(target, "author"):
+                target = await message.channel.fetch_message(ref.message_id)
+            replied_to = str(target.author.id)
+        earlier = []
+        if replied_to is None:
+            async for m in message.channel.history(limit=6, before=message):
+                earlier.append((str(m.author.id), m.created_at.timestamp()))
+        return continues_with_her(str(message.author.id), str(bot_user.id), earlier,
+                                  message.created_at.timestamp(), replied_to)
+    except Exception:
+        logger.debug("Could not read where this message sits in the channel", exc_info=True)
+        return False
+
 try:
     from gaia_common.utils.error_logging import log_gaia_error
 except ImportError:
@@ -342,6 +388,12 @@ class DiscordInterface:
                 mentioned = bot.user in message.mentions
                 addressed = addressed_by_name(message.content or "")
                 should_respond = mentioned or addressed
+                # A reply to her, or the next word from the person she just
+                # answered, in a channel where she hears everything.
+                if (not should_respond and str(message.channel.id) in self.ambient_channel_ids
+                        and await _continues_with_her(message, bot.user)):
+                    should_respond = True
+                    logger.info("Discord: message continues her exchange with %s", message.author.display_name)
 
             # Ambient channels: every message reaches her as context, not just
             # ones that address her — she decides whether to interject

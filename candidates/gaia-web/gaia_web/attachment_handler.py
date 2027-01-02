@@ -8,6 +8,7 @@ and returns structured metadata for the CognitionPacket pipeline.
 import hashlib
 import logging
 import os
+import re
 import subprocess
 import uuid
 from typing import Any, Dict, List, Optional
@@ -63,8 +64,41 @@ def _extract_pdf_text(path: str) -> str | None:
     return None
 
 
+_SVG_COLOUR_RE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+_SVG_SIZE_RE = re.compile(r"<svg\b[^>]*?\bwidth=\"([\d.]+)[^\"]*\"[^>]*?\bheight=\"([\d.]+)", re.S)
+_SVG_SHAPE_RE = re.compile(r"<(?:rect|circle|ellipse|path|polygon|polyline|line)\b")
+
+
+def _svg_text(path: str) -> str | None:
+    """An SVG is text: what it is, every colour it uses (most used first),
+    then the file. A palette from a drawing program is a grid of coloured
+    rectangles; sent as an image, Core couldn't open it and the reply came
+    from the cloud fallback, which claimed to have its hex codes (2027-01-02)."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            xml = f.read(_MAX_TEXT_BYTES)
+    except OSError as e:
+        logger.warning("Failed to read SVG %s: %s", path, e)
+        return None
+    counts: dict[str, int] = {}
+    for c in _SVG_COLOUR_RE.findall(xml):
+        c = c.upper()
+        if len(c) == 4:
+            c = "#" + "".join(ch * 2 for ch in c[1:])
+        counts[c] = counts.get(c, 0) + 1
+    size = _SVG_SIZE_RE.search(xml)
+    head = "SVG drawing" + (f", {size.group(1)}x{size.group(2)}" if size else "")
+    head += f", {len(_SVG_SHAPE_RE.findall(xml))} shapes."
+    if counts:
+        ranked = sorted(counts, key=lambda c: (-counts[c], c))
+        head += f"\nColours used ({len(ranked)}), most used first: " + ", ".join(ranked)
+    return head + "\n\n" + xml
+
+
 def _extract_text(path: str, ext: str) -> str | None:
     """Extract text content based on file extension."""
+    if ext == ".svg":
+        return _svg_text(path)
     if ext in _TEXT_EXTENSIONS:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -135,6 +169,7 @@ async def process_attachments(message: Any) -> list[dict]:
             ".py": "text/x-python", ".js": "text/javascript",
             ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
             ".gif": "image/gif", ".webp": "image/webp",
+            ".svg": "application/xml",  # read as text, not shown as a picture
         }
         mime = mime_map.get(ext, attachment.content_type or "application/octet-stream")
 

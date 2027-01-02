@@ -3098,6 +3098,17 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                     await loop.run_in_executor(None, gen.close)
                 except Exception:
                     logger.debug("Closing the interrupted run_turn generator failed", exc_info=True)
+            if not _pending_tool_calls and full_response.strip():
+                # A call dropped on the way out (not addressed to her, a
+                # tool-free turn...) left run_turn's copy of the reply, call
+                # markup and all, as her record of what she said; she read it
+                # back next turn (2027-01-02). Keep what was actually sent.
+                try:
+                    if _agent_core.session_manager.drop_raw_tool_call_reply(session_id):
+                        _agent_core.session_manager.add_message(session_id, "assistant", full_response)
+                        logger.info("session=%s: reply kept as sent, without the call it dropped", session_id)
+                except Exception:
+                    logger.debug("Keeping the sent reply failed (non-fatal)", exc_info=True)
             if _pending_tool_calls and not final_packet_dict and full_response.strip():
                 logger.info("session=%s: reply after inline tool call %s kept by the stream path",
                             session_id, ", ".join(_t.tool_name + (f"({_t.tool_action})" if _t.tool_action else "")

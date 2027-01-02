@@ -274,3 +274,46 @@ def attach_tool_images(messages: list, result: Any, model_name: Optional[str] = 
     except Exception:
         logger.debug("attach_tool_images failed (non-fatal)", exc_info=True)
         return messages
+
+
+# What Core's image reader (mtmd's stb_image) opens as it is.
+_READABLE_HEADS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
+
+
+def viewable(location: str) -> Optional[str]:
+    """`location` (a /path or a data: URI) as something Core can look at: as
+    it is for PNG, JPEG, GIF or BMP; other pictures Pillow opens (WebP, TIFF)
+    as a PNG data URI; None for anything else. An SVG palette sent as an
+    image failed Core's whole call, and the reply came from the cloud
+    fallback, which never saw it (2027-01-02)."""
+    try:
+        if location.startswith("data:"):
+            head, _, data = location.partition(",")
+            if ";base64" not in head:
+                return None
+            raw = base64.b64decode(data)
+        elif location.startswith("/") and os.path.isfile(location):
+            with open(location, "rb") as f:
+                raw = f.read()
+        else:
+            return None
+    except (OSError, ValueError, binascii.Error):
+        return None
+    if raw.startswith(_READABLE_HEADS):
+        return location
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as im:
+            im.load()
+            out = io.BytesIO()
+            im.convert("RGBA" if "A" in im.getbands() else "RGB").save(out, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+    except Exception:
+        logger.info("Attachment at %s is not a picture she can look at", location[:60])
+        return None
+
+
+def unviewable_note(names: List[str]) -> str:
+    """The fact about attachments that couldn't be shown to her."""
+    return ("(Attached, in a format that can't be shown to you as a picture: " + ", ".join(names) + ".)")
