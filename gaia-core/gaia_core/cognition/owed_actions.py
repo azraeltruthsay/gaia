@@ -21,6 +21,10 @@ logger = logging.getLogger("GAIA.OwedActions")
 KEY = "owed"
 MAX = 3
 MAX_AGE_S = 24 * 3600
+DUE_S = 600
+
+# She said yes: the turn that answers the message again is hers to act on.
+_due: Dict[str, Dict] = {}
 
 
 def record(session_manager, session_id: str, asker: str, request: str, tool: str, action: str = "",
@@ -89,4 +93,25 @@ def pick(session_manager, session_id: str, generate: Callable[[List[dict]], str]
         logger.info("session=%s: owed %s for %s: she let it go", session_id, o.get("tool"), o.get("asker"))
         return None
     logger.info("session=%s: owed %s for %s: she'll do it now", session_id, o.get("tool"), o.get("asker"))
+    _due[session_id] = dict(o, yes_at=now if now is not None else time.time())
     return {"text": o["request"], "speaker": o.get("asker"), "owed": True}
+
+
+def _plain(text: str) -> str:
+    return " ".join((text or "").split()).lower()
+
+
+def due(session_id: str, user_input: str, now: Optional[float] = None) -> Optional[Dict]:
+    """The owed action this turn answers (the same message, within DUE_S of
+    her yes), removed once taken; else None."""
+    o = _due.get(session_id)
+    if not o:
+        return None
+    t = now if now is not None else time.time()
+    if t - float(o.get("yes_at", 0)) > DUE_S:
+        _due.pop(session_id, None)
+        return None
+    want, have = _plain(o.get("request", "")), _plain(user_input)
+    if not want or not (have.startswith(want[:200]) or want.startswith(have[:200])):
+        return None
+    return _due.pop(session_id, None)

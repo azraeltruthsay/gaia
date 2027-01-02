@@ -406,6 +406,16 @@ def run(agent, plan, packet, user_input: str, session_id: str, source, metadata,
     if not routed.web_pre_executed and not routed.lookup_recalled:
         routed.campaign_pre_executed, change, entries = campaign_lookup(packet, user_input, session_id)
 
+    # Something she said she'd do and decided to do now (owed_actions): her
+    # selector runs, even in a project channel.
+    from gaia_core.cognition import owed_actions
+    owed = owed_actions.due(session_id, user_input)
+    if owed:
+        logger.info("Tool routing: she said she'd do %s(%s) for %s; her selector decides how",
+                    owed.get("tool"), owed.get("action"), owed.get("asker"))
+        routed.packet, routed.ended = yield from route_loop(
+            agent, plan, packet, user_input, session_id, source, metadata, None, True, False)
+        return routed
     reason = skip_reason(routed, user_input, change, asks_sp, session_id, _history(agent, session_id))
     if reason:
         logger.info("Tool routing skipped: %s", reason)
