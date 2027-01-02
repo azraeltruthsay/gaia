@@ -1662,8 +1662,11 @@ async def edit_own_message(channel_id: str, containing: str, new_text: str, with
         return None
 
 
-async def send_to_channel(channel_id: str, content: str, reply_to_message_id: Optional[str] = None) -> bool:
+async def send_to_channel(channel_id: str, content: str, reply_to_message_id: Optional[str] = None,
+                          pages: Optional[list] = None) -> bool:
     """Send a message to a specific Discord channel (for autonomous messages).
+    `pages`: page records (a page she wrote, or a drawing of hers), checked
+    by page_file and attached to the first message.
 
     Safe to call from any event loop — schedules work on the bot's own loop.
     """
@@ -1680,16 +1683,20 @@ async def send_to_channel(channel_id: str, content: str, reply_to_message_id: Op
             logger.error(f"Could not find channel {channel_id}")
             return False
         messages = DiscordInterface(None, None)._split_message(content)
-        for msg in messages:
+        files = DiscordInterface._page_files(pages) if pages else []
+        if pages and len(files) < len(pages):
+            logger.warning("send_to_channel: %d of %d page(s) not attachable", len(pages) - len(files), len(pages))
+        for i, msg in enumerate(messages):
+            extra = {"files": files} if (i == 0 and files) else {}
             if reply_to_message_id:
                 try:
                     reply_message = await channel.fetch_message(int(reply_to_message_id))
-                    await reply_message.reply(msg)
+                    await reply_message.reply(msg, **extra)
                 except Exception as e:
                     logger.warning(f"Failed to reply to message {reply_to_message_id}: {e}. Sending as regular message.")
-                    await channel.send(msg)
+                    await channel.send(msg, **extra)
             else:
-                await channel.send(msg)
+                await channel.send(msg, **extra)
         return True
 
     try:

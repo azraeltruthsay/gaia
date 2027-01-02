@@ -40,4 +40,5 @@ tiktoken>=0.5.0
 # llama-cpp-python for CPU model loading (fallback, temporal state manager)
 # Nano/Core now served via llama-server containers, but kept for compatibility
 llama-cpp-python>=0.3.16
-sentence-transformers>=2.2.0
+sentence-transformers>=2.2.0# Used directly: tool_images.viewable converts WebP to PNG; sketch tests (xu3f).
+Pillow>=11.0
