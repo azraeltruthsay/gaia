@@ -1249,6 +1249,26 @@ class ModelPool:
                 return result
             return self._tee_to_generation_log(result, name, role)
         except RuntimeError as primary_exc:
+            # ip0f: it failed on a file it couldn't open. The same mind answers
+            # without it, told one was attached, before anything goes to the
+            # cloud (which sees no media at all).
+            from gaia_core.models.media_parts import has_media, media_error, without_media
+            if (has_media(messages) and media_error(primary_exc)
+                    and hasattr(model, "create_chat_completion")):
+                messages, _n = without_media(messages)
+                logger.warning("Primary model '%s' couldn't open %d attachment(s) (%s); asking it without them",
+                               name, _n, primary_exc)
+                try:
+                    if adapter_name and hasattr(model, "create_chat_completion_with_adapter"):
+                        result = model.create_chat_completion_with_adapter(
+                            adapter_name=adapter_name, messages=messages, **kwargs)
+                    else:
+                        result = model.create_chat_completion(messages=messages, **kwargs)
+                    if getattr(model, "logs_generation", False):
+                        return result
+                    return self._tee_to_generation_log(result, name, role)
+                except RuntimeError as retry_exc:
+                    primary_exc = retry_exc
             # Primary model failed during inference — try fallback chain
             logger.warning(
                 "Primary model '%s' failed during inference: %s. Trying fallback chain...",

@@ -1029,7 +1029,16 @@ class VLLMRemoteModel:
                                 payload["max_tokens"] = clamped
                                 return self._post(path, payload, _allow_clamp_retry=False)
                 logger.error("vLLM HTTP error %s: %s", r.status_code, r.text[:500])
-                raise RuntimeError(f"vLLM request failed ({r.status_code})") from exc
+                # ip0f: the engine's own first line, so the pool can tell a
+                # file it couldn't open from a mind that's down.
+                _why = ""
+                try:
+                    _why = str((r.json() or {}).get("error", ""))
+                except Exception:
+                    _why = r.text or ""
+                _why = _why.strip().splitlines()[0][:200] if _why.strip() else ""
+                raise RuntimeError(f"vLLM request failed ({r.status_code})"
+                                   + (f": {_why}" if _why else "")) from exc
 
         # Should not reach here, but safety net
         raise RuntimeError(
