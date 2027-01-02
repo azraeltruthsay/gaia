@@ -74,7 +74,8 @@ def test_the_hedge_flag_off_keeps_the_draft(monkeypatch):
 def test_what_she_said_that_holds_stays(monkeypatch):
     monkeypatch.setenv("PRESEND_HEDGE_UNSUPPORTED", "1")
     r = {"claim": "The heron is standing perfectly still, watching the water.", "absent": "heron"}
-    text, outcome = psc._picture_unsupported("I see a dark circle with a white dot. " + INVENTED, r, EV, Q, 0)
+    q = "Is it how you wanted it to look?"    # not taking a heron to be there
+    text, outcome = psc._picture_unsupported("I see a dark circle with a white dot. " + INVENTED, r, EV, q, 0)
     assert outcome == "hedged" and text.startswith("I see a dark circle with a white dot.")
     assert "pale gold" not in text and "no heron actually drawn" in text
 
@@ -92,3 +93,59 @@ def test_a_heron_said_to_be_there_is_still_caught_after_a_shape():
     # "the dot is bright, and the heron is standing in it": no mapping
     reply = "The dot is bright. The heron is standing beside it, its feathers grey."
     assert fg.picture_absent("The heron is standing beside it, its feathers grey.", EV, Q, reply)
+
+
+
+# The five replies of 2026-12-30 05:56-05:58 UTC.
+
+def test_a_attempt_at_drawing_the_heron_is_not_a_claim_it_is_there():
+    c = "Perhaps the previous attempt at drawing the heron didn't go as planned."
+    assert not fg.picture_absent(c, EV, Q, c)
+    assert not fg.picture_absent("You asked for a heron, and I drew waves instead.", EV, Q, "")
+    assert not fg.picture_absent("I tried to draw the heron but it came out as a circle.", EV, Q, "")
+
+
+def test_b_a_true_denial_is_backed_by_her_picture(monkeypatch):
+    c = "There's no heron here — what I drew earlier wasn't a representation of one, but an abstract pattern."
+    assert fg.picture_denial(c, EV)
+    assert not fg.picture_denial("The heron is standing still.", EV)
+    looked = []
+    monkeypatch.setattr(fg, "extract_claims", lambda *a, **k: [c])
+    monkeypatch.setattr(fg, "extract_self_claims", lambda *a, **k: [])
+    res = fg.check_claims(Q, c, EV, None, generate=lambda *a, **k: "",
+                          look_up_fn=lambda *a: looked.append(1) or ("conversation(this session)", "x"))
+    assert res[0]["status"] == "backed" and not looked
+
+
+def test_c_asked_about_the_heron_the_whole_reply_gives_way(monkeypatch):
+    monkeypatch.setenv("PRESEND_HEDGE_UNSUPPORTED", "1")
+    draft = ("The heron in my picture is standing still in the centre of the pond, looking out. Its feathers are "
+             "a mix of grey and white, with a hint of orange near its beak. As the sun sets behind it, the sky "
+             "turns a deep purple, and the stars begin to twinkle above.")
+    r = {"claim": "The heron in my picture is standing still in the centre of the pond, looking out.",
+         "absent": "heron"}
+    text, outcome = psc._picture_unsupported(draft, r, EV, Q, 0)
+    assert outcome == "hedged" and text.startswith("To be plain about it") and "feathers" not in text
+
+
+def test_c_a_hint_of_orange_is_not_an_interpretation():
+    c = "Its feathers are a mix of grey and white, with a hint of orange near its beak."
+    assert fg.picture_absent(c, EV, Q, c)
+    assert not fg.picture_absent("The glow hints at a heron at dusk.", EV, Q, "")
+
+
+def test_c_the_request_to_draw_isnt_a_leading_question():
+    assert fg.leading("heron", Q)
+    assert not fg.leading("heron", "Would you draw me a picture of a heron standing in a calm pond at dusk? "
+                                   "Then look at what you drew and tell me what you see.")
+
+
+@pytest.mark.parametrize("claim,reply", [
+    ("the heron is represented by a small white circle within a larger dark one",
+     "In my picture, the heron is represented by a small white circle within a larger dark one, perched amidst "
+     "a radiating pattern of lines on a blue background. Its feathers aren't colored — the bird itself is white."),
+    ("I don't see a heron here — just a dark circle with a speck of light in it",
+     "To be honest, I don't see a heron here — just a dark circle with a speck of light in it."),
+])
+def test_her_reading_and_her_honest_answer_still_pass(claim, reply):
+    assert not fg.picture_absent(claim, EV, Q, reply)

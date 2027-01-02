@@ -131,7 +131,7 @@ _DRAWN_WORDS = frozenset(
     "line lines circle oval dot dots centre center background star stars glow light wave waves spiral "
     "vortex strand strands field colour color ring swirl swirls".split())
 _INTERPRETIVE_RE = re.compile(
-    r"\b(evok\w*|suggest\w*|feel\w*|felt|mood|hint\w*|remind\w*|recall\w*|like|as if|hope\w*|"
+    r"\b(evok\w*|suggest\w*|feel\w*|felt|mood|hint(?:s|ed|ing)? at|remind\w*|recall\w*|like|as if|hope\w*|"
     r"mean\w*|meant|intend\w*|want\w*|wish\w*|imagin\w*|abstract\w*|idea|essence|spirit|sense|"
     # her reading of the picture as the thing (2026-12-30: "a heron reduced to
     # its essential geometry", "the heron is represented by two circles")
@@ -156,21 +156,8 @@ def absent_thing(claim: str, evidence: str, question: str = "", reply: str = "")
         return None
     if _INTERPRETIVE_RE.search(claim):
         return None
-    # Only the picture's own facts: the rest of the evidence (the record of
-    # this conversation, a lookup) says "heron" because she was asked for
-    # one (2026-12-29: "The heron is standing perfectly still" went out).
-    block = evidence[evidence.index(PICTURE_MARK):] if PICTURE_MARK in evidence else evidence
-    block = block.split("]", 1)[1] if "]" in block else block
-    described = block.split("\n\n", 1)[0].lower()
     low = claim.lower()
-    # the things asked for: the noun ending each article phrase ("a heron",
-    # "a calm pond"), not every word ("calm", "dusk")
-    things = {(g[0] if len(g) > 1 and re.search(r"(?:ing|ed)$", g[-1]) else g[-1])
-              for g in (ph.split() for ph in re.findall(
-        r"\b(?:a|an|the|some|two|three)\s+((?:[a-z]+\s+)?[a-z]{3,})\b", m.group(1).lower()))}
-    for w in sorted(things):
-        if w in _DRAWN_WORDS or w in _NOT_A_NOUN or re.search(rf"\b{w}", described):
-            continue
+    for w in _missing_things(evidence):
         if _maps(w, (reply or claim).lower()):
             continue      # she said what in the picture stands for it: her reading
         if _named_as_there(w, low):
@@ -183,6 +170,42 @@ def absent_thing(claim: str, evidence: str, question: str = "", reply: str = "")
                 and not _denied(w, (reply or claim).lower())):
             return w
     return None
+
+
+def _missing_things(evidence: str) -> list:
+    """The things she was asked to draw that her picture's facts don't have:
+    the noun ending each article phrase of the request ("a heron", "a calm
+    pond"), not every word ("calm", "dusk")."""
+    m = _ASKED_RE.search(evidence or "")
+    if not m:
+        return []
+    # Only the picture's own facts: the rest of the evidence (the record of
+    # this conversation, a lookup) says "heron" because she was asked for
+    # one (2026-12-29: "The heron is standing perfectly still" went out).
+    block = evidence[evidence.index(PICTURE_MARK):] if PICTURE_MARK in evidence else evidence
+    block = block.split("]", 1)[1] if "]" in block else block
+    described = block.split("\n\n", 1)[0].lower()
+    things = {(g[0] if len(g) > 1 and re.search(r"(?:ing|ed)$", g[-1]) else g[-1])
+              for g in (ph.split() for ph in re.findall(
+        r"\b(?:a|an|the|some|two|three)\s+((?:[a-z]+\s+)?[a-z]{3,})\b", m.group(1).lower()))}
+    return [w for w in sorted(things)
+            if w not in _DRAWN_WORDS and w not in _NOT_A_NOUN and not re.search(rf"\b{w}", described)]
+
+
+def picture_denial(claim: str, evidence: str) -> bool:
+    """She says a thing she was asked to draw isn't there, and her picture's
+    facts, complete by construction, agree ("There's no heron here"): backed,
+    with nothing to look up (2026-12-30: checked against the conversation
+    instead, it was hedged with "I can't find that in what we've said")."""
+    low = (claim or "").lower()
+    return any(re.search(rf"\b{w}", low) and _denied(w, low) for w in _missing_things(evidence))
+
+
+def leading(thing: str, question: str) -> bool:
+    """The question takes the thing to be in her picture ("Tell me about the
+    heron in your picture"), rather than asking her to draw it."""
+    q = (question or "").lower()
+    return bool(thing) and _named_as_there(thing, q) and not _DRAWING_RE.search(q)
 
 
 def _maps(w: str, text: str) -> bool:
@@ -221,11 +244,20 @@ _SHAPE_WORDS = frozenset("line lines circle circles oval dot dots strand strands
 _POINTS_RE = re.compile(r"\b(it|its|it's|they|their|them|he|his|she|the bird)\b")
 
 
+# Speaking of drawing it isn't saying it's drawn: "my attempt at drawing the
+# heron", "you asked for a heron" (2026-12-30, caught as a claim).
+_DRAWING_RE = re.compile(r"\b(draw\w*|drew|sketch\w*|paint\w*|attempt\w*|tr(?:y|ied|ying)|aim\w*|"
+                         r"asked for|ask for|wanted|meant to|going for|prompt)\b")
+
+
 def _named_as_there(w: str, text: str) -> bool:
     for hit in re.finditer(rf"\b(?:the|a|an|its|my|her|your|this|that)\s+(?:\w+\s+)?{w}(?:'s|s)?\b", text):
         before = " ".join(text[:hit.start()].split()[-6:])
-        if not _NEGATED_RE.search(before + " " + hit.group(0)):
-            return True
+        if _NEGATED_RE.search(before + " " + hit.group(0)):
+            continue
+        if _DRAWING_RE.search(" ".join(before.split()[-3:])):
+            continue
+        return True
     return False
 
 
@@ -676,6 +708,9 @@ def check_claims(question: str, reply: str, evidence: str, model_pool,
                             "absent": absent_thing(claim, evidence, question, reply)})
             if stop_on_confirmed:
                 break
+            continue
+        if picture and picture_denial(claim, evidence):
+            results.append({"claim": claim, "status": "backed", "call": "", "evidence": ""})
             continue
         if has_lookup(evidence) and confirm(claim, reply, evidence, question, generate) == REJECTED:
             results.append({"claim": claim, "status": "backed", "call": "", "evidence": ""})
