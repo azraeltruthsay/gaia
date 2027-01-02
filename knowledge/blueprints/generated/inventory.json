@@ -668,6 +668,27 @@
   {
    "exists": true,
    "from": "gaia-orchestrator",
+   "path": "/sleep/host-consent",
+   "to": "gaia-core",
+   "where": "gaia-orchestrator/gaia_orchestrator/main.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-orchestrator",
+   "path": "/sleep/host-pause",
+   "to": "gaia-core",
+   "where": "gaia-orchestrator/gaia_orchestrator/main.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-orchestrator",
+   "path": "/sleep/host-resume",
+   "to": "gaia-core",
+   "where": "gaia-orchestrator/gaia_orchestrator/main.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-orchestrator",
    "path": "/health",
    "to": "gaia-prime",
    "where": "gaia-orchestrator/gaia_orchestrator/gpu_manager.py"
@@ -4905,7 +4926,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:510"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:558"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5325,7 +5346,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:524"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:572"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5721,7 +5742,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:495"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:543"
     ],
     "resources": {
      "hardware": "CPU/GPU while asleep",
@@ -5874,7 +5895,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:469"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:517"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -5908,7 +5929,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3080"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:3134"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -6170,7 +6191,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:537"
+     "gaia-core/gaia_core/cognition/sleep_task_scheduler.py:585"
     ],
     "resources": {
      "hardware": "while asleep",
@@ -7426,9 +7447,9 @@
      "compose": "http://localhost:8092",
      "where": [
       "gaia-core/gaia_core/cognition/agent_core.py",
+      "gaia-core/gaia_core/cognition/host_sleep.py",
       "gaia-core/gaia_core/cognition/nlu/intent_detection.py",
-      "gaia-core/gaia_core/cognition/rest_request.py",
-      "gaia-core/gaia_core/main.py"
+      "gaia-core/gaia_core/cognition/rest_request.py"
      ]
     },
     "CORE_CPU_MODEL": {
@@ -9108,7 +9129,7 @@
       "gaia-core/gaia_core/api/gpu_endpoints.py",
       "gaia-core/gaia_core/cognition/agent_core.py",
       "gaia-core/gaia_core/cognition/code_skill_loop.py",
-      "gaia-core/gaia_core/cognition/nlu/intent_detection.py"
+      "gaia-core/gaia_core/cognition/host_sleep.py"
      ]
     },
     "PRIME_INFERENCE_ENDPOINT": {
@@ -9924,6 +9945,27 @@
      "handler": "release_hold",
      "method": "POST",
      "path": "/sleep/hold-release",
+     "router": "router",
+     "where": "gaia-core/gaia_core/api/sleep_endpoints.py"
+    },
+    {
+     "handler": "host_consent",
+     "method": "POST",
+     "path": "/sleep/host-consent",
+     "router": "router",
+     "where": "gaia-core/gaia_core/api/sleep_endpoints.py"
+    },
+    {
+     "handler": "host_pause",
+     "method": "POST",
+     "path": "/sleep/host-pause",
+     "router": "router",
+     "where": "gaia-core/gaia_core/api/sleep_endpoints.py"
+    },
+    {
+     "handler": "host_resume",
+     "method": "POST",
+     "path": "/sleep/host-resume",
      "router": "router",
      "where": "gaia-core/gaia_core/api/sleep_endpoints.py"
     },
@@ -13552,6 +13594,27 @@
      "handler": "resolve",
      "method": "POST",
      "path": "/host/requests/{rid}/resolve",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "sleep_consent",
+     "method": "POST",
+     "path": "/host/sleep-consent",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "sleep_consent_withdraw",
+     "method": "DELETE",
+     "path": "/host/sleep-consent/{cid}",
+     "router": "r",
+     "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
+    },
+    {
+     "handler": "sleep_consent_get",
+     "method": "GET",
+     "path": "/host/sleep-consent/{cid}",
      "router": "r",
      "where": "gaia-orchestrator/gaia_orchestrator/host_bridge.py"
     },
