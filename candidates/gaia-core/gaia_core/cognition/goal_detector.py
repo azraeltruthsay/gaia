@@ -9,6 +9,7 @@ Three detection paths:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -26,6 +27,11 @@ logger = logging.getLogger("GAIA.GoalDetector")
 
 # Maximum turns an active goal carries before decaying to LOW confidence
 MAX_CARRY_TURNS = 8
+
+# A goal nothing has confirmed for this long isn't carried (2027-01-02: a
+# channel still carried "the card pack opener" from 2026-12-17). Inference
+# refreshes detected_at; only carrying keeps the old one.
+MAX_CARRY_AGE_S = float(os.environ.get("GOAL_CARRY_MAX_AGE_S", "21600"))
 
 # Fast-path: intent string → (goal_id, description)
 FAST_PATH_MAP: dict[str, tuple[str, str]] = {
@@ -285,6 +291,16 @@ class GoalDetector:
 
         turn_count = stored.get("turn_count", 0) + 1
         goal_data = stored["current_goal"]
+        try:
+            _at = datetime.fromisoformat(str(goal_data.get("detected_at", "")).replace("Z", "+00:00"))
+            if _at.tzinfo is None:
+                _at = _at.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - _at).total_seconds() > MAX_CARRY_AGE_S:
+                logger.info("Goal carry: '%s' is stale (confirmed %s); not carried",
+                            goal_data.get("goal_id"), goal_data.get("detected_at"))
+                return None
+        except (TypeError, ValueError):
+            pass
 
         # Decay: after MAX_CARRY_TURNS, drop confidence to LOW
         if turn_count >= MAX_CARRY_TURNS:

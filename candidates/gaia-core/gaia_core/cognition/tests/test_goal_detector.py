@@ -135,6 +135,25 @@ class TestSessionCarry:
         assert state.current_goal.source == "session_carry"
         assert state.turn_count == 3  # was 2, incremented
 
+    def test_a_goal_nothing_confirmed_for_hours_is_not_carried(self):
+        from datetime import timedelta
+        stored_goal = {
+            "current_goal": {
+                "goal_id": "build_tool",
+                "description": "Discussing a card pack opener",
+                "confidence": "medium",
+                "detected_at": (datetime.now(timezone.utc) - timedelta(days=16)).isoformat(),
+                "source": "session_carry",
+            },
+            "previous_goals": [],
+            "turn_count": 3,
+            "goal_shifts": 0,
+        }
+        sm = _make_session_manager(meta={"goal_state": stored_goal})
+        packet = _make_packet(user_intent="unknown_complex", user_input="An idea about reading games")
+        state = GoalDetector().detect(packet, session_manager=sm, session_id="s1", infer_now=False)
+        assert state.current_goal is None
+
     def test_carry_decays_after_max_turns(self):
         stored_goal = {
             "current_goal": {
