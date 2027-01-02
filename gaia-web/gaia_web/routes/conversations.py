@@ -167,7 +167,9 @@ async def push_message(session_id: str, request: Request):
             # Channel sessions are discord_channel_<id>; "channel_<id>" isn't a channel id.
             channel_id = session_id[len("discord_"):]
             channel_id = channel_id.removeprefix("channel_")
-            ok = await send_to_channel(channel_id, text)
+            pages = [p for p in ((body or {}).get("pages") or []) if isinstance(p, dict)]
+            ok = await send_to_channel(channel_id, text, reply_to_message_id=(body or {}).get("reply_to"),
+                                       pages=pages or None)
             return {"delivered": ok, "channel": "discord_channel"}
 
         if session_id.startswith("web_"):
