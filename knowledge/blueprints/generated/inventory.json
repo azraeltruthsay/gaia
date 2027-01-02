@@ -6117,6 +6117,36 @@
     "touches": [],
     "type": "toggle"
    },
+   "SUPERSEDE_OVERTAKEN_REPLY": {
+    "candidate": {},
+    "candidate_only": true,
+    "default": [
+     "1"
+    ],
+    "does": "On Discord, when the person she is answering writes again before her reply goes out, the draft is set aside (not sent, taken out of her history) and their waiting message is answered as addressed to her, with both messages in front of her: one reply covers both. 0 sends the draft as written.",
+    "drift": [],
+    "interacts_with": [
+     "INNER_VOICE_THOUGHTS"
+    ],
+    "kind": "tuning",
+    "live": {},
+    "live_differs": [],
+    "measured_cost": "none measured",
+    "reads": [
+     "candidates/gaia-core/gaia_core/cognition/superseded.py:35"
+    ],
+    "resources": {
+     "hardware": "none",
+     "model_calls_per_turn": "0 (the overtaking turn is one she would run anyway; it now always answers)"
+    },
+    "services": [
+     "gaia-core"
+    ],
+    "touches": [
+     "output"
+    ],
+    "type": "toggle"
+   },
    "SYSTEM_DIGEST_ENABLED": {
     "candidate": {},
     "candidate_only": false,
