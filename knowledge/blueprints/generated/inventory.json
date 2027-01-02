@@ -381,6 +381,13 @@
   {
    "exists": true,
    "from": "gaia-doctor",
+   "path": "/sleep/status",
+   "to": "gaia-core",
+   "where": "candidates/gaia-doctor/doctor.py"
+  },
+  {
+   "exists": true,
+   "from": "gaia-doctor",
    "path": "/sleep/wake",
    "to": "gaia-core",
    "where": "candidates/gaia-doctor/doctor.py"
@@ -2008,7 +2015,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3385"
+     "candidates/gaia-doctor/doctor.py:3400"
     ],
     "resources": {
      "hardware": "CPU: one generator run per deploy",
@@ -2139,7 +2146,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3444"
+     "candidates/gaia-doctor/doctor.py:3459"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -2263,7 +2270,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3995"
+     "candidates/gaia-doctor/doctor.py:4010"
     ],
     "resources": {
      "hardware": "one engine call per beat when on",
@@ -2294,7 +2301,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:1709"
+     "gaia-core/gaia_core/main.py:1744"
     ],
     "resources": {
      "hardware": "GPU (Core) or gaia-audio STT",
@@ -4872,7 +4879,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:3336"
+     "candidates/gaia-doctor/doctor.py:3351"
     ],
     "resources": {
      "hardware": "CPU hourly",
@@ -5092,7 +5099,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/main.py:3092"
+     "gaia-core/gaia_core/main.py:3127"
     ],
     "resources": {
      "hardware": "CPU",
@@ -5921,17 +5928,19 @@
     "default": [
      "0"
     ],
-    "does": "The Serenity run gate (hktt): gaia-monkey's POST /serenity/run (tier A production read-only: a strict probe per tier + promptfoo suites against per-weights baselines; tier B candidate restart drills with the strict probe and doctor detection timing), and the doctor starting it weekly, on a weights change and on a flag-ledger change. Off: the route refuses and the doctor only reports. Serene = the newest run passed within 168 h.",
+    "does": "The Serenity run gate (hktt): gaia-monkey's POST /serenity/run (tier A production read-only: a strict probe per tier + promptfoo suites against per-weights baselines; tier B candidate restart drills with the strict probe and doctor detection timing), and the doctor starting it weekly, on a weights change and on a flag-ledger change. On by default since 2027-01-02 (b5bh): off, nothing had ever run, and her initiative cycle skipped every sleep. A due run waits while she sleeps (its probes go through her). Off: the route refuses and the doctor only reports. Serene = the newest run passed within 168 h.",
     "drift": [],
     "interacts_with": [
      "SERENITY_DRILLS"
     ],
     "kind": "experiment",
     "live": {
-     "gaia-doctor": "0",
-     "gaia-monkey": "0"
+     "gaia-doctor": "1",
+     "gaia-monkey": "1"
     },
-    "live_differs": [],
+    "live_differs": [
+     "1"
+    ],
     "measured_cost": null,
     "reads": [
      "candidates/gaia-doctor/doctor.py:3029",
@@ -6105,7 +6114,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:4875"
+     "candidates/gaia-doctor/doctor.py:4890"
     ],
     "resources": {
      "hardware": "GPU",
@@ -6119,7 +6128,7 @@
    },
    "SUPERSEDE_OVERTAKEN_REPLY": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "1"
     ],
@@ -6133,7 +6142,7 @@
     "live_differs": [],
     "measured_cost": "none measured",
     "reads": [
-     "candidates/gaia-core/gaia_core/cognition/superseded.py:35"
+     "gaia-core/gaia_core/cognition/superseded.py:35"
     ],
     "resources": {
      "hardware": "none",
@@ -6232,8 +6241,8 @@
      "gaia-core/gaia_core/cognition/heartbeat.py:259",
      "gaia-core/gaia_core/cognition/sleep_tasks/docs_maintenance.py:496",
      "gaia-core/gaia_core/cognition/sleep_tasks/knowledge_ingestion.py:439",
-     "gaia-core/gaia_core/main.py:2286",
-     "gaia-core/gaia_core/main.py:2628"
+     "gaia-core/gaia_core/main.py:2321",
+     "gaia-core/gaia_core/main.py:2663"
     ],
     "resources": {
      "hardware": "disk",
@@ -6334,7 +6343,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "candidates/gaia-doctor/doctor.py:5257",
+     "candidates/gaia-doctor/doctor.py:5272",
      "gaia-common/gaia_common/utils/flag_defaults.py:167"
     ],
     "resources": {
@@ -9401,6 +9410,16 @@
       "gaia-core/gaia_core/cognition/study_syllabus.py"
      ]
     },
+    "SUPERSEDE_OVERTAKEN_REPLY": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/superseded.py"
+     ]
+    },
     "SYSTEM_DIGEST_ENABLED": {
      "candidate": null,
      "code": [
@@ -11098,7 +11117,7 @@
      "code": [
       "'0'"
      ],
-     "compose": "0",
+     "compose": "1",
      "where": [
       "candidates/gaia-doctor/doctor.py"
      ]
@@ -12304,7 +12323,7 @@
      "code": [
       "'0'"
      ],
-     "compose": "0",
+     "compose": "1",
      "where": [
       "gaia-monkey/gaia_monkey/serenity_run.py"
      ]

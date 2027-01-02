@@ -264,3 +264,25 @@ def test_maintenance_defers_the_run(gate, monkeypatch):
     monkeypatch.setattr(doctor, "is_maintenance_active", lambda: True)
     doctor._check_serenity_gate()
     assert not gate.posts and doctor._serenity_gate["due"]
+
+
+def test_a_due_run_waits_while_she_sleeps(gate, monkeypatch):
+    """b5bh: tier A's probes go through her; a due run waits until she's awake."""
+    monkeypatch.setenv("SERENITY_RUN_ENABLED", "1")
+    monkeypatch.setattr(doctor, "_core_sleeping", lambda: True)
+    doctor._check_serenity_gate()
+    assert not gate.posts and doctor._serenity_gate["due"] > time.time() + 600
+    monkeypatch.setattr(doctor, "_core_sleeping", lambda: False)
+    doctor._serenity_gate["due"] = time.time() - 1
+    doctor._check_serenity_gate()
+    assert gate.posts and "weekly" in gate.posts[0]["reason"]
+
+
+def test_core_sleeping_reads_her_state(monkeypatch):
+    for state, asleep in (("asleep", True), ("dreaming", True), ("drowsy", True), ("active", False)):
+        monkeypatch.setattr(doctor, "urlopen", lambda url, timeout, s=state: _Resp({"state": s}))
+        assert doctor._core_sleeping() is asleep
+    def down(url, timeout):
+        raise OSError("unreachable")
+    monkeypatch.setattr(doctor, "urlopen", down)
+    assert doctor._core_sleeping() is False

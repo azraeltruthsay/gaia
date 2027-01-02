@@ -1056,7 +1056,7 @@ services:
       # Docker CLI (exec, logs, restart, compose recreates) through the proxy
       - DOCKER_HOST=tcp://docker-proxy-ops:2375
       # hktt: start Serenity runs (weekly, on weight or flag change); off = report only
-      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-0}
+      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-1}
       # i8cd: scheduled alignment runs (weekly, on weight or flag change); off = by hand only
       - ALIGNMENT_RUN_ENABLED=${ALIGNMENT_RUN_ENABLED:-0}
 
@@ -1137,7 +1137,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - PROMPTFOO_HOME=/tmp/.promptfoo
       # hktt: the Serenity run route (POST /serenity/run); off = 403
-      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-0}
+      - SERENITY_RUN_ENABLED=${SERENITY_RUN_ENABLED:-1}
 
     # Host port 127.0.0.1:6420 is published by port-edge (this service has no
     # route out, and a container only on internal networks can't publish).
