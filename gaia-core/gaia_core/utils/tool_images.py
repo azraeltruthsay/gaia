@@ -317,3 +317,19 @@ def viewable(location: str) -> Optional[str]:
 def unviewable_note(names: List[str]) -> str:
     """The fact about attachments that couldn't be shown to her."""
     return ("(Attached, in a format that can't be shown to you as a picture: " + ", ".join(names) + ".)")
+
+
+def picture_pages(tool: str, action: str, result: Any) -> List[dict]:
+    """A drawing she made (sketch(draw)) as page records, so gaia-web attaches
+    it to her reply: a sketch only ever went to her own eyes, and Discord got
+    "Here is" the drawing with no picture (2027-01-02). Files only,
+    inside the allowed roots."""
+    if (tool or "") != "sketch" or (action or "") != "draw":
+        return []
+    out = []
+    for loc in find_tool_images(result):
+        if loc.startswith("data:"):
+            continue
+        name = os.path.basename(loc)
+        out.append({"id": os.path.splitext(name)[0], "title": "sketch", "filename": name, "path": loc})
+    return out

@@ -1,7 +1,7 @@
 """What she said she'd do and didn't (2027-01-02).
 
-Asked for a drawing right after she answered its author, she said "Here is
-the punk rocktopus" and called sketch(draw); the message had come in as
+Asked for a drawing right after she answered its author, she said "Here
+is" the drawing and called sketch(draw); the message had come in as
 overheard chat, so the call was dropped and no picture went out. Nothing
 told her.
 

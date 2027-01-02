@@ -103,14 +103,18 @@ def latest_page(session_id: str, base: Optional[Path] = None) -> Optional[dict]:
     return found
 
 
-def page_file(rec: dict, base: Optional[Path] = None) -> Optional[Path]:
-    """The page's file, only if it lies inside the pages folder."""
-    root = Path(base or PAGES_DIR).resolve()
+SKETCHES_DIR = Path(os.environ.get("GAIA_SKETCH_DIR", "/shared/sketches"))
+
+
+def page_file(rec: dict, base: Optional[Path] = None, sketches: Optional[Path] = None) -> Optional[Path]:
+    """The page's file, only if it lies inside the pages folder, or is one of
+    her drawings in the sketches folder (sent with her reply, 2027-01-02)."""
+    roots = [Path(base or PAGES_DIR).resolve(), Path(sketches or SKETCHES_DIR).resolve()]
     try:
         p = Path(rec.get("path", "")).resolve()
     except (OSError, TypeError):
         return None
-    return p if p.is_file() and root in p.parents else None
+    return p if p.is_file() and any(r in p.parents for r in roots) else None
 
 
 # "the new page is ready", "I've put it all in a doc", "I've got all of that organized there"
