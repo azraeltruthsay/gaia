@@ -322,7 +322,7 @@ def unviewable_note(names: List[str]) -> str:
 def picture_pages(tool: str, action: str, result: Any) -> List[dict]:
     """A drawing she made (sketch(draw)) as page records, so gaia-web attaches
     it to her reply: a sketch only ever went to her own eyes, and Discord got
-    "Here is the punk rocktopus" with no picture (2027-01-02). Files only,
+    "Here is" the drawing with no picture (2027-01-02). Files only,
     inside the allowed roots."""
     if (tool or "") != "sketch" or (action or "") != "draw":
         return []
