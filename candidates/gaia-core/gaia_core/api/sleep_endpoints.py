@@ -553,3 +553,61 @@ async def wake_activity(request: Request):
         "state": manager.get_state().value,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# ── Host sleep consent (8xr4.2) ─────────────────────────────────────────
+# The orchestrator asks before the PC sleeps (gaia_core/cognition/host_sleep.py);
+# the Windows helper only ever talks to the orchestrator.
+
+@router.post("/host-consent")
+async def host_consent(request: Request):
+    """{"idle_s", "facts_only"} -> {"state": yes|no, "basis", "reason",
+    "retry_after_s", "wait_s"}. facts_only rechecks without asking her (the
+    check just before the PC sleeps on a yes she already gave)."""
+    import asyncio
+    from gaia_core import main as core_main
+    from gaia_core.cognition import host_sleep
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ai = core_main._ai_manager
+    if ai is None:
+        return JSONResponse(status_code=503, content={"error": "Cognitive system not initialized"})
+    try:
+        idle_s = float((body or {}).get("idle_s") or 0)
+    except (TypeError, ValueError):
+        idle_s = 0.0
+    out = await asyncio.to_thread(
+        host_sleep.live, idle_s, request.app.state, ai.session_manager, ai.model_pool,
+        getattr(request.app.state, "lifecycle_client", None), bool((body or {}).get("facts_only")))
+    return {**out, "timestamp": datetime.now(timezone.utc).isoformat()}
+
+
+def _scheduler(request: Request):
+    manager = getattr(request.app.state, "sleep_wake_manager", None)
+    return getattr(manager, "_task_scheduler", None) if manager else None
+
+
+@router.post("/host-pause")
+async def host_pause(request: Request):
+    """After her yes: no new sleep task starts for ttl_s (default 180)."""
+    sched = _scheduler(request)
+    if sched is None:
+        return JSONResponse(status_code=503, content={"error": "sleep task scheduler not initialized"})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    until = sched.pause(float((body or {}).get("ttl_s") or 180), str((body or {}).get("reason") or "host sleep"))
+    return {"paused": True, "until": datetime.fromtimestamp(until, tz=timezone.utc).isoformat()}
+
+
+@router.post("/host-resume")
+async def host_resume(request: Request):
+    """The yes is withdrawn or used up: sleep tasks go on."""
+    sched = _scheduler(request)
+    if sched is None:
+        return JSONResponse(status_code=503, content={"error": "sleep task scheduler not initialized"})
+    sched.resume()
+    return {"paused": False}

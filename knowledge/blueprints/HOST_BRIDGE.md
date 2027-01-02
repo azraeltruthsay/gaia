@@ -117,6 +117,29 @@ The reply is one of:
 
 For `sleep`, the helper waits for `ready` up to `deadline_s`, polling `/host/status` until `gpu_free` is true. It then checks `vmwp`'s dedicated GPU usage itself, and only then sleeps the machine. If the deadline passes, it does not sleep, and tries again at the next idle check.
 
+### Sleep consent: "may I sleep the PC?" (8xr4.2)
+
+Before an idle sleep, the helper asks GAIA first. Only a `yes` lets it go on. The tray's "Sleep now" and Start > Sleep don't ask; they send `sleep` without a `consent_id`, as before. All four routes need the token.
+
+| Route | Body / reply |
+|---|---|
+| `POST /host/sleep-consent` | `{source, idle_s}` → `{id, state, basis, reason, retry_after_s, expires_at, wait_s}` |
+| `GET /host/sleep-consent/{id}` | the same shape; 404 if unknown |
+| `DELETE /host/sleep-consent/{id}` | withdrawn: the person came back, or the helper gave up. Her sleep tasks go on |
+| `POST /host/notice` `kind=sleep` with `consent_id` | the yes is rechecked and used up; a stale one answers `{"reply": "no", reason, retry_after_s}`, never `not_yet` |
+
+`state` is `pending`, `yes` or `no`. The helper polls every 3 s for up to `wait_s` (180 s with Core on the GPU, 600 s otherwise). Timeout, error, 404 or an unknown state all count as no.
+
+How the answer is reached (`gaia_core/cognition/host_sleep.py`, `POST /sleep/host-consent` on gaia-core):
+
+1. **Facts** (`basis: facts`): a live host hold, or any of these, is a no without asking her: a sleep task running, or one about to do real work (eligible, and its last run took 5 s or more); Core or Prime generating for someone; a voice session; training or a gear change; a sleep hold; a conversation in the last 15 minutes; falling asleep; sustained load; her sleep state or conversations unreadable.
+2. **Asleep** (`basis: asleep`): facts clear and her asleep: yes, without waking or asking her.
+3. **Asked** (`basis: asked`): otherwise she decides, with `rest_request.decide` and what a host sleep means (WSL shuts down first: every process ends and nothing running is kept). The ask goes to Core under `no_wake`: no wake, no gear shift, no idle-timer reset. No usable answer is a no.
+
+A yes lasts 120 s and is used once. From the yes, no new sleep task starts (`/sleep/host-pause`) until the PC wakes (`resumed`), `/host/notice/cancel`, a `DELETE`, or expiry (`/sleep/host-resume`). After a no, the helper waits `retry_after_s`: at least 15 minutes when she said no. Consents are kept in memory; after an orchestrator restart an id is unknown, so it is a no. `preparing` survives a restart in `state.json`, so a later `resumed` still restores the gear.
+
+A Claude seat with unfinished work (a build, a test run, a deploy) takes a host hold (`POST /host/holds`, TTL up to 3600 s).
+
 ### Requests: "I need something only Windows can do"
 
 | Route | Who calls it | Body / effect |
