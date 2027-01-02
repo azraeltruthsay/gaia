@@ -1337,9 +1337,11 @@ async def abort_turn(session_id: str, request: Request):
 
 
 @app.post("/api/sessions/{session_id}/missed")
-async def missed_message(session_id: str):
+async def missed_message(session_id: str, owed_only: bool = False):
     """After a quiet spell in a channel: the message since her last reply she
-    should have answered, if any (missed_sweep). Each is looked at once."""
+    should have answered, if any (missed_sweep). Each is looked at once.
+    First, what she said she'd do and didn't (owed_actions); owed_only=1
+    looks at that alone (gaia-web, once after it starts)."""
     if _ai_manager is None:
         return JSONResponse(status_code=503, content={"error": "Cognitive system not initialized"})
     from gaia_core.cognition.missed_sweep import pick_missed
@@ -1350,6 +1352,12 @@ async def missed_message(session_id: str):
         return {"pick": None, "busy": True}
     history = _ai_manager.session_manager.get_history(session_id) or []
     loop = asyncio.get_running_loop()
+    from gaia_core.cognition import owed_actions
+    owed = await loop.run_in_executor(None, lambda: owed_actions.pick(
+        _ai_manager.session_manager, session_id,
+        chat_generator(_ai_manager.model_pool, max_tokens=120, temperature=0.0)))
+    if owed or owed_only:
+        return {"pick": owed}
     pick = await loop.run_in_executor(None, lambda: pick_missed(
         history, session_id, chat_generator(_ai_manager.model_pool, max_tokens=160, temperature=0.0)))
     if pick:
@@ -2228,6 +2236,19 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                                                 or _refuse_story(pe.tool_name, _pe_params, user_input or "", history))
                                     if _no_post:
                                         logger.info("Tool call %s(%s) dropped: %s", pe.tool_name, pe.tool_action, _no_post)
+                                        # She said she'd do it; kept for her to take up
+                                        # at the next quiet spell (owed_actions.py).
+                                        if not _addressed and _no_post.startswith("an action on a message"):
+                                            try:
+                                                from gaia_core.cognition import owed_actions
+                                                _rt = ((packet_data.get("header", {}).get("output_routing", {})
+                                                        .get("primary") or {}).get("metadata") or {})
+                                                owed_actions.record(
+                                                    _agent_core.session_manager, session_id,
+                                                    _rt.get("author_name") or "", packet.content.original_prompt or "",
+                                                    pe.tool_name, pe.tool_action or "")
+                                            except Exception:
+                                                logger.debug("owed action not recorded", exc_info=True)
                                         continue
 
                                     _problem = _call_problem(pe.tool_name, pe.tool_action or "", _turn_allowlist)
