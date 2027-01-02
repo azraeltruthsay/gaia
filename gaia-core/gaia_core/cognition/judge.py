@@ -37,8 +37,8 @@ Rules beyond finding_grounding:
   contradicted: word overlap misses negation and trips on synonyms (aidw.11).
 
 Migration plan (later steps; nothing else calls this yet):
-  1. pre_send_check: judge_reply(scope="self") behind JUDGE_ORGAN (=0 by
-     default; this step). Then measure and flip the default.
+  1. pre_send_check: judge_reply(scope="self") behind JUDGE_ORGAN (on by
+     default since 2027-01-02, measured with scripts/presend_eval.py).
   2. finding_grounding.check_claims / samvega_review / samvega_amend: call
      judge() per finding; the audit's whole-reply confirm(new, new) becomes
      judge_reply. The cross-tier audit looks evidence up for the claim, not
@@ -82,8 +82,10 @@ def translate(status: str) -> str:
 
 
 def enabled() -> bool:
-    """JUDGE_ORGAN: callers migrated behind it use this organ (default off)."""
-    return os.environ.get("JUDGE_ORGAN", "0").lower() in ("1", "true", "yes", "on")
+    """JUDGE_ORGAN: callers migrated behind it use this organ. On by default
+    since 2027-01-02 (pre-send eval: 14 of 15 false replies caught, against 3,
+    no false alarm on 15 true ones; JUDGE_ORGAN=0 restores check_claims)."""
+    return os.environ.get("JUDGE_ORGAN", "1").lower() in ("1", "true", "yes", "on")
 
 
 @dataclass

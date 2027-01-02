@@ -185,12 +185,16 @@ def test_scope_without_hedge_keeps_the_draft(monkeypatch):
     assert (text, outcome) == (draft, "kept")
 
 
-def test_hedge_flag_alone_keeps_a_world_claim(monkeypatch):
-    """A claim about the world, judged against a page, is kept even when the
+@pytest.mark.parametrize("organ,want", [("0", "kept"), ("1", "hedged")])
+def test_hedge_flag_alone_keeps_a_world_claim(monkeypatch, organ, want):
+    """Without the judge, a claim judged against a page is kept even when the
     page seems to contradict it: a page that misses the point looks the same
     ("The Berlin Wall fell in 1989." against the article on "year", 2026-12-24).
-    Hedging those waits for a judge that tells the two apart (ufm6)."""
+    The judge (ufm6, JUDGE_ORGAN) tells them apart: contradicted needs a line
+    on the same subject ("3 rooms"), so the claim is hedged; the bad rewrite
+    ("9 rooms") doesn't go out either."""
     _on(monkeypatch, "PRESEND_HEDGE_UNSUPPORTED")
+    monkeypatch.setenv("JUDGE_ORGAN", organ)
     q = "How many rooms does the Tidewater wing have?"
     draft = "The Tidewater wing has 12 rooms, which I keep tidy."
     page = "[palace]\nThe Tidewater wing has 3 rooms: nets, ropes, charts."
@@ -207,7 +211,11 @@ def test_hedge_flag_alone_keeps_a_world_claim(monkeypatch):
     text, outcome = P.check_before_sending(q, draft, "", None, generate=gen,
                                            look_up_fn=lambda r, pool: ("palace(navigate)", page),
                                            rewrite=lambda m: "The Tidewater wing has 9 rooms.")
-    assert outcome == "kept" and text == draft
+    assert outcome == want and "9 rooms" not in text
+    if want == "kept":
+        assert text == draft
+    else:
+        assert "12 rooms" not in text
     monkeypatch.delenv("PRESEND_HEDGE_UNSUPPORTED")
     text, outcome = P.check_before_sending(q, draft, "", None, generate=gen,
                                            look_up_fn=lambda r, pool: ("palace(navigate)", page),

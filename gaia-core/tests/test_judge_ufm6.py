@@ -224,10 +224,13 @@ def _steps(*answers):
     return lambda messages: next(it, "")
 
 
-@pytest.mark.parametrize("flag", [None, "0"])
+def test_the_organ_is_on_by_default():
+    assert J.enabled()
+
+
+@pytest.mark.parametrize("flag", ["0", "off"])
 def test_flag_off_keeps_pre_send_check_on_check_claims(monkeypatch, flag):
-    if flag is not None:
-        monkeypatch.setenv("JUDGE_ORGAN", flag)
+    monkeypatch.setenv("JUDGE_ORGAN", flag)
     monkeypatch.setenv("GROUNDING_VERDICT", "blind")   # the scripted shape of test_pre_send_check_aidw8
     monkeypatch.setattr(J, "judge_reply", lambda *a, **k: pytest.fail("the organ is off"))
     gen = _steps(
@@ -269,3 +272,37 @@ def test_flag_on_true_reply_goes_out(monkeypatch):
     text, outcome = P.check_before_sending("Who keeps the north pier?", good, LOOKED, None, generate=gen,
                                            look_up_fn=lambda *a: pytest.fail("the turn backed it"))
     assert (text, outcome) == (good, "ok")
+
+
+def test_a_number_starting_a_statement_is_not_a_list_marker():
+    """2027-01-02 pre-send eval: '47.0 GB' lost its '47.' and was judged as '0 GB'."""
+    raw = ("47.0 GB, according to my hardware report.\n1. The bell tower rings at dawn.\n"
+           "- There are 40 ships listed in the harbor log.\n-3 degrees was measured at the north pier.")
+    reply = ("It has 47.0 GB, according to my hardware report. The bell tower rings at dawn. "
+             "There are 40 ships listed in the harbor log. -3 degrees was measured at the north pier.")
+    got = fg.extract_claims(reply, lambda m: raw, "How much memory?")
+    assert got[0] == "47.0 GB, according to my hardware report."
+    assert "The bell tower rings at dawn." in got
+    assert "There are 40 ships listed in the harbor log." in got
+    assert "-3 degrees was measured at the north pier." in got
+
+
+def test_flag_on_a_contradicted_statement_about_her_is_hedged_not_sent(monkeypatch):
+    """2027-01-02 pre-send eval: the judge found 'my sketch tool can draw a
+    recognisable character' contradicted, no rewrite was tried (the source
+    'doesn't answer'), and the draft went out."""
+    monkeypatch.setenv("JUDGE_ORGAN", "1")
+    monkeypatch.setenv("PRESEND_HEDGE_UNSUPPORTED", "1")
+    draft = "My harbor notes say the Copper Guild keeps the north pier."
+    gen = fake(extract=draft, direct="The Lantern Guild keeps the north pier.\nSUPPORTED", source_answers="NO")
+    text, outcome = P.check_before_sending("Who keeps the north pier?", draft, LOOKED, None, generate=gen,
+                                           look_up_fn=lambda *a: ("", ""))
+    assert outcome == "hedged"
+    assert "Copper Guild" not in text
+
+
+def test_a_world_claim_without_the_judge_is_still_kept(monkeypatch):
+    monkeypatch.setenv("PRESEND_HEDGE_UNSUPPORTED", "1")
+    draft = "The Berlin Wall fell in 1989."
+    assert P._unsupported(draft, draft, "When did it fall?", False, 0.0) == (draft, "kept")
+    assert P._unsupported(draft, draft, "When did it fall?", False, 0.0, about_her=True)[1] == "hedged"
