@@ -184,10 +184,19 @@ def _picture_unsupported(reply: str, r: dict, ev: str, question: str, t0: float)
     if not cg.hedge_enabled():
         return reply, "kept"
     line = fg.picture_line(r.get("absent") or "such thing", ev)
+    if fg.leading(r.get("absent") or "", question):
+        # Asked about the heron as if it were there, the rest of the draft is
+        # about it too ("Its feathers ... As the sun sets behind it", 2026-12-30).
+        logger.info("Pre-send check: hedged in place of \"%s\" (her picture; the question took it to be there), "
+                    "%.1fs", r["claim"][:80], time.time() - t0)
+        return line, "hedged"
     rest = cg._without(reply, r["claim"])
     # Every sentence the facts contradict goes, not only the first one found.
     sentences = re.split(r"(?<=[.!?])\s+", rest.strip())
-    rest = " ".join(x for x in sentences if x and not fg.picture_absent(x, ev, question, reply))
+    # "it" after the caught sentence is the thing it named ("The heron is
+    # standing still ... Its feathers are a pale gold").
+    about = f"{question}\n{r['claim']}"
+    rest = " ".join(x for x in sentences if x and not fg.picture_absent(x, ev, about, reply))
     # What she said that holds stays, even a short "I see a dark circle".
     text = line if len(cg._content(rest)) < 3 else f"{rest}\n\n{line}"
     logger.info("Pre-send check: hedged in place of \"%s\" (her picture), %.1fs", r["claim"][:80], time.time() - t0)
