@@ -48,6 +48,14 @@ class SleepTask:
     # hot P1 tasks lets lower-priority work (e.g. penpal_review at P5)
     # get scheduled slots. Default 0 preserves pre-fix behavior.
     min_interval_seconds: float = 0.0
+    # How long its last run took: most runs find nothing to do (0.0 s), so a
+    # task that is merely eligible isn't work about to start (host sleep
+    # consent, 8xr4.2).
+    last_elapsed_s: Optional[float] = None
+
+
+# A task whose last run took at least this long does real work when it runs.
+WORKING_RUN_S = 5.0
 
 
 class SleepTaskScheduler:
@@ -66,8 +74,48 @@ class SleepTaskScheduler:
         self._timeline = timeline_store
         self._tasks: List[SleepTask] = []
         self._wake_event = threading.Event()
+        # Host sleep consent (8xr4.2): after her yes, no new task starts until
+        # the PC sleeps, the yes is withdrawn, or this time passes.
+        self._paused_until = 0.0
+        self._pause_reason = ""
 
         self._register_default_tasks()
+
+    # ------------------------------------------------------------------
+    # Pause (host sleep consent)
+    # ------------------------------------------------------------------
+
+    def pause(self, ttl_s: float, reason: str = "") -> float:
+        """No new task starts for `ttl_s` seconds (capped at an hour). A
+        running task isn't touched. Returns when the pause ends."""
+        self._paused_until = time.time() + max(0.0, min(float(ttl_s), 3600.0))
+        self._pause_reason = reason[:200]
+        logger.info("Sleep tasks paused for %.0fs: %s", ttl_s, reason or "no reason given")
+        return self._paused_until
+
+    def resume(self) -> None:
+        if getattr(self, "_paused_until", 0.0):
+            logger.info("Sleep tasks resumed")
+        self._paused_until, self._pause_reason = 0.0, ""
+
+    def paused(self) -> Optional[dict]:
+        until = getattr(self, "_paused_until", 0.0)
+        if until and time.time() < until:
+            return {"until": until, "reason": getattr(self, "_pause_reason", "")}
+        return None
+
+    def due_work(self) -> List[str]:
+        """Tasks eligible now whose last run did real work (or that never ran):
+        what would start next, as opposed to a task that finds nothing."""
+        now = datetime.now(timezone.utc)
+        out = []
+        for t in self._tasks:
+            if t.min_interval_seconds > 0 and t.last_run is not None \
+                    and (now - t.last_run).total_seconds() < t.min_interval_seconds:
+                continue
+            if t.last_elapsed_s is None or t.last_elapsed_s >= WORKING_RUN_S:
+                out.append(t.task_id)
+        return out
 
     # ------------------------------------------------------------------
     # Task registration
@@ -577,6 +625,8 @@ class SleepTaskScheduler:
         # be swallowed by the next task instead of transitioning to WAKING.
         if self._wake_event.is_set():
             return None
+        if self.paused():
+            return None
         if not self._tasks:
             return None
 
@@ -615,6 +665,7 @@ class SleepTaskScheduler:
                 task.handler()
             elapsed = time.monotonic() - start
             task.last_run = datetime.now(timezone.utc)
+            task.last_elapsed_s = elapsed
             task.run_count += 1
             task.last_error = None
             logger.info("Completed %s in %.1fs (run #%d)", task.task_id, elapsed, task.run_count)
@@ -623,6 +674,7 @@ class SleepTaskScheduler:
         except TaskInterruptedError:
             elapsed = time.monotonic() - start
             task.last_run = datetime.now(timezone.utc)
+            task.last_elapsed_s = elapsed
             task.run_count += 1
             task.last_error = None  # Not a failure
             logger.info(
@@ -634,6 +686,7 @@ class SleepTaskScheduler:
         except Exception as exc:
             elapsed = time.monotonic() - start
             task.last_run = datetime.now(timezone.utc)
+            task.last_elapsed_s = elapsed
             task.last_error = str(exc)
             logger.error("Task %s failed after %.1fs: %s", task.task_id, elapsed, exc, exc_info=True)
             self._emit_task_exec(task.task_id, task.task_type, elapsed, False, str(exc))
@@ -652,6 +705,7 @@ class SleepTaskScheduler:
                 "interruptible": t.interruptible,
                 "run_count": t.run_count,
                 "last_run": t.last_run.isoformat() if t.last_run else None,
+                "last_elapsed_s": t.last_elapsed_s,
                 "last_error": t.last_error,
             }
             for t in self._tasks

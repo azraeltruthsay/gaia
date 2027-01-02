@@ -43,6 +43,15 @@ GOING_AWAY = {"sleep", "reboot", "wsl_shutdown"}
 REQUEST_KINDS = {"wsl_restart", "windows_reboot"}
 TOKEN_HEADER = "X-Host-Bridge-Token"
 
+# Sleep consent (8xr4.2): Windows asks before an idle sleep; gaia-core
+# decides from the facts, or asks her.
+CONSENT_YES_TTL_S = 120       # a yes is good for this long, once
+CONSENT_WAIT_S = 120          # how long the helper waits by default
+CONSENT_WAIT_CAP_S = 600
+CONSENT_RETRY_MIN_S = 15 * 60  # after a no, ask again no sooner
+CONSENT_FAST_S = 3.0          # answered within this, the POST says so at once
+CONSENT_KEEP_S = 3600          # records are forgotten after this
+
 
 def _iso(ts: Optional[float]) -> Optional[str]:
     if ts is None:
@@ -52,6 +61,11 @@ def _iso(ts: Optional[float]) -> Optional[str]:
 
 async def _noop() -> None:
     return None
+
+
+async def _not_wired(idle_s: float, facts_only: bool) -> dict:
+    return {"state": "no", "basis": "facts", "reason": "gaia-core isn't wired to answer",
+            "retry_after_s": CONSENT_RETRY_MIN_S}
 
 
 class HostBridge:
@@ -65,6 +79,9 @@ class HostBridge:
         current_gear: Callable[[], str] = lambda: "?",
         prepare: Callable[[], Awaitable[Any]] = _noop,
         restore: Callable[[str], Awaitable[Any]] = lambda gear: _noop(),
+        ask_consent: Callable[[float, bool], Awaitable[dict]] = _not_wired,
+        pause_tasks: Callable[[float], Awaitable[Any]] = lambda ttl: _noop(),
+        resume_tasks: Callable[[], Awaitable[Any]] = _noop,
     ):
         self.state_path = Path(state_path)
         self.now = now
@@ -73,6 +90,10 @@ class HostBridge:
         self._current_gear = current_gear
         self._prepare = prepare
         self._restore = restore
+        self._ask_consent = ask_consent
+        self._pause_tasks = pause_tasks
+        self._resume_tasks = resume_tasks
+        self.consents: dict[str, dict] = {}   # kept in memory: a restart makes them unknown (= no)
         self.holds: dict[str, dict] = {}
         self.requests: dict[str, dict] = {}
         self.preparing: Optional[dict] = None  # {"since", "kind", "prior_gear"}
@@ -223,6 +244,7 @@ class HostBridge:
             return {"reply": "ack"}
 
         if kind == "resumed":
+            self._end_consents("the PC woke")
             prior = (self.preparing or {}).get("prior_gear")
             self.preparing = None
             self._save()
@@ -235,12 +257,143 @@ class HostBridge:
 
     def cancel_preparing(self) -> Optional[dict]:
         """The machine did not sleep after all (helper gave up): restore."""
+        self._end_consents("the PC didn't sleep")
         prior = (self.preparing or {}).get("prior_gear")
         self.preparing = None
         self._save()
         if prior and prior not in ("?", "0"):
             self._spawn(self._restore(prior), "restore")
         return {"restoring": prior}
+
+    # ── sleep consent ──────────────────────────────────────────────────
+    def _consent_wait(self) -> int:
+        # Asking her on the GPU takes seconds; on the CPU, minutes.
+        return 180 if self._current_gear() in ("1", "1+") else CONSENT_WAIT_CAP_S
+
+    def _forget_old_consents(self) -> None:
+        t = self.now()
+        for cid in [c for c, r in self.consents.items() if t - r["created_at"] > CONSENT_KEEP_S]:
+            del self.consents[cid]
+
+    def _settle(self, rec: dict, state: str, reason: str, basis: Optional[str] = None,
+                retry_after_s: Optional[int] = None) -> None:
+        rec.update(state=state, reason=reason[:300])
+        if basis:
+            rec["basis"] = basis
+        if state == "no":
+            rec["retry_after_s"] = max(CONSENT_RETRY_MIN_S, int(retry_after_s or 0)) \
+                if rec.get("basis") == "asked" else max(60, int(retry_after_s or CONSENT_RETRY_MIN_S))
+            if rec.get("paused"):
+                rec["paused"] = False
+                self._spawn(self._resume_tasks(), "resume sleep tasks")
+        else:
+            rec["retry_after_s"] = 0
+
+    def consent_view(self, rec: dict) -> dict:
+        """The record as the helper sees it; an unanswered ask past its wait
+        and a yes past its time both read as no (and end)."""
+        t = self.now()
+        if rec["state"] == "pending" and t > rec["created_at"] + rec["wait_s"]:
+            self._settle(rec, "no", "no answer in time", retry_after_s=CONSENT_RETRY_MIN_S)
+        elif rec["state"] == "yes" and rec.get("expires_at") and t > rec["expires_at"]:
+            self._settle(rec, "no", "the yes expired", retry_after_s=60)
+        return {"id": rec["id"], "state": rec["state"], "basis": rec.get("basis"),
+                "reason": rec.get("reason", ""), "retry_after_s": rec.get("retry_after_s"),
+                "expires_at": _iso(rec.get("expires_at")), "wait_s": rec["wait_s"]}
+
+    async def _answer(self, rec: dict) -> None:
+        try:
+            out = await self._ask_consent(rec["idle_s"], False)
+        except Exception as e:  # noqa: BLE001 - any failure is a no
+            logger.warning("sleep consent: gaia-core couldn't answer", exc_info=True)
+            out = {"state": "no", "basis": "facts", "reason": f"gaia-core couldn't answer ({type(e).__name__})"}
+        if rec["state"] != "pending":
+            return   # withdrawn or timed out meanwhile
+        state = out.get("state") if out.get("state") in ("yes", "no") else "no"
+        self._settle(rec, state, str(out.get("reason") or ""), basis=str(out.get("basis") or "facts"),
+                     retry_after_s=out.get("retry_after_s"))
+        if state == "yes":
+            rec["expires_at"] = self.now() + CONSENT_YES_TTL_S
+            rec["paused"] = True
+            self._spawn(self._pause_tasks(CONSENT_YES_TTL_S + 60), "pause sleep tasks")
+        logger.info("sleep consent %s: %s (%s): %s", rec["id"], rec["state"], rec.get("basis"),
+                    rec.get("reason", "")[:160])
+
+    async def request_consent(self, source: str, idle_s: float) -> dict:
+        self._forget_old_consents()
+        cid = "c_" + secrets.token_hex(6)
+        rec = {"id": cid, "state": "pending", "basis": None, "reason": "asking", "retry_after_s": None,
+               "created_at": self.now(), "expires_at": None, "wait_s": self._consent_wait(),
+               "source": source[:100], "idle_s": float(idle_s or 0), "used": False, "paused": False}
+        self.consents[cid] = rec
+        holds = self.live_holds()
+        if holds:
+            self._settle(rec, "no", "; ".join(f"{h['holder']}: {h['reason']}" for h in holds), basis="facts",
+                         retry_after_s=CONSENT_RETRY_MIN_S)
+            return self.consent_view(rec)
+        if self.preparing is not None:
+            self._settle(rec, "no", "already preparing for a sleep", basis="facts", retry_after_s=300)
+            return self.consent_view(rec)
+        task = asyncio.ensure_future(self._answer(rec))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        try:
+            await asyncio.wait_for(asyncio.shield(task), CONSENT_FAST_S)
+        except asyncio.TimeoutError:
+            pass
+        return self.consent_view(rec)
+
+    def get_consent(self, cid: str) -> Optional[dict]:
+        rec = self.consents.get(cid)
+        return self.consent_view(rec) if rec else None
+
+    def withdraw_consent(self, cid: str) -> Optional[dict]:
+        rec = self.consents.get(cid)
+        if rec is None:
+            return None
+        if rec["state"] in ("pending", "yes"):
+            self._settle(rec, "no", "withdrawn", retry_after_s=60)
+        rec["used"] = True
+        return {"withdrawn": True, **self.consent_view(rec)}
+
+    async def use_consent(self, cid: str) -> Optional[dict]:
+        """Before a sleep notice on her yes: None if it still holds (and is
+        now used up), else the no to send back. Never not_yet: the helper
+        reads that, with no holds, as the GPU releasing."""
+        rec = self.consents.get(cid)
+        if rec is None:
+            return {"reply": "no", "reason": "unknown consent (expired, or the orchestrator restarted)",
+                    "retry_after_s": 60}
+        view = self.consent_view(rec)
+        if rec["used"]:
+            return {"reply": "no", "reason": "that consent was already used", "retry_after_s": 60}
+        if view["state"] != "yes":
+            return {"reply": "no", "reason": view["reason"] or "no consent", "retry_after_s": view["retry_after_s"]}
+        holds = self.live_holds()
+        if holds:
+            self._settle(rec, "no", "; ".join(f"{h['holder']}: {h['reason']}" for h in holds), retry_after_s=300)
+            return {"reply": "no", "reason": rec["reason"], "retry_after_s": rec["retry_after_s"]}
+        try:
+            out = await self._ask_consent(0.0, True)
+        except Exception as e:  # noqa: BLE001
+            out = {"state": "no", "reason": f"gaia-core couldn't recheck ({type(e).__name__})"}
+        if out.get("state") != "yes":
+            self._settle(rec, "no", f"the facts changed: {out.get('reason') or 'unknown'}",
+                         retry_after_s=out.get("retry_after_s") or 300)
+            return {"reply": "no", "reason": rec["reason"], "retry_after_s": rec["retry_after_s"]}
+        rec["used"] = True
+        return None
+
+    def _end_consents(self, why: str) -> None:
+        """The PC woke, or didn't sleep: a yes is over and her tasks go on."""
+        resume = False
+        for rec in self.consents.values():
+            if rec["state"] == "yes" and not rec.get("ended"):
+                rec["ended"] = why
+                resume = resume or rec.get("paused")
+                rec["paused"] = False
+        if resume:
+            self._spawn(self._resume_tasks(), "resume sleep tasks")
 
     # ── requests ───────────────────────────────────────────────────────
     def file_request(self, kind: str, reason: str, evidence: str = "", by: str = "") -> dict:
@@ -335,6 +488,12 @@ class NoticeIn(BaseModel):
     kind: str
     source: str = Field("helper", max_length=100)
     detail: str = Field("", max_length=300)
+    consent_id: Optional[str] = Field(None, max_length=40)
+
+
+class ConsentIn(BaseModel):
+    source: str = Field("helper", max_length=100)
+    idle_s: float = Field(0.0, ge=0)
 
 
 class RequestIn(BaseModel):
@@ -390,9 +549,34 @@ def make_router(get_bridge: Callable[[], Optional[HostBridge]],
         auth(x_host_bridge_token)
         return {"released": bridge().release_hold(hid)}
 
+    @r.post("/sleep-consent")
+    async def sleep_consent(body: ConsentIn, x_host_bridge_token: Optional[str] = Header(None)):
+        auth(x_host_bridge_token)
+        return await bridge().request_consent(body.source, body.idle_s)
+
+    @r.get("/sleep-consent/{cid}")
+    async def sleep_consent_get(cid: str, x_host_bridge_token: Optional[str] = Header(None)):
+        auth(x_host_bridge_token)
+        v = bridge().get_consent(cid)
+        if v is None:
+            raise HTTPException(404, "no such consent")
+        return v
+
+    @r.delete("/sleep-consent/{cid}")
+    async def sleep_consent_withdraw(cid: str, x_host_bridge_token: Optional[str] = Header(None)):
+        auth(x_host_bridge_token)
+        v = bridge().withdraw_consent(cid)
+        if v is None:
+            raise HTTPException(404, "no such consent")
+        return v
+
     @r.post("/notice")
     async def notice(body: NoticeIn, x_host_bridge_token: Optional[str] = Header(None)):
         auth(x_host_bridge_token)
+        if body.consent_id and body.kind == "sleep":
+            refused = await bridge().use_consent(body.consent_id)
+            if refused:
+                return refused
         try:
             return bridge().notice(body.kind, body.source, body.detail)
         except ValueError as e:

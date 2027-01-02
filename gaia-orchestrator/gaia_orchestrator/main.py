@@ -2134,9 +2134,31 @@ def _make_host_bridge(config):
         elif gear == "P":
             await cm.parked()
 
+    # Sleep consent (8xr4.2): gaia-core reads the facts, or asks her.
+    core = (getattr(config, "core_url", "") or "http://gaia-core:6415").rstrip("/")
+
+    async def ask_consent(idle_s: float, facts_only: bool) -> dict:
+        import httpx
+        async with httpx.AsyncClient(timeout=30.0 if facts_only else 620.0) as client:
+            r = await client.post(f"{core}/sleep/host-consent",
+                                  json={"idle_s": idle_s, "facts_only": facts_only})
+            r.raise_for_status()
+            return r.json()
+
+    async def pause_tasks(ttl_s: float):
+        import httpx
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(f"{core}/sleep/host-pause", json={"ttl_s": ttl_s, "reason": "host sleep consent"})
+
+    async def resume_tasks():
+        import httpx
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(f"{core}/sleep/host-resume", json={})
+
     return HostBridge(Path(config.state_dir).parent / "host_bridge" / "state.json",
                       system_holds=system_holds, gpu_free=gpu_free,
-                      current_gear=current_gear, prepare=prepare, restore=restore)
+                      current_gear=current_gear, prepare=prepare, restore=restore,
+                      ask_consent=ask_consent, pause_tasks=pause_tasks, resume_tasks=resume_tasks)
 
 
 from .host_bridge import make_router as _host_bridge_router  # noqa: E402
