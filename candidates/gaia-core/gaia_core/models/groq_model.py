@@ -214,11 +214,11 @@ class GroqAPIModel:
             if role not in ("system", "user", "assistant"):
                 role = "user"
 
-            # Ensure content is string
-            if content is None:
-                content = ""
-            elif not isinstance(content, str):
-                content = str(content)
+            # Ensure content is string. A content list is its text parts and a
+            # note for each image/audio part: never str() of the list, which
+            # sent base64 recordings as text (ip0f).
+            from gaia_core.models.media_parts import text_of
+            content = text_of(content)
 
             # Skip empty messages (except system)
             if not content.strip() and role != "system":
