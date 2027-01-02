@@ -27,9 +27,17 @@ _COMMAND_RE = re.compile(r"^\s*[!/](thoughts|thinking)(?:\s+(on|off|auto))?\s*[.
 _MAX_THINKING_CHARS = 1500
 
 
+# What each switch is without a setting. Her "What I did" trace went out
+# with most replies in a busy channel (auto shows it whenever more than one
+# thing went into an answer); Azrael 2027-01-02: off unless asked for, by
+# INNER_VOICE_THOUGHTS=auto|on or a channel's own !thoughts.
+_DEFAULTS = {"thoughts": "off", "thinking": "auto"}
+
+
 def default(switch: str) -> str:
-    mode = os.environ.get(f"INNER_VOICE_{switch.upper()}", "auto").lower()
-    return mode if mode in MODES else "auto"
+    base = _DEFAULTS.get(switch, "auto")
+    mode = os.environ.get(f"INNER_VOICE_{switch.upper()}", base).lower()
+    return mode if mode in MODES else base
 
 
 def mode(session_manager, session_id: str, switch: str) -> str:

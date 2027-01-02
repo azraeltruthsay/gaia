@@ -52,3 +52,14 @@ def test_thinking_is_quoted_and_capped():
     out = iv.render_thinking("first line\n\nsecond " + "word " * 600)
     assert out.startswith("*[Thinking]*\n> first line\n>\n> second")
     assert len(out) < 1700 and out.endswith("…")
+
+
+def test_thoughts_are_off_unless_asked_for(monkeypatch):
+    monkeypatch.delenv("INNER_VOICE_THOUGHTS", raising=False)
+    monkeypatch.delenv("INNER_VOICE_THINKING", raising=False)
+    s = Sessions()
+    assert iv.mode(s, "a", "thoughts") == "off" and iv.mode(s, "a", "thinking") == "auto"
+    monkeypatch.setenv("INNER_VOICE_THOUGHTS", "auto")
+    assert iv.mode(s, "a", "thoughts") == "auto"
+    monkeypatch.setenv("INNER_VOICE_THOUGHTS", "nonsense")
+    assert iv.mode(s, "a", "thoughts") == "off"
