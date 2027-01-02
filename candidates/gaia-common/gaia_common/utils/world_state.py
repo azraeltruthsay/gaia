@@ -439,9 +439,11 @@ def format_world_state_snapshot(max_lines: int = 12, output_context: Dict = None
         logger.debug("Self model unavailable", exc_info=True)
     # The machine, read from the hardware: asked "Wasn't it a 4090?", she said
     # the world state lists no GPU model, after naming the RTX 5080 (2026-11-30).
+    # 2027-01-02: whose machine it is. In a channel, "a workstation with an RTX
+    # 5080" was read as the person's ("Since you have a high-end workstation").
     machine = _machine()
     if not machine.startswith("unknown"):
-        lines.append("Machine: " + machine)
+        lines.append("Machine: the workstation I run on has " + machine)
 
     tools = snap.get("mcp_tools") or []
     if tools:
