@@ -255,7 +255,24 @@ def _where(session_id: str) -> str:
         return "a Discord channel"
     if sid.startswith("web") or "dashboard" in sid:
         return "the web chat"
+    if sid.startswith("voice"):
+        return "a voice session"
+    if sid.startswith("cli_"):
+        return "the command line"
     return "another session"
+
+
+# Where a person speaks with her. Everything else is her own machinery: a
+# Samvega replay, a Serenity or promptfoo probe, Simon, a promotion check.
+# Counting those made "someone spoke with you in the last 15 minutes" true
+# after every replay (2027-01-02, host sleep consent).
+PEOPLE_SESSIONS = ("discord_", "web_", "voice_", "cli_")
+NOT_PEOPLE = ("cli_promotion_check",)
+
+
+def a_person(session_id: str) -> bool:
+    sid = session_id or ""
+    return sid.startswith(PEOPLE_SESSIONS) and not sid.startswith(NOT_PEOPLE)
 
 
 def other_conversations(sessions: dict, session_id: str, now: Optional[datetime] = None) -> List[str]:
@@ -263,7 +280,7 @@ def other_conversations(sessions: dict, session_id: str, now: Optional[datetime]
     now = now or datetime.now(timezone.utc)
     found = []
     for sid, sess in (sessions or {}).items():
-        if sid == session_id or sid.startswith(("heartbeat", "internal", "sleep", "system")):
+        if sid == session_id or not a_person(sid):
             continue
         try:
             ts = sess.last_message_timestamp()

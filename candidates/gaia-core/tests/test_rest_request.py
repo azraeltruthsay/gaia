@@ -233,3 +233,17 @@ def minilm():
 ])
 def test_waiting_is_not_resting_with_the_real_embedding(minilm, message, words, expected):
     assert rr.asks_to_rest(words, message, minilm) is (expected is not None)
+
+
+def test_her_own_machinery_isnt_someone_speaking():
+    """2027-01-02: a Samvega replay made 'someone spoke with you' true after every replay."""
+    now = datetime.now(timezone.utc)
+
+    class S:
+        def last_message_timestamp(self):
+            return now
+    sessions = {k: S() for k in ("samvega-replay-c0608f", "probe-serenity-84e8", "probe-promptfoo-71fe",
+                                 "simon-1", "cli_promotion_check", "default", "gaia_heartbeat_session")}
+    assert rr.other_conversations(sessions, "", now) == []
+    sessions.update({"cli_azrael_20270102-0700": S(), "voice_nano_1": S(), "web_ab12": S()})
+    assert sorted(rr.other_conversations(sessions, "", now)) == ["a voice session", "the command line", "the web chat"]
