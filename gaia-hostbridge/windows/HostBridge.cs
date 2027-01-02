@@ -6,7 +6,11 @@
 // Jobs:
 //  - heartbeat every 15 s (POST /host/heartbeat)
 //  - wake lock (ES_CONTINUOUS|ES_SYSTEM_REQUIRED) while GAIA needs the machine awake
-//  - own idle sleep: sleep notice -> wait gpu_free -> verify vmwp GPU memory -> SetSuspendState
+//  - own idle sleep: idle -> ask GAIA (/host/sleep-consent) -> countdown -> sleep notice
+//    -> wait gpu_free -> verify vmwp GPU memory -> shut WSL down (sleep_script) -> SetSuspendState.
+//    WSL left running across a sleep hangs on wake (2027-01-02), so it goes down first and the
+//    GAIA-WSL-WakeCheck task brings it back. idle_action=log (default)
+//    stops after the answer: nothing is released and nothing sleeps.
 //  - PBT_APMSUSPEND -> "suspending", PBT_APMRESUMEAUTOMATIC -> "resumed"
 //  - open requests and "GAIA unreachable" as tray balloon toasts
 //  - Windows Update reboot-pending watch -> "update_pending"
@@ -31,7 +35,8 @@ namespace GaiaHostBridge
 {
     static class Native
     {
-        public const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x00000001;
+        public const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x00000001, ES_DISPLAY_REQUIRED = 0x00000002;
+        public const int SystemExecutionState = 16, QUNS_D3D_FULL_SCREEN = 3, QUNS_PRESENTATION = 4;
         public const int WM_POWERBROADCAST = 0x0218;
         public const int PBT_APMSUSPEND = 0x0004, PBT_APMRESUMESUSPEND = 0x0007, PBT_APMRESUMEAUTOMATIC = 0x0012;
 
@@ -42,6 +47,8 @@ namespace GaiaHostBridge
         [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
 
         [DllImport("powrprof.dll", SetLastError = true)] public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+        [DllImport("powrprof.dll")] public static extern int CallNtPowerInformation(int level, IntPtr inBuf, uint inLen, out uint outBuf, uint outLen);
+        [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
         [DllImport("powrprof.dll")] public static extern bool GetPwrCapabilities(IntPtr caps);
         [DllImport("powrprof.dll")] public static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
         [DllImport("powrprof.dll")] public static extern uint PowerReadACValueIndex(IntPtr root, IntPtr scheme, ref Guid sub, ref Guid setting, out uint value);
@@ -87,7 +94,18 @@ namespace GaiaHostBridge
         public long VmwpThresholdMb = 700;   // idle CUDA contexts measured ~571 MB (2026-12-07)
         public int SleepDeadlineS = 600;
         public int UnreachableGraceS = 300;
-        public bool IdleSleep = true;
+        public string IdleAction = "log";    // off | log (ask and log only) | sleep
+        public int IdleAskMinutes = 45;      // separate from Windows' "sleep after"
+        public int ConsentWaitS = 120;       // no answer by then = no
+        public int CountdownS = 60;
+        // Stops docker and WSL before the sleep (run with -NoSuspend); "off" = sleep with WSL running.
+#if TEST
+        public string SleepScript = "off";
+#else
+        public string SleepScript = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"gaia-wsl\gaia-sleep.ps1");
+#endif
+        public int SleepScriptS = 480;       // its own limits add up to less: docker 180, shutdown and recheck ~210
+        public string SleptFlag { get { return Path.Combine(Path.GetDirectoryName(SleepScript), "slept-clean.flag"); } }
         public bool DryRun = false;          // do everything except SetSuspendState
         public string Dir;
 
@@ -95,6 +113,11 @@ namespace GaiaHostBridge
         {
             Config c = new Config();
             c.Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "gaia-hostbridge");
+#if TEST
+            c.Dir = Environment.GetEnvironmentVariable("HB_TEST_DIR");
+            if (string.IsNullOrEmpty(c.Dir)) throw new InvalidOperationException("test build needs HB_TEST_DIR");
+            c.DryRun = true; // tests turn it off by ini; Suspend() is a stub here
+#endif
             Directory.CreateDirectory(c.Dir);
             c.TokenFiles.Add(Path.Combine(c.Dir, "token"));
             // ~/.gaia/secrets is a symlink to an absolute path, which \\wsl.localhost can't follow:
@@ -116,7 +139,15 @@ namespace GaiaHostBridge
                     case "vmwp_threshold_mb": c.VmwpThresholdMb = long.Parse(v); break;
                     case "sleep_deadline_s": c.SleepDeadlineS = int.Parse(v); break;
                     case "unreachable_grace_s": c.UnreachableGraceS = int.Parse(v); break;
-                    case "idle_sleep": c.IdleSleep = v == "1" || v.ToLowerInvariant() == "on" || v.ToLowerInvariant() == "true"; break;
+                    case "idle_action":
+                        string a = v.ToLowerInvariant();
+                        c.IdleAction = a == "sleep" || a == "off" ? a : "log"; // a typo must not mean "sleep"
+                        break;
+                    case "idle_ask_minutes": c.IdleAskMinutes = Math.Max(1, int.Parse(v)); break;
+                    case "consent_wait_s": c.ConsentWaitS = int.Parse(v); break;
+                    case "sleep_script": c.SleepScript = v; break;
+                    case "sleep_script_s": c.SleepScriptS = int.Parse(v); break;
+                    case "countdown_s": c.CountdownS = int.Parse(v); break;
                     case "dry_run": c.DryRun = v == "1" || v.ToLowerInvariant() == "on" || v.ToLowerInvariant() == "true"; break;
                 }
             }
@@ -198,11 +229,12 @@ namespace GaiaHostBridge
             }
         }
 
-        public Dictionary<string, object> Notice(string kind, string detail, int timeoutMs)
+        public Dictionary<string, object> Notice(string kind, string detail, int timeoutMs, string consentId = null)
         {
             Dictionary<string, object> b = new Dictionary<string, object>();
             b["kind"] = kind; b["source"] = "gaia-hostbridge"; b["detail"] = detail ?? "";
             b["deadline_s"] = cfg.SleepDeadlineS;
+            if (consentId != null) b["consent_id"] = consentId;
             return Call("POST", "/host/notice", b, true, timeoutMs);
         }
     }
@@ -220,10 +252,33 @@ namespace GaiaHostBridge
 
         public static int IdleSeconds()
         {
+#if TEST
+            return (int)(DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(Environment.GetEnvironmentVariable("HB_TEST_DIR"), "last_input"))).TotalSeconds;
+#else
             Native.LASTINPUTINFO li = new Native.LASTINPUTINFO();
             li.cbSize = (uint)Marshal.SizeOf(li);
             if (!Native.GetLastInputInfo(ref li)) return 0;
             return (int)((Native.GetTickCount() - li.dwTime) / 1000);
+#endif
+        }
+
+        // Someone may be watching or playing without touching the keyboard; null = no sign of it.
+        // (A gamepad doesn't reset the idle timer.) SYSTEM_REQUIRED can't be used: our own lock sets it.
+        public static string ScreenInUse()
+        {
+#if TEST
+            return File.Exists(Path.Combine(Environment.GetEnvironmentVariable("HB_TEST_DIR"), "video")) ? "test video" : null;
+#else
+            uint es; int q;
+            if (Native.CallNtPowerInformation(Native.SystemExecutionState, IntPtr.Zero, 0, out es, 4) == 0
+                && (es & Native.ES_DISPLAY_REQUIRED) != 0) return "an app is keeping the display on";
+            if (Native.SHQueryUserNotificationState(out q) == 0)
+            {
+                if (q == Native.QUNS_D3D_FULL_SCREEN) return "a full-screen game is running";
+                if (q == Native.QUNS_PRESENTATION) return "presentation mode is on";
+            }
+            return null;
+#endif
         }
 
         public static bool OnBattery() { return SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; }
@@ -280,6 +335,9 @@ namespace GaiaHostBridge
         // Sum of \GPU Process Memory(pid_<vmwp>_*)\Dedicated Usage over every vmwp, in MB; -1 if unreadable.
         public static long VmwpDedicatedMb()
         {
+#if TEST
+            return 0;
+#else
             HashSet<string> prefixes = new HashSet<string>();
             foreach (Process p in Process.GetProcessesByName("vmwp")) prefixes.Add("pid_" + p.Id + "_");
             if (prefixes.Count == 0) return 0;
@@ -312,12 +370,13 @@ namespace GaiaHostBridge
                 finally { Marshal.FreeHGlobal(buf); }
             }
             finally { Native.PdhCloseQuery(q); }
+#endif
         }
     }
 
     class Helper : Form
     {
-        public const string Version = "0.1.0";
+        public const string Version = "0.3.0";
         public bool Drill, SleepNow;
         readonly Config cfg; readonly Bridge bridge;
         readonly NotifyIcon tray = new NotifyIcon();
@@ -331,6 +390,12 @@ namespace GaiaHostBridge
         bool unreachableToasted;
         string lastError;
         DateTime nextIdleTry = DateTime.MinValue;
+        DateTime lastResume = DateTime.MinValue;
+        int idleFlow;                        // 1 while an idle ask is under way (Interlocked)
+        volatile int suspends;               // bumped on every suspend: an older "yes" is void
+        volatile bool idleDone;              // log mode: one "would sleep" per idle stretch
+        string lastScreenUse;
+        const int MinRetryS = 900;
         DateTime lastUpdateNotice = DateTime.MinValue;
         bool lastUpdatePending;
         readonly HashSet<string> toastedRequests = new HashSet<string>();
@@ -361,8 +426,8 @@ namespace GaiaHostBridge
         {
             base.OnShown(e);
             Hide();
-            Log.W("gaia-hostbridge {0} up{5}; url={1} sleep_mode={2} vmwp_threshold={3} MB dry_run={4}",
-                  Version, cfg.Url, sleepMode, cfg.VmwpThresholdMb, cfg.DryRun, Drill ? " (DRILL)" : "");
+            Log.W("gaia-hostbridge {0} up{5}; url={1} sleep_mode={2} vmwp_threshold={3} MB dry_run={4} idle_action={6} idle_ask={7} min",
+                  Version, cfg.Url, sleepMode, cfg.VmwpThresholdMb, cfg.DryRun, Drill ? " (DRILL)" : "", cfg.IdleAction, cfg.IdleAskMinutes);
             if (Drill || SleepNow)
             {
                 // drill: full graceful path with dry_run forced (no suspend).
@@ -426,6 +491,7 @@ namespace GaiaHostBridge
                 int ev = m.WParam.ToInt32();
                 if (ev == Native.PBT_APMSUSPEND)
                 {
+                    suspends++;
                     // ~2 s budget; the call blocks this handler on purpose so it goes out before the freeze.
                     try
                     {
@@ -437,6 +503,12 @@ namespace GaiaHostBridge
                 else if (ev == Native.PBT_APMRESUMEAUTOMATIC)
                 {
                     Log.W("resumed (PBT_APMRESUMEAUTOMATIC)");
+                    // Time asleep isn't time unreachable: restart the grace period from now.
+                    lastContact = DateTime.UtcNow; unreachableToasted = false;
+                    lastResume = DateTime.UtcNow;
+                    // Don't wait for the task's own trigger (1 min after the wake). It ignores a second start.
+                    if (!SleepNow && !Drill && CleanSleep() && File.Exists(cfg.SleptFlag))
+                        ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(10000); BringBack(); });
                     ThreadPool.QueueUserWorkItem(delegate { SendResumed(); });
                 }
                 else if (ev == Native.PBT_APMRESUMESUSPEND)
@@ -449,8 +521,8 @@ namespace GaiaHostBridge
 
         void SendResumed()
         {
-            // WSL and its network come back a few seconds after Windows does: retry for 3 minutes.
-            for (int i = 0; i < 36 && !stopping; i++)
+            // After a clean sleep GAIA is back about 3-4 minutes after Windows: retry for at least 10.
+            for (int i = 0; i < 120 && !stopping; i++)
             {
                 try
                 {
@@ -472,7 +544,11 @@ namespace GaiaHostBridge
             {
                 try { Tick(); }
                 catch (Exception ex) { Log.W("tick error: {0}", ex); }
+#if TEST
+                wake.WaitOne(1000);
+#else
                 wake.WaitOne(15000);
+#endif
             }
         }
 
@@ -485,6 +561,7 @@ namespace GaiaHostBridge
             hb["version"] = Version; hb["idle_s"] = idle; hb["on_battery"] = Probe.OnBattery();
             hb["sleep_mode"] = sleepMode; hb["update_reboot_pending"] = updPending; hb["wake_lock_held"] = lockHeld;
             hb["sleep_timeout_s"] = Probe.SleepTimeoutS();
+            hb["idle_action"] = cfg.IdleAction; hb["idle_ask_s"] = cfg.IdleAskMinutes * 60;
 
             Dictionary<string, object> st;
             try
@@ -560,35 +637,133 @@ namespace GaiaHostBridge
 
         void MaybeIdleSleep(int idle, Dictionary<string, object> st)
         {
-            if (!cfg.IdleSleep || sleeping || DateTime.UtcNow < nextIdleTry) return;
-            int timeout = Probe.SleepTimeoutS();
-            if (timeout <= 0 || idle < timeout) return;      // Windows set to never sleep, or user active
-            if (!lockHeld) return;                            // lock off: Windows' own idle sleep is safe and will act
+            int threshold = cfg.IdleAskMinutes * 60;
+            // After a wake nobody touched (a timer, the network), wait the full stretch again.
+            double awakeS = lastResume == DateTime.MinValue ? double.MaxValue : (DateTime.UtcNow - lastResume).TotalSeconds;
+            if (idle < threshold || awakeS < threshold) { idleDone = false; lastScreenUse = null; return; }
+            if (cfg.IdleAction == "off" || idleDone || sleeping || DateTime.UtcNow < nextIdleTry) return;
             if (Count(st, "holds") > 0) return;               // GAIA asked to stay up; Windows stays up
-            GracefulSleep("idle " + idle + " s >= " + timeout + " s", true);
+            string screen = Probe.ScreenInUse();
+            if (screen != lastScreenUse && screen != null) Log.W("idle {0} s, not asking: {1}", idle, screen);
+            lastScreenUse = screen;
+            if (screen != null) return;
+            if (Interlocked.CompareExchange(ref idleFlow, 1, 0) != 0) return;
+            // Off the worker thread, so heartbeats keep going while she thinks.
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { AskThenSleep(idle); }
+                catch (Exception ex) { Log.W("idle ask failed: {0}", ex.Message); RetryIn(MinRetryS); }
+                finally { Interlocked.Exchange(ref idleFlow, 0); }
+            });
+        }
+
+        void RetryIn(int s) { nextIdleTry = DateTime.UtcNow.AddSeconds(Math.Max(s, MinRetryS)); }
+
+        // Input since the ask began, or the machine slept some other way meanwhile.
+        bool Overtaken(Stopwatch since, int suspendsThen)
+        {
+            return stopping || sleeping || suspends != suspendsThen || Probe.IdleSeconds() < since.Elapsed.TotalSeconds - 1;
+        }
+
+        // Ask GAIA; only an explicit "yes" goes on. Anything else, including no answer, is a no.
+        void AskThenSleep(int idle)
+        {
+            int epoch = suspends;
+            Stopwatch sw = Stopwatch.StartNew();
+            string id = null; bool slept = false;
+            try
+            {
+                Log.W("idle {0} s: asking GAIA if the host may sleep", idle);
+                Dictionary<string, object> body = new Dictionary<string, object>(), a;
+                body["source"] = "gaia-hostbridge"; body["idle_s"] = idle;
+                try
+                {
+                    a = bridge.Call("POST", "/host/sleep-consent", body, true, 10000);
+                    id = Str(a, "id"); if (id == "") id = null;
+                    // On the CPU she can need longer than the default; she may ask for up to 10 minutes.
+                    int wait;
+                    if (!int.TryParse(Str(a, "wait_s"), out wait) || wait <= 0) wait = cfg.ConsentWaitS;
+                    wait = Math.Min(wait, 600);
+                    while (Str(a, "state") == "pending" && id != null && sw.Elapsed.TotalSeconds < wait)
+                    {
+                        Thread.Sleep(3000);
+                        if (Overtaken(sw, epoch)) { Log.W("user came back; ask withdrawn"); return; }
+                        a = bridge.Call("GET", "/host/sleep-consent/" + Uri.EscapeDataString(id), null, true, 5000);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.W("no usable answer, so no: {0}", ex.Message);
+                    RetryIn(MinRetryS);
+                    return;
+                }
+                string state = Str(a, "state");
+                if (state != "yes" || id == null)
+                {
+                    int retry; int.TryParse(Str(a, "retry_after_s"), out retry);
+                    RetryIn(retry);
+                    Log.W("GAIA: {0} ({1}): {2}; next ask in {3} min", state == "pending" ? "no answer in time" : state == "no" ? "no" : "unclear answer, so no",
+                          Str(a, "basis"), Str(a, "reason"), Math.Max(retry, MinRetryS) / 60);
+                    return;
+                }
+                Log.W("GAIA: yes ({0}): {1}", Str(a, "basis"), Str(a, "reason"));
+                if (Overtaken(sw, epoch)) { Log.W("user came back; not sleeping"); return; }
+                if (cfg.IdleAction != "sleep")
+                {
+                    Log.W("idle_action=log: would sleep now");
+                    idleDone = true;
+                    return;
+                }
+                Toast("GAIA is fine with sleeping", "Sleeping in " + cfg.CountdownS + " seconds. Move the mouse or press a key to stay awake.", ToolTipIcon.Info);
+                Stopwatch cd = Stopwatch.StartNew();
+                while (cd.Elapsed.TotalSeconds < cfg.CountdownS)
+                {
+                    Thread.Sleep(500);
+                    if (Overtaken(sw, epoch)) { Log.W("user came back during the countdown; not sleeping"); return; }
+                }
+                slept = GracefulSleep("idle " + Probe.IdleSeconds() + " s, GAIA said yes", true, id);
+            }
+            finally
+            {
+                if (id != null && !slept)
+                {
+                    try { bridge.Call("DELETE", "/host/sleep-consent/" + Uri.EscapeDataString(id), null, true, 5000); }
+                    catch (Exception ex) { Log.W("consent withdrawal failed (it expires by itself): {0}", ex.Message); }
+                }
+            }
         }
 
         // The graceful path: notice -> wait gpu_free -> verify vmwp -> suspend. Never forces.
-        void GracefulSleep(string why, bool idleTriggered)
+        // True if the machine slept (or the dry run got that far).
+        bool GracefulSleep(string why, bool idleTriggered, string consentId = null)
         {
-            if (sleeping) return;
+            if (sleeping) return false;
             sleeping = true;
             bool prepared = false;
             try
             {
                 Log.W("graceful sleep: {0}", why);
-                Dictionary<string, object> r = bridge.Notice("sleep", why, 10000);
+                prepared = true; // before the call: a timed-out notice may still have started the release
+                Dictionary<string, object> r = bridge.Notice("sleep", why, 10000, consentId);
                 string reply = Str(r, "reply");
-                prepared = true;
+                if (reply == "no")
+                {
+                    // Facts changed, or the yes ran out, since she answered. Nothing was released.
+                    Log.W("not sleeping: GAIA's yes no longer holds: {0}", Str(r, "reason"));
+                    prepared = false;
+                    int retry; int.TryParse(Str(r, "retry_after_s"), out retry);
+                    RetryIn(retry);
+                    return false;
+                }
                 if (reply == "not_yet" && Count(r, "holds") > 0)
                 {
                     Log.W("not sleeping: holds: {0}", Str(r, "reason"));
                     if (!idleTriggered) Toast("GAIA asked to stay awake", Str(r, "reason") + "\nStart > Sleep still works if you need it.", ToolTipIcon.Warning);
                     prepared = false; // holds path doesn't start preparing
                     nextIdleTry = DateTime.UtcNow.AddMinutes(5);
-                    return;
+                    return false;
                 }
-                if (!idleTriggered) Toast("Putting GAIA to bed", "Releasing the GPU, then sleeping.", ToolTipIcon.Info);
+                if (!idleTriggered) Toast("Putting GAIA to bed", CleanSleep() ? "Stopping GAIA and WSL, then sleeping (about a minute)." : "Releasing the GPU, then sleeping.", ToolTipIcon.Info);
 
                 DateTime deadline = DateTime.UtcNow.AddSeconds(cfg.SleepDeadlineS);
                 Stopwatch sw = Stopwatch.StartNew();
@@ -596,7 +771,7 @@ namespace GaiaHostBridge
                 while (!free && DateTime.UtcNow < deadline && !stopping)
                 {
                     Thread.Sleep(3000);
-                    if (idleTriggered && Probe.IdleSeconds() < 30) { Log.W("user came back; abandoning idle sleep"); Cancel(); prepared = false; return; }
+                    if (idleTriggered && Probe.IdleSeconds() < 30) { Log.W("user came back; abandoning idle sleep"); Cancel(); prepared = false; return false; }
                     try { free = Bool(bridge.Call("GET", "/host/status", null, false, 5000), "gpu_free"); }
                     catch (Exception ex) { Log.W("status poll failed: {0}", ex.Message); }
                 }
@@ -606,7 +781,7 @@ namespace GaiaHostBridge
                     Cancel(); prepared = false;
                     Toast("Didn't sleep", "GAIA didn't release the GPU in time. Start > Sleep still works.", ToolTipIcon.Warning);
                     nextIdleTry = DateTime.UtcNow.AddSeconds(Math.Max(Probe.SleepTimeoutS(), 600));
-                    return;
+                    return false;
                 }
                 // gpu_free can flip before the driver hands the memory back: let vmwp settle (up to 60 s).
                 long mb = Probe.VmwpDedicatedMb();
@@ -624,34 +799,109 @@ namespace GaiaHostBridge
                     Cancel(); prepared = false;
                     Toast("Didn't sleep", "GAIA says the GPU is free but WSL still holds " + mb + " MB. Start > Sleep still works.", ToolTipIcon.Warning);
                     nextIdleTry = DateTime.UtcNow.AddMinutes(30);
-                    return;
+                    return false;
                 }
-                if (idleTriggered && Probe.IdleSeconds() < 30) { Log.W("user came back; abandoning idle sleep"); Cancel(); prepared = false; return; }
+                if (idleTriggered && Probe.IdleSeconds() < 30) { Log.W("user came back; abandoning idle sleep"); Cancel(); prepared = false; return false; }
 
                 if (cfg.DryRun)
                 {
                     Log.W("dry_run: would SetSuspendState now; sending resumed instead");
                     bridge.Notice("resumed", "dry run", 5000); prepared = false;
                     nextIdleTry = DateTime.UtcNow.AddMinutes(30);
-                    return;
+                    return true;
+                }
+                bool clean = CleanSleep();
+                if (!clean && cfg.SleepScript != "off") Log.W("WARNING: {0} not found; sleeping with WSL running", cfg.SleepScript);
+                if (clean)
+                {
+                    prepared = false; // from here GAIA is unreachable: Undo, not Cancel
+                    bool down;
+                    try { down = ShutDownWsl(); }
+                    catch (Exception ex) { Log.W("WSL shutdown failed: {0}", ex.Message); down = false; }
+                    bool back = down && idleTriggered && Probe.IdleSeconds() < sw.Elapsed.TotalSeconds - 1;
+                    if (!down || back)
+                    {
+                        Log.W("not sleeping: {0}", back ? "user came back" : "WSL did not shut down cleanly");
+                        Toast("Didn't sleep", (back ? "You came back" : "WSL didn't shut down cleanly") + ", so GAIA is being brought back (about 3 minutes).", ToolTipIcon.Warning);
+                        RetryIn(MinRetryS);
+                        Undo();
+                        return false;
+                    }
                 }
                 SetLock(false, "suspending");
-                Native.EnableShutdownPrivilege();
-                Log.W("SetSuspendState");
-                if (!Native.SetSuspendState(false, false, false))
-                {
-                    Log.W("SetSuspendState failed: {0}", Marshal.GetLastWin32Error());
-                    Cancel();
-                }
+                bool ok = Suspend();
+                if (!ok) { if (clean) Undo(); else Cancel(); }
                 prepared = false; // after a real sleep, PBT_APMRESUMEAUTOMATIC sends "resumed"
                 nextIdleTry = DateTime.UtcNow.AddMinutes(5);
+                return ok;
             }
             catch (Exception ex)
             {
                 Log.W("graceful sleep aborted: {0}", ex.Message);
                 if (prepared) Cancel();
+                if (idleTriggered) RetryIn(MinRetryS);
+                return false;
             }
             finally { sleeping = false; wake.Set(); }
+        }
+
+        bool CleanSleep() { return cfg.SleepScript != "off" && File.Exists(cfg.SleepScript); }
+
+        // Docker stopped and the WSL VM gone; the script leaves the flag that the wake task looks for.
+        bool ShutDownWsl()
+        {
+            Log.W("shutting WSL down: {0}", cfg.SleepScript);
+            try { File.Delete(cfg.SleptFlag); } catch { }
+            ProcessStartInfo si = new ProcessStartInfo("powershell.exe",
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + cfg.SleepScript + "\" -NoSuspend");
+            si.UseShellExecute = false; si.CreateNoWindow = true;
+            using (Process p = Process.Start(si))
+            {
+                if (!p.WaitForExit(cfg.SleepScriptS * 1000)) { try { p.Kill(); } catch { } Log.W("WSL shutdown script still running after {0} s", cfg.SleepScriptS); return false; }
+                bool ok = p.ExitCode == 0 && File.Exists(cfg.SleptFlag);
+                Log.W("WSL shutdown script: exit {0}{1}", p.ExitCode, ok ? "" : ", not usable");
+                return ok;
+            }
+        }
+
+        // Start the task that brings WSL and GAIA up (with the flag present it skips its hang check).
+        void BringBack()
+        {
+            try
+            {
+                if (!File.Exists(cfg.SleptFlag)) return;   // already being brought back
+                Log.W("bringing WSL and GAIA back (GAIA-WSL-WakeCheck)");
+#if !TEST
+                ProcessStartInfo si = new ProcessStartInfo("schtasks.exe", "/run /tn GAIA-WSL-WakeCheck");
+                si.UseShellExecute = false; si.CreateNoWindow = true;
+                using (Process p = Process.Start(si)) { p.WaitForExit(15000); if (p.HasExited && p.ExitCode != 0) Log.W("schtasks exit {0}", p.ExitCode); }
+#endif
+            }
+            catch (Exception ex) { Log.W("bring-back failed: {0}", ex.Message); }
+        }
+
+        // WSL is down but the machine isn't going to sleep: undo it, and have GAIA restore her gear.
+        void Undo()
+        {
+            try { if (!File.Exists(cfg.SleptFlag)) File.WriteAllText(cfg.SleptFlag, DateTime.Now.ToString("o")); } catch { }
+            BringBack();
+            if (Drill || SleepNow) SendResumed(); // this process exits next, so wait for it
+            else ThreadPool.QueueUserWorkItem(delegate { SendResumed(); });
+        }
+
+        bool Suspend()
+        {
+#if TEST
+            bool fail = File.Exists(Path.Combine(cfg.Dir, "suspend_fails"));
+            Log.W("TEST suspend: {0}", fail ? "fails" : "ok");
+            return !fail;
+#else
+            Native.EnableShutdownPrivilege();
+            Log.W("SetSuspendState");
+            bool ok = Native.SetSuspendState(false, false, false);
+            if (!ok) Log.W("SetSuspendState failed: {0}", Marshal.GetLastWin32Error());
+            return ok;
+#endif
         }
 
         void Cancel()
@@ -696,7 +946,13 @@ namespace GaiaHostBridge
             }
 
             bool created;
-            using (Mutex m = new Mutex(true, @"Local\gaia-hostbridge", out created))
+            using (Mutex m = new Mutex(true,
+#if TEST
+                @"Local\gaia-hostbridge-test-" + Path.GetFileName(cfg.Dir),
+#else
+                @"Local\gaia-hostbridge",
+#endif
+                out created))
             {
                 if (!created) { Log.W("already running; exiting"); return 1; }
                 Application.EnableVisualStyles();
