@@ -1548,6 +1548,17 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
 
     async def _run_loop_body():
         logger.info("Main: _run_loop generator started")
+        from gaia_core.cognition import superseded as _sup
+        _sup_id = _sup.arrive(packet_data)   # may wait behind the turn in flight
+        try:
+            async for _c in _run_loop_turn(_sup_id):
+                yield _c
+        finally:
+            _sup.start(_sup_id, _turn_sid)   # never left waiting
+
+    async def _run_loop_turn(_sup_id):
+        nonlocal _addressed
+        from gaia_core.cognition import superseded as _sup
         if _engine_not_ready:
             _ready = False
             async for _w in wait_for_engine():
@@ -1563,16 +1574,40 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
             logger.info("Readiness gate: engine up, the waiting turn goes on")
         async with _turn_semaphore:
             logger.info("Main: acquired turn semaphore")
+            if _sup.start(_sup_id, _turn_sid):
+                # This message overtook her reply to the same person: that
+                # draft was set aside, and this turn answers both, addressed.
+                try:
+                    packet_data["header"]["output_routing"]["addressed_to_gaia"] = True
+                except (KeyError, TypeError):
+                    pass
+                _addressed = True
+                logger.info("session=%s: answering the person's messages together (her draft was overtaken)",
+                            _turn_sid)
             if await asyncio.to_thread(_wake_for_turn, getattr(app.state, "lifecycle_client", None),
                                        os.environ.get("ORCHESTRATOR_ENDPOINT", "http://gaia-orchestrator:6410"),
                                        _packet_source(packet_data)):
                 yield json.dumps({"type": "status", "value": "awake"}) + "\n"
+            import time as _sup_time
+            _sup_t0 = _sup_time.time()
+            try:
+                _sup_n0 = len(_agent_core.session_manager.get_history(_turn_sid)) if _turn_sid else 0
+            except Exception:
+                _sup_n0 = None
+            _sup_gate = _sup.Gate(packet_data, _sup_t0) if _sup_n0 is not None else None
             async for chunk in _run_loop_inner():
-                yield chunk
+                for _out in (_sup_gate.passes(chunk) if _sup_gate else (chunk,)):
+                    yield _out
+            _sup_aside = bool(_sup_gate and _sup_gate.aside)
+            if _sup_aside:
+                _n = _sup.set_aside(_agent_core.session_manager, _turn_sid, _sup_n0)
+                logger.info("session=%s: %d unsent reply message(s) taken out of her history", _turn_sid, _n)
+                _after_turn.clear()   # no follow-up or transmission note on a reply never sent
+                _after_turn["aside"] = True
         # 2026-11-17 correction transmission: a reply went out in a conversation.
         _tx_session = ((packet_data or {}).get("header") or {}).get("session_id", "")
         _tx_real = _packet_source(packet_data) in ("web", "discord", "cli")
-        if _tx_real and _tx_session:
+        if _tx_real and _tx_session and not _after_turn.get("aside"):
             try:
                 from gaia_core.cognition import transmission as _tx
                 _reply = (_after_turn.get("second_mind") or (None, None, ""))[2] or _after_turn.get("reply", "")
