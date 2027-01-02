@@ -2788,6 +2788,10 @@ async def process_packet(packet_data: Dict[str, Any], request: Request):
                             from gaia_core.utils.tool_images import attach_tool_images
                             continuation_messages = attach_tool_images(continuation_messages, actual_result,
                                                                        session_id=session_id)
+                            # ...and it goes with her reply (gaia-web attaches pages).
+                            from gaia_core.utils.tool_images import picture_pages
+                            for _pg in picture_pages(tc.tool_name, tc.tool_action or "", actual_result):
+                                yield json.dumps({"type": "page", "value": _pg}) + "\n"
                         # The clean-slate retry (only when the continuation
                         # called a tool again) quotes the request up front and
                         # ends on a plain reply cue — no request left to act

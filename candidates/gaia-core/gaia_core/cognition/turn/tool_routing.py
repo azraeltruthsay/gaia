@@ -332,6 +332,16 @@ def route_loop(agent, plan, packet, user_input: str, session_id: str, source, me
 
     if packet.tool_routing and packet.tool_routing.execution_status == ToolExecutionStatus.EXECUTED:
         logger.info("Tool executed successfully, continuing with enhanced context")
+        # A drawing she made goes with her reply (gaia-web attaches pages).
+        try:
+            from gaia_core.utils.tool_images import picture_pages
+            _sel = packet.tool_routing.selected_tool
+            for _pg in picture_pages(_selected_name(packet) or "",
+                                     str(((_sel.params if _sel else None) or {}).get("action", "")),
+                                     exec_output):
+                yield {"type": "page", "value": _pg}
+        except Exception:
+            logger.debug("sketch picture not passed on", exc_info=True)
         _keep_routed_search(agent, packet, user_input, session_id)
         ts_write({"type": "tool_routing", "stage": "continuing_with_result", "tool": _selected_name(packet)},
                  session_id, source=source, destination_context=metadata)

@@ -240,7 +240,7 @@ DOMAIN_TOOLS: Dict[str, dict] = {
 
     # ── Sketch (tl1p.2) ────────────────────────────────────────────────
     "sketch": {
-        "description": "Make a picture in your visual language: a vector field (spiral, vortex, curl, radial, waves), particles that trace it, a palette, a still core, symmetry, glow. Draw it, then look at what you made; list and show your earlier pictures to revise from them; choose one as your face",
+        "description": "Make a picture in your visual language: a vector field (spiral, vortex, curl, radial, waves), particles that trace it, a palette, a still core, symmetry, glow. It is basic math vector art, not an image-generation model such as Stable Diffusion: what it makes is abstract, and a recognisable character, figure or scene is beyond it. Draw it, then look at what you made; list and show your earlier pictures to revise from them; choose one as your face. A picture you draw in a conversation is sent with your reply",
         "actions": {
             "draw": {"params": {"spec": "object", "title": "string?", "revises": "string?"},
                      "maps_to": "sketch_draw", "writes": True},
