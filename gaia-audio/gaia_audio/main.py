@@ -400,7 +400,7 @@ async def hear(request: HearRequest):
         audio_bytes = base64.b64decode(request.audio_base64)
         arr, sr = _decode_with_rate(audio_bytes, request.sample_rate or 16000)
         result = await asyncio.get_event_loop().run_in_executor(
-            None, lambda: hearing.hear(arr, sr, with_labels=request.labels))
+            None, lambda: hearing.hear(arr, sr, with_labels=request.labels, ask_about=request.ask))
     except Exception as e:
         logger.error("Hearing failed", exc_info=True)
         raise HTTPException(500, f"Hearing failed: {e}") from e
