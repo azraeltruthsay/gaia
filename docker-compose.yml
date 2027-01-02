@@ -356,6 +356,10 @@ services:
       - PRESEND_HEDGE_UNSUPPORTED=${PRESEND_HEDGE_UNSUPPORTED:-1}
       - PUSHBACK_CONVERSATION_FIRST=${PUSHBACK_CONVERSATION_FIRST:-1}
       - SAMVEGA_REPLAY_CONVERSATION=${SAMVEGA_REPLAY_CONVERSATION:-1}
+      # ufm6: the pre-send check judges through the one claim-judging organ
+      # (judge.py); a contradicted statement about herself is regrounded or
+      # hedged (on 2027-01-02, Azrael)
+      - JUDGE_ORGAN=${JUDGE_ORGAN:-1}
       # wt65: "gear 2", "at ease", "park" from Azrael's verified channel shift her
       # gear; the reply names a gear only once the orchestrator confirms it
       # (on 2026-12-24, Azrael)

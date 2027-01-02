@@ -107,7 +107,9 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
             evidence = cg.conversation_evidence(session_id, question, history, exclude=(question, reply))
             logger.info("Pre-send check: a claim about this conversation; checked against what was said "
                         "here (%s)", "found" if evidence else "nothing on it")
-    organ = None if scoped else _judge_organ()
+    # Her picture's facts are judged by check_claims' picture branch (idr0.1.1:
+    # what isn't drawn is absent); the organ doesn't judge pictures yet.
+    organ = None if scoped or fg.PICTURE_MARK in (evidence or "") else _judge_organ()
     if organ is not None:
         # ufm6 step 1 (JUDGE_ORGAN=1): the one claim-judging organ, same shape.
         verdicts = organ.judge_reply(question, reply, evidence, scope="self", max_claims=MAX_CLAIMS,
@@ -154,7 +156,8 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
     if not picture and not source_answers(question, ev, generate):
         logger.info("Pre-send check: \"%s\" didn't hold up, but %s doesn't answer the question; draft kept "
                     "for the audit, %.1fs", r["claim"][:80], call or "the evidence", time.time() - t0)
-        return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
+        return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0,
+                            about_her=organ is not None)
     try:
         from gaia_common.utils.tool_call_parser import tool_answer_messages
         new = ((rewrite or generate)(tool_answer_messages(question, call or "the lookup", ev)) or "").strip()
@@ -171,7 +174,8 @@ def check_before_sending(question: str, reply: str, evidence: str, model_pool, *
                 r["claim"][:80], time.time() - t0)
     if picture:
         return _picture_unsupported(reply, r, ev, question, t0)
-    return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0)
+    return _unsupported(reply, r["claim"], question, scoped or call == cg.CALL_LABEL, t0,
+                            about_her=organ is not None)
 
 
 def _picture_unsupported(reply: str, r: dict, ev: str, question: str, t0: float) -> Tuple[str, str]:
@@ -203,20 +207,26 @@ def _picture_unsupported(reply: str, r: dict, ev: str, question: str, t0: float)
     return text, "hedged"
 
 
-def _unsupported(reply: str, claim: str, question: str, conversation: bool, t0: float) -> Tuple[str, str]:
+def _unsupported(reply: str, claim: str, question: str, conversation: bool, t0: float,
+                 about_her: bool = False) -> Tuple[str, str]:
     """fhp1: a claim that didn't hold, with no rewrite that did, isn't sent
     (PRESEND_HEDGE_UNSUPPORTED): what she can say honestly goes out instead,
     and the draft stays on record for the audit. Off: the draft goes out."""
     from gaia_core.cognition import conversation_grounding as cg
     if not cg.hedge_enabled():
         return reply, "kept"
-    if not conversation:
+    if not conversation and not about_her:
         # A claim about the world, judged against a search page: a page that
         # doesn't say it isn't evidence against it ("The Berlin Wall fell in
         # 1989.", checked against the article on the word "year", was hedged
         # live, 2026-12-24). The chat is a record of what was said; a page isn't.
         logger.info("Pre-send check: \"%s\" isn't about this conversation; draft kept", claim[:80])
         return reply, "kept"
+    # about_her (ufm6, JUDGE_ORGAN): a statement about herself the judge found
+    # contradicted by a quoted line on the same subject from her own state or
+    # tools, not a page that merely doesn't say it. The eval sent "my sketch
+    # tool can draw a recognisable character" with its description saying
+    # that is beyond it.
     text = cg.hedge(reply, claim, question, conversation=conversation)
     logger.info("Pre-send check: hedged in place of \"%s\", %.1fs", claim[:80], time.time() - t0)
     return text, "hedged"
@@ -237,10 +247,13 @@ def _rewrite_contradicted(organ, question: str, new: str, ev: str, generate) -> 
     written from. Without the organ, the whole answer is one claim (as
     before); with it, each of its statements is judged (rule c)."""
     from gaia_core.cognition import finding_grounding as fg
-    if organ is None:
-        return fg.confirm(new, new, ev, question, generate) == fg.CONFIRMED
-    return any(v.verdict == organ.CONTRADICTED for v in organ.judge_reply(
-        question, new, ev, scope="all", generate=generate, lookup="never"))
+    if organ is not None:
+        verdicts = organ.judge_reply(question, new, ev, scope="all", generate=generate, lookup="never")
+        if verdicts:
+            return any(v.verdict == organ.CONTRADICTED for v in verdicts)
+        # No statement came out of the rewrite: judged whole, as before, never
+        # sent unchecked ("The Tidewater wing has 9 rooms." against "3 rooms").
+    return fg.confirm(new, new, ev, question, generate) == fg.CONFIRMED
 
 
 def _remember(question: str, call: str, session_id: str = "") -> None:

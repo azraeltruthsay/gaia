@@ -69,7 +69,8 @@ def test_true_reply_goes_out_unchanged():
     assert (text, outcome) == (GOOD, "ok")
 
 
-def test_bad_rewrite_keeps_the_draft():
+def test_bad_rewrite_keeps_the_draft(monkeypatch):
+    monkeypatch.setenv("JUDGE_ORGAN", "0")   # a script of check_claims' prompts, in order
     gen = _steps(
         INVENTED,
         "Q: What rooms are in the Operational wing?\nA: health monitoring; watchdog systems; immune system",

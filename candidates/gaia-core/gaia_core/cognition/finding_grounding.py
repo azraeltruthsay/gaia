@@ -665,7 +665,9 @@ def extract_claims(reply: str, generate, question: str = "", scope: str = "self"
         return None
     out = []
     for line in raw.splitlines():
-        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"“”').strip()
+        # A list marker, not a number: "47.0 GB" lost its "47." and was judged
+        # as "0 GB" (ufm6 pre-send eval, 2027-01-02).
+        line = re.sub(r"^\s*(?:[-*•]\s+|\d+[.)](?!\d)\s*)", "", line).strip().strip('"“”').strip()
         if not line or line.upper().startswith("NONE"):
             continue
         if len(_stems(line)) >= 3 and in_reply(line, reply) and line not in out:

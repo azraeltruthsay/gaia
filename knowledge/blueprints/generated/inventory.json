@@ -4946,17 +4946,22 @@
     "default": [
      "0"
     ],
-    "does": "Callers migrated behind it use the one claim-judging organ (ufm6, step 1: pre_send_check).",
+    "does": "The pre-send check judges her statements about herself through the one claim-judging organ (judge.py: one statement at a time, scope guard, lookup required); a contradicted one is regrounded, or hedged when no rewrite holds. On by default since 2027-01-02 (ufm6 step 1). 0 restores finding_grounding.check_claims.",
     "drift": [],
     "interacts_with": [
-     "PRE_SEND_CHECK",
+     "GROUNDING_QUOTE_CHECK",
      "GROUNDING_VERDICT",
-     "GROUNDING_QUOTE_CHECK"
+     "PRESEND_HEDGE_UNSUPPORTED",
+     "PRE_SEND_CHECK"
     ],
-    "kind": "experiment",
-    "live": {},
-    "live_differs": [],
-    "measured_cost": null,
+    "kind": "organ",
+    "live": {
+     "gaia-core": "1"
+    },
+    "live_differs": [
+     "1"
+    ],
+    "measured_cost": "2027-01-02, scripts/presend_eval.py, 36 replies, Core GPU: 2.9-4.5 s a reply (old path 4.7-5.5 s); caught 14/15 false, 0/15 false alarms (old path 3/15, 1 false alarm).",
     "reads": [
      "gaia-core/gaia_core/cognition/judge.py:86"
     ],
@@ -8755,7 +8760,7 @@
      "code": [
       "'0'"
      ],
-     "compose": null,
+     "compose": "1",
      "where": [
       "gaia-core/gaia_core/cognition/judge.py"
      ]
