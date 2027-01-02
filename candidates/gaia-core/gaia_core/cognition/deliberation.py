@@ -122,6 +122,15 @@ _KNOWN_ACRONYMS = frozenset({
     "ALICE", "ROD", "BOOM", "BOOTS",  # in-world equipment
     # tooling / file types
     "CSV", "TSV", "YAML", "TOML", "INI", "MD", "RST",
+    # 2027-01-02 (rohw): ordinary words of a how-to answer, not inventions. A
+    # game-dev reply ("NPC logic", "GLSL shaders", "UI listeners") was marked
+    # low-confidence for them.
+    "UI", "UX", "NPC", "GLSL", "HLSL", "FPS", "RPG", "MMO", "HUD", "AAA", "VR", "AR", "XR",
+    "HTML", "CSS", "XML", "JS", "TS", "PHP", "AWS", "GCP", "RPC", "REST", "CRUD", "MVC",
+    "OOP", "ECS", "IO", "OSS", "GPL", "MVP", "QA", "KPI", "ETA", "FYI", "TBD", "IMO",
+    "TL", "DR", "CEO", "CTO", "USA", "UK", "EU", "PST", "PDT", "EST", "KB", "MB", "GB", "TB",
+    "ASCII", "UTF", "CUDA", "NVMe", "SSD", "HDD", "LAN", "WAN", "VPN", "WSL", "NPM", "PIP",
+    "AGPL", "BSD", "GIS", "CAD", "SaaS", "ASAP", "NASA", "PhD", "DIY", "DPI", "HDR", "MIDI",
 })
 
 # Tokens that look like a function call: word.method(...). Used as part of
@@ -442,7 +451,8 @@ def _detect_confabulation(text: str, known_text: str = "") -> List[str]:
     # a document) isn't invented. "AMD" and "VL" came from her own Machine and
     # Minds lines and flagged a grounded plan as low-confidence.
     _given = set(_ACRONYM_RE.findall(known_text)) if known_text else set()
-    uncommon = [a for a in acronyms if a not in _KNOWN_ACRONYMS and a not in _given]
+    # each acronym once: "NPC ... NPC" is one term, not two
+    uncommon = list(dict.fromkeys(a for a in acronyms if a not in _KNOWN_ACRONYMS and a not in _given))
     if len(uncommon) >= 3:
         # Trim to first 6 for the flag payload
         flags.append(f"acronym_burst:{','.join(uncommon[:6])}")

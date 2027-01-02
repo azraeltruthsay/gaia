@@ -13,6 +13,30 @@ from typing import Any, List, Dict, Optional
 logger = logging.getLogger("GAIA.StreamObserver")
 logger.setLevel(logging.DEBUG)
 
+
+# rohw (2027-01-02): a name with a dot isn't a file unless it ends in a file
+# extension and isn't called like a method ("CombatManager.process_turn(" read
+# as the file "CombatManager.proce"); a slash pair in prose isn't a directory
+# ("GLSL/Godot", "and/or").
+_FILE_EXTS = frozenset("""py pyi md json jsonl yml yaml txt sh bash toml cfg ini conf js ts tsx jsx mjs html
+css scss gguf log csv tsv sql rs go c h cc cpp hpp java kt rb php lua gd tscn tres cs swift env lock xml svg
+png jpg jpeg gif webp wav mp3 flac ogg pdf safetensors bin pt pth onnx ipynb service aaak cu so whl tar gz zip
+""".split())
+
+
+def _looks_like_file(item: str, after: str) -> bool:
+    ext = item.rsplit(".", 1)[-1].lower()
+    return ext in _FILE_EXTS and not after.lstrip().startswith("(")
+
+
+def _looks_like_dir(item: str, before: str) -> bool:
+    if item.startswith(("/", "./", "../", "~/")) or before.endswith(("./", "~")):
+        return True
+    segs = [x for x in item.strip("/").split("/") if x]
+    if len(segs) >= 3 and all(re.fullmatch(r"[a-z0-9_.-]+", x) for x in segs):
+        return True
+    return any(("_" in x or "." in x) for x in segs)
+
 @dataclass
 class Interrupt:
     level: str  # "OK" | "CAUTION" | "BLOCK" | "FATAL"
@@ -1171,13 +1195,15 @@ class StreamObserver:
         # Captures:
         # Group 1: Paths with extensions (e.g., knowledge/file.md)
         # Group 2: Directory-like paths without a trailing dot (e.g., knowledge/my_dir)
-        path_matches = re.findall(r"([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*\.[a-zA-Z]{1,5})|([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+/?(?<!\.))", text_content)
-
         potential_paths = []
-        for match_tuple in path_matches:
-            for item in match_tuple:
-                if item: # Only append non-empty matches from the tuple
-                    potential_paths.append(item)
+        for mt in re.finditer(r"([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*\.[a-zA-Z]{1,5})|([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+/?(?<!\.))", text_content):
+            item = mt.group(0)
+            if mt.group(1):
+                if not _looks_like_file(item, text_content[mt.end():mt.end() + 2]):
+                    continue
+            elif not _looks_like_dir(item, text_content[max(0, mt.start() - 2):mt.start()]):
+                continue
+            potential_paths.append(item)
 
         # Filter out common non-file words that might match the regex
         ignored_patterns = {"of", "to", "in", "for", "with", "and", "the", "key", "set", "use", "code", "file", "path", "from", "by", "is", "or", "app"}
