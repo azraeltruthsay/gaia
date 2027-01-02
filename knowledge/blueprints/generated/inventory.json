@@ -2069,7 +2069,7 @@
     ],
     "measured_cost": null,
     "reads": [
-     "gaia-core/gaia_core/utils/prompt_builder.py:3028"
+     "gaia-core/gaia_core/utils/prompt_builder.py:3037"
     ],
     "resources": {
      "hardware": "prompt tokens",
@@ -2465,7 +2465,7 @@
     "live_differs": [],
     "measured_cost": null,
     "reads": [
-     "gaia-web/gaia_web/discord_interface.py:262"
+     "gaia-web/gaia_web/discord_interface.py:308"
     ],
     "resources": {
      "hardware": "none",
@@ -4689,7 +4689,7 @@
    },
    "HEARING_SECOND_NAME_MIN": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "0.15"
     ],
@@ -4703,7 +4703,7 @@
     "live_differs": [],
     "measured_cost": "none",
     "reads": [
-     "candidates/gaia-audio/gaia_audio/hearing.py:42"
+     "gaia-audio/gaia_audio/hearing.py:42"
     ],
     "resources": {
      "hardware": "none",
@@ -4945,7 +4945,7 @@
    },
    "LISTEN_CLOSELY": {
     "candidate": {},
-    "candidate_only": true,
+    "candidate_only": false,
     "default": [
      "1"
     ],
@@ -4960,7 +4960,7 @@
     "live_differs": [],
     "measured_cost": "~0.1-0.3 s per audio turn; held-out 'is that a X?' on Core: right sound answered yes 48/50 (43/50 without), wrong sound answered no 46/50 (47/50 without)",
     "reads": [
-     "candidates/gaia-core/gaia_core/cognition/listen_closely.py:46"
+     "gaia-core/gaia_core/cognition/listen_closely.py:46"
     ],
     "resources": {
      "hardware": "gaia-audio CLAP on CPU, ~0.13 s a clip",
@@ -6434,7 +6434,7 @@
     "measured_cost": null,
     "reads": [
      "gaia-core/gaia_core/cognition/voice_gate.py:85",
-     "gaia-web/gaia_web/discord_interface.py:1263"
+     "gaia-web/gaia_web/discord_interface.py:1315"
     ],
     "resources": {
      "hardware": "CPU",
@@ -6881,6 +6881,16 @@
      "candidate": null,
      "code": [
       "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-audio/gaia_audio/hearing.py"
+     ]
+    },
+    "HEARING_SECOND_NAME_MIN": {
+     "candidate": null,
+     "code": [
+      "'0.15'"
      ],
      "compose": null,
      "where": [
@@ -8701,6 +8711,16 @@
       "gaia-core/gaia_core/cognition/drift_detector.py",
       "gaia-core/gaia_core/main.py",
       "gaia-core/gaia_core/memory/journal_writer.py"
+     ]
+    },
+    "LISTEN_CLOSELY": {
+     "candidate": null,
+     "code": [
+      "'1'"
+     ],
+     "compose": null,
+     "where": [
+      "gaia-core/gaia_core/cognition/listen_closely.py"
      ]
     },
     "LMCACHE_DISK_PATH": {

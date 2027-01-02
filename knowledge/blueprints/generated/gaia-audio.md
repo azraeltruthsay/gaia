@@ -74,6 +74,7 @@ None found.
 | GAIA_VOICE_REF | `'/shared/voice/gaia_identity.wav'` | - | - |
 | HEARING_CLASSIFIER | `'/models/ast-audioset'` | - | - |
 | HEARING_NAMES_FIRST | `'1'` | - | - |
+| HEARING_SECOND_NAME_MIN | `'0.15'` | - | - |
 | HEARING_SOUND_MODEL | `'/models/clap-htsat-unfused'` | - | - |
 | NANO_ENDPOINT | `'http://gaia-core:8092'` | `http://gaia-core:8092` | - |
 | SHARED_DIR | `'/shared'` | - | - |
