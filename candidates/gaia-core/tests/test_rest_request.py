@@ -243,7 +243,9 @@ def test_her_own_machinery_isnt_someone_speaking():
         def last_message_timestamp(self):
             return now
     sessions = {k: S() for k in ("samvega-replay-c0608f", "probe-serenity-84e8", "probe-promptfoo-71fe",
-                                 "simon-1", "cli_promotion_check", "default", "gaia_heartbeat_session")}
+                                 "simon-1", "cli_promotion_check", "gaia_heartbeat_session")}
     assert rr.other_conversations(sessions, "", now) == []
-    sessions.update({"cli_azrael_20270102-0700": S(), "voice_nano_1": S(), "web_ab12": S()})
-    assert sorted(rr.other_conversations(sessions, "", now)) == ["a voice session", "the command line", "the web chat"]
+    sessions.update({"cli_azrael_20270102-0700": S(), "voice_nano_1": S(), "web_ab12": S(),
+                     "somewhere_new_1": S()})          # unrecognised: counted as a person
+    assert sorted(rr.other_conversations(sessions, "", now)) == [
+        "a voice session", "another session", "the command line", "the web chat"]
