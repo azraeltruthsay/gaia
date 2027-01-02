@@ -64,6 +64,8 @@ def _extract_pdf_text(path: str) -> str | None:
     return None
 
 
+SVG_XML_MAX_CHARS = 4000
+SVG_COLOURS_MAX = 160
 _SVG_COLOUR_RE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 _SVG_SIZE_RE = re.compile(r"<svg\b[^>]*?\bwidth=\"([\d.]+)[^\"]*\"[^>]*?\bheight=\"([\d.]+)", re.S)
 _SVG_SHAPE_RE = re.compile(r"<(?:rect|circle|ellipse|path|polygon|polyline|line)\b")
@@ -91,8 +93,15 @@ def _svg_text(path: str) -> str | None:
     head += f", {len(_SVG_SHAPE_RE.findall(xml))} shapes."
     if counts:
         ranked = sorted(counts, key=lambda c: (-counts[c], c))
-        head += f"\nColours used ({len(ranked)}), most used first: " + ", ".join(ranked)
-    return head + "\n\n" + xml
+        head += f"\nColours used ({len(ranked)}), most used first: " + ", ".join(ranked[:SVG_COLOURS_MAX])
+        if len(ranked) > SVG_COLOURS_MAX:
+            head += f", and {len(ranked) - SVG_COLOURS_MAX} more"
+    # The XML only when it's short: 53 KB of rectangles made a palette a long
+    # read in 11 sections, and she put off the drawing she'd been asked for
+    # until she'd "finished parsing it" (2027-01-02).
+    if len(xml) <= SVG_XML_MAX_CHARS:
+        return head + "\n\n" + xml
+    return head + f"\n(The file's XML, {len(xml):,} characters, is left out.)"
 
 
 def _extract_text(path: str, ext: str) -> str | None:

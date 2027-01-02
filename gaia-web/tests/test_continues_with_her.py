@@ -44,3 +44,12 @@ def test_an_svg_is_read_as_text_with_its_colours(tmp_path):
     assert first == "SVG drawing, 128x64, 4 shapes."
     assert second == "Colours used (3), most used first: #7C30B7, #EBFA62, #FFFFFF"
     assert "<svg" in text
+
+
+def test_a_long_svg_is_its_summary(tmp_path):
+    f = tmp_path / "big.svg"
+    rects = "".join(f'<rect fill="#{i:06X}"/>' for i in range(600))
+    f.write_text(f'<svg width="128" height="128" xmlns="http://www.w3.org/2000/svg">{rects}</svg>')
+    text = _extract_text(str(f), ".svg")
+    assert "<svg" not in text and "600 shapes" in text and "is left out" in text
+    assert "and 440 more" in text and len(text) < 2000
